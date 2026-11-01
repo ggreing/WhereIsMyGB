@@ -1,0 +1,60 @@
+name: Rule proposal
+description: Propose a new cleanup rule or a change to an existing one.
+title: "[rule] "
+labels: ["rule", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Rules are declarative YAML (DESIGN §6.3). Proposals that relax a risk level need the
+        `safety-classification-change` label and two reviewer approvals before merge.
+  - type: input
+    id: target
+    attributes:
+      label: Target path or pattern
+      placeholder: '%LOCALAPPDATA%\Foo\Cache'
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options: [system, browser, app, dev, ml, container, downloads, korea]
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: Proposed risk
+      options: [safe, likely_safe, review, never]
+    validations:
+      required: true
+  - type: dropdown
+    id: change-kind
+    attributes:
+      label: Kind of change
+      options:
+        - New rule
+        - Stricter classification of an existing rule
+        - Relaxed classification of an existing rule (safety-classification-change)
+    validations:
+      required: true
+  - type: textarea
+    id: regenerates
+    attributes:
+      label: What happens after removal?
+      description: Is it regenerated automatically? How does the user restore it? Does the app need to be closed?
+    validations:
+      required: true
+  - type: textarea
+    id: references
+    attributes:
+      label: References or verification
+      description: Official documentation or source code links (references), or the OS and app version where you verified the path (verified_on). At least one is required.
+    validations:
+      required: true
+  - type: textarea
+    id: yaml
+    attributes:
+      label: Draft rule (optional)
+      render: yaml

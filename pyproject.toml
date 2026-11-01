@@ -1,0 +1,117 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "storage-advisor"
+dynamic = ["version"]
+description = "Explains what on your disk can be safely recycled, and why. Rules first, local AI as an advisor, recycle-bin only."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "ggreing" }]
+keywords = ["disk", "storage", "cleanup", "recycle-bin", "windows", "cli"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Filesystems",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
+dependencies = [
+    # Typer 0.x may break on minor bumps (ADR-0008): keep the upper bound.
+    "typer>=0.27,<0.28",
+    "rich>=15",
+    "platformdirs>=4.14",
+    # Pinned exactly: the recycle-bin executor depends on its COM behaviour (ADR-0004).
+    "pywin32==312; sys_platform == 'win32'",
+]
+
+[project.scripts]
+stadv = "storage_advisor.cli.app:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "pytest-cov>=7.1",
+    "pyfakefs>=6.2",
+    "ruff>=0.17.3,<0.18",
+    "mypy>=2.4",
+    "hypothesis>=6.170",
+]
+
+[tool.hatch.version]
+path = "src/storage_advisor/__about__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/storage_advisor"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/storage_advisor",
+    "tests",
+    "docs",
+    "README*.md",
+    "CHANGELOG.md",
+    "LICENSE",
+]
+
+# --- ruff -------------------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+# Python sources only: never let `ruff format` rewrite Markdown code blocks in docs/.
+include = ["*.py", "*.pyi", "**/pyproject.toml"]
+# spikes/ holds throwaway M0 experiments (DESIGN §13) that are not held to project style.
+extend-exclude = ["spikes"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "PTH", "S", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101", # assert is how pytest works
+    "S105", # hard-coded "passwords" in fixtures
+    "S106",
+    "S108", # /tmp-like literals in fixtures
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["storage_advisor"]
+
+# --- mypy -------------------------------------------------------------------------------------
+
+[tool.mypy]
+files = ["src"]
+strict = true
+warn_unreachable = true
+pretty = true
+
+# --- pytest -----------------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["storage_advisor"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

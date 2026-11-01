@@ -1,0 +1,57 @@
+name: Dangerous suggestion
+description: The tool suggested (or allowed) cleaning something that should be kept.
+title: "[dangerous] "
+labels: ["dangerous-suggestion", "safety"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **If following the suggestion could cause data loss for other users, do not file it
+        here.** Report it privately from the Security tab ("Report a vulnerability") as described
+        in SECURITY.md. Use this form only for low-impact cases.
+  - type: input
+    id: path
+    attributes:
+      label: Path pattern
+      description: Anonymize your user name, for example C:\Users\<user>\AppData\Local\Foo\Cache
+    validations:
+      required: true
+  - type: dropdown
+    id: risk
+    attributes:
+      label: How was it classified?
+      options:
+        - SAFE (selected by default)
+        - SAFE
+        - LIKELY SAFE
+        - REVIEW
+        - AI explanation only
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Rule id (if shown)
+      placeholder: dev.node_modules
+  - type: textarea
+    id: why
+    attributes:
+      label: Why must it be kept?
+      description: What data lives there, and what breaks if it is removed? Links to app documentation help.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and OS
+      placeholder: stadv 0.1.0 on Windows 11 24H2
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: Following this suggestion cannot cause serious data loss for other users (otherwise I reported it privately).
+          required: true
