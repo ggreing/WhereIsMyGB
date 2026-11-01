@@ -530,9 +530,11 @@ rules:
    - placeholder 후손, `.git`, name-surrogate가 아닌 reparse가 발견되면 거부한다.
    - 규칙 조건(유휴 일수 등)을 다시 평가한다.
    - `target: contents` 규칙은 하위 항목마다 나이·잠금 필터를 다시 적용하고, 걸리는 항목은 "건너뜀"으로 처리한다.
+   - **재보행 중 가장 긴 하위 경로가 260자 이상이면 거부한다.** 대상 경로 자체가 짧아도 마찬가지다(M0-S1 E5: 하위에 긴 경로가 있으면 휴지통 대신 영구 삭제로 전환된다).
+   - 재보행에서 연 하위 항목 핸들은 실행 전에 모두 닫는다. 하위 항목에 열린 핸들이 있으면 이동이 거부된다(E7).
    - 예산을 초과하면 거부한다.
 5. **볼륨 pre-flight** (canonical 경로 기준):
-   - `GetVolumePathNameW`가 순수 드라이브 루트 `X:\`일 것. 폴더 마운트나 드라이브 문자 없는 볼륨은 거부한다.
+   - `GetVolumePathNameW`가 성공하고 결과가 순수 드라이브 루트 `X:\`일 것, 그리고 그 루트에 대한 `GetVolumeNameForVolumeMountPointW`가 성공할 것. 하나라도 실패하면 거부한다. 폴더 마운트, 드라이브 문자 없는 볼륨, SUBST 디렉터리(결과가 디렉터리 자신으로 나옴)가 여기서 걸린다.
    - 드라이브 문자의 `QueryDosDeviceW`가 `\??\`로 시작하지 않을 것(SUBST 차단, 로컬 대상 포함).
    - DRIVE_FIXED이고 NTFS 또는 ReFS일 것. 원격이 아닐 것.
    - `NoRecycleFiles` 정책(HKCU/HKLM)이 꺼져 있고, NukeOnDelete가 1이 아닐 것.
@@ -543,8 +545,13 @@ rules:
 7. **실행**:
    - 플래그: `FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOFX_EARLYFAILURE`
    - IShellItem은 검증을 마친 canonical 경로로 만든다.
-   - `PreDeleteItem`: `TSF_DELETE_RECYCLE_IF_POSSIBLE`이 없으면 오류를 반환해 취소한다.
-   - `PostDeleteItem`: `psiNewlyCreated == NULL`이면 영구 삭제가 일어난 것이므로 경보를 남기고 **남은 배치 전체를 중단**한다.
+   - sink는 항목마다 `DeleteItem(item, sink)`로 붙인다. pywin32에서는 `pythoncom.WrapObject`로 감싼다.
+   - `PreDeleteItem`: **하위 항목 호출을 포함한 모든 호출**에서 `TSF_DELETE_RECYCLE_IF_POSSIBLE`(0x80)이 없으면 `COMException(E_ABORT)`를 **raise**해서 취소한다. pywin32는 반환된 HRESULT를 무시하므로 **값을 반환하는 방식은 금지**한다(M0-S1 E6).
+     - 근거: 하위에 긴 경로가 있는 폴더(E5)는 최상위 호출에서는 0x80을 받고, 하위 호출에서만 0x80이 빠진다.
+   - `PostDeleteItem`: `SUCCEEDED(hrDelete) && psiNewlyCreated == NULL`이면 영구 삭제가 일어난 것이다. 경보를 남기고 **남은 배치 전체를 중단**한다. 이 검사는 사후 경보일 뿐이므로 **1차 방어선은 pre-flight와 PreDeleteItem**이다.
+   - **결과 판정**: `GetAnyOperationsAborted()`는 신뢰하지 않는다(취소해도 False가 나옴). 다음을 모두 확인해야 "휴지통"으로 기록한다: PerformOperations 성공, 대상 부재, `psiNewlyCreated`가 가리키는 `$R` 존재.
+     - PerformOperations가 실패해도 아무 일도 없었다고 단정하지 않는다. 대상이 남아 있는지 확인해 "거부(보존)"와 "영구 삭제 후 경보"를 구분해서 기록한다.
+   - IShellItem 경로에는 `\?\` 접두를 넣지 않는다(E_INVALIDARG).
    - `FOF_WANTNUKEWARNING`은 UI를 띄워 비대화형 실행을 멈추게 하므로 **의도적으로 쓰지 않는다**. 그 역할은 pre-flight와 sink가 대신한다.
    - 디렉터리는 한 항목으로 이동한다. 같은 볼륨 안에서는 rename으로 처리된다.
 8. **감사 기록**: 각 항목의 실행 전후로 `audit.jsonl`에 append한다. 기록 내용: 원래 경로, file ID, 크기, rule_ids, risk, scan_uid, 시각, 휴지통 내 `$R` 이름, 결과.
@@ -864,7 +871,7 @@ sha256(canonical_json(bucketed payload as sent)
 
 | # | 검증 | 실패 시 |
 |---|---|---|
-| S1 | SMB, FAT32, NukeOnDelete, MaxCapacity, 로컬 SUBST, 폴더 마운트, NoRecycleFiles, 260자 초과 경로에서 SHFileOperation/IFileOperation의 동작, sink의 TSF 플래그, 조상 핸들이 rename을 막는지 | 경로 화이트리스트를 더 좁힘 |
+| S1 | SMB, FAT32, NukeOnDelete, MaxCapacity, 로컬 SUBST, 폴더 마운트, NoRecycleFiles, 260자 초과 경로에서 SHFileOperation/IFileOperation의 동작, sink의 TSF 플래그, 조상 핸들이 rename을 막는지<br>**비관리자 부분 완료 (2026-11-01)**: SUBST, 260자 초과, 긴 하위 경로에서 세 방식 모두 무경고 영구 삭제됨을 확인했다. sink의 raise 방식 취소가 유효함도 확인했다. 결과는 [`spikes/m0_s1_recycle/RESULTS.md`](../spikes/m0_s1_recycle/RESULTS.md). 관리자 매트릭스(`admin_matrix.ps1`)는 미실행 | 경로 화이트리스트를 더 좁힘 |
 | S2 | llama.cpp CI 빌드(CPU 변종 포함), `response_format` 형태, Qwen3.5 thinking 비활성, 엔진 키 환경변수명 | 자체 빌드한 llama-cpp-python wheel |
 | S3 | 약 100개 ko/en 평가셋으로 0.8B, 2B, Gemma 4 E2B, Kanana 비교. 저사양 노트북 포함 2–3대에서 `llama-bench`와 피크 RSS 측정 | 기본 모델 변경, 레이블만 출력하는 모드 |
 | S4 | `uv tool install`의 환경 마커 의존성 동작, Typer 도움말에 gettext 적용 가능 여부 | 문서로 대응 |

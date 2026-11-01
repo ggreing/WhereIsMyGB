@@ -35,4 +35,9 @@
 - (+) 원칙상 "휴지통으로 가지 못하면 아무 일도 일어나지 않는다".
 - (−) Windows 전용 COM 코드(pywin32 또는 comtypes)를 유지보수해야 한다. 이 모듈은 분기 커버리지 100%와 VM 통합 테스트(SMB, FAT32, NukeOnDelete)를 요구한다.
 - (−) 네트워크 드라이브나 USB에 있는 정리 대상은 처리할 수 없다. 탐색기에서 직접 지우도록 안내한다.
-- M0-S1에서 sink 플래그 동작을 실측으로 확인하기 전까지는 경로 유형 화이트리스트를 1차 방어선으로 둔다.
+- **M0-S1 실측 (2026-11-01, 비관리자)**:
+  - 무경고 영구 삭제 확인: SUBST 경로, 260자 이상 경로, 하위에 260자 이상 경로를 가진 폴더에서 send2trash, SHFileOperation, 설계 플래그의 IFileOperation 모두 **오류 없이 영구 삭제**했다. 이로써 이 ADR의 전제가 실측으로 확인됐다.
+  - 방어 유효성 확인: PreDeleteItem에서 0x80이 없을 때 **예외를 raise**하면 삭제가 취소되고 데이터가 보존된다. 값을 반환하는 방식은 pywin32에서 무시된다.
+  - 반증된 가정: "psiNewlyCreated가 NULL이면 영구 삭제"는 틀렸다. 취소된 경우에도 NULL이 나오므로 `SUCCEEDED(hr)`와 함께 판정해야 한다.
+  - 미검증: SMB, FAT, NukeOnDelete, MaxCapacity, 폴더 마운트, NoRecycleFiles는 관리자 매트릭스로 검증한다. 그 전까지는 볼륨 화이트리스트(순수 드라이브 루트 + 볼륨 GUID + NTFS/ReFS + DRIVE_FIXED)를 유지한다.
+  - 상세 결과: `spikes/m0_s1_recycle/RESULTS.md`
