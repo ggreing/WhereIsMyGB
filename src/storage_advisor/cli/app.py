@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from storage_advisor import __version__
+from storage_advisor.cli import report_cmd, scan_cmd
 from storage_advisor.platform import win_env
 
 app = typer.Typer(
@@ -18,6 +19,7 @@ app = typer.Typer(
     help="Explain what on this PC can be safely recycled, and why. (pre-alpha)",
     no_args_is_help=True,
     add_completion=False,
+    pretty_exceptions_show_locals=False,
 )
 
 
@@ -65,6 +67,11 @@ def doctor() -> None:
     table.add_row("Elevated (admin)", _fmt_flag(elevated))
     table.add_row("LongPathsEnabled", _fmt_flag(win_env.long_paths_enabled()))
     Console().print(table)
+
+
+# Each command module owns its own file so commands can be developed independently.
+scan_cmd.register(app)
+report_cmd.register(app)
 
 
 def main() -> None:

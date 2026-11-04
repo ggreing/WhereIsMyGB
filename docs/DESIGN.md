@@ -166,9 +166,14 @@ Phase 2에서 관리자 셸이 이미 열려 있고 볼륨이 NTFS이면 `MftSca
 - `os.walk`를 쓰지 않고 반복형 `os.scandir` 워커를 직접 구현한다. `DirEntry.stat(follow_symlinks=False)`만 쓴다.
 - **reparse point 처리는 디렉터리와 파일을 구분한다.**
   - 디렉터리: reparse 비트가 있으면 태그와 관계없이 내려가지 않는다. 크기 0인 leaf로 기록한다.
+    - Cloud Files 태그만 있고 recall 비트가 없는 sync root(SYNC_DIR, 예: OneDrive 루트)도 기본적으로 내려가지 않는다. `CLOUD_TAGGED | EXCLUDED` leaf로 기록하고, `--include-sync-roots`가 있을 때만 로컬 내용을 열거한다(ADR-0009). sync root를 스캔 루트로 주면 opt-in 없이는 거부한다.
   - 파일: `st_reparse_tag & 0x20000000`(name surrogate: symlink, junction, AppExecLink, LX symlink)이면 크기 0으로 기록한다. 그 밖의 태그(WOF/CompactOS 압축, Data Dedup)는 실제 파일이므로 `GetCompressedFileSizeW`로 디스크 점유를 계산한다.
+    - `GetCompressedFileSizeW`는 파일을 이름으로 열고 reparse point를 따라가므로 **WOF와 Data Dedup 태그에만** 쓴다(허용 목록). ProjFS, HSM, 구형 OneDrive, 제3자 필터 태그는 열지 않고 클러스터 반올림으로 추정한다.
 - **클라우드 placeholder**: reparse 판정보다 **먼저** 검사한다. `attrs & (RECALL_ON_DATA_ACCESS 0x400000 | RECALL_ON_OPEN 0x40000 | OFFLINE 0x1000)`이면 로컬 점유를 0으로 보고, 열지도 해시하지도 않고, 그 안으로 내려가지도 않는다. 디렉터리에 이 속성이 있으면 `CLOUD_DESCENDANT` 플래그를 조상에게 전파한다.
 - 루트는 정규화(§4.3)한 뒤 `\\?\` 형식으로 보행한다. 오류는 디렉터리·엔트리 단위로 계수하고 계속 진행한다.
+  - 루트 자신의 속성은 부모 디렉터리 목록(`FindFirstFileExW`)에서 읽는다. 루트가 placeholder여도 열지 않는다. UNC, 매핑 네트워크 드라이브, `\\.\` 장치 경로는 파일 시스템 호출 전에 거부한다.
+  - 유효한 유니코드가 아닌 이름(짝 없는 서로게이트)은 표시용 이름으로 저장하고 `NAME_LOSSY` 플래그를 붙인다. 그런 디렉터리는 내려가지 않고, 어떤 동작의 대상도 되지 않는다.
+  - 형제 디렉터리의 키가 같으면(디렉터리별 대소문자 구분 폴더) 두 번째 것은 건너뛰고 오류로 계수하며, 부모에 `PARTIAL`을 붙인다.
 - **기본 제외**: 다른 사용자 프로필, `$Recycle.Bin`, `System Volume Information`, `\\wsl$`, `\\wsl.localhost`, VSS/GLOBALROOT, 도구 자신의 디렉터리.
 - **ID 선할당과 순서 보장**:
   - 스캐너 코디네이터가 `dir.id`를 할당한다. 하위 디렉터리를 발견하는 즉시 id를 정하고, 그 id와 `parent_id`를 작업에 실어 보낸다.
@@ -190,7 +195,8 @@ Phase 2에서 관리자 셸이 이미 열려 있고 볼륨이 NTFS이면 `MftSca
   3. `\\?\`를 제거하고 `\\?\UNC\`는 `\\`로 바꾼다.
   - 결과: 디스크상의 대소문자, 긴 이름, SUBST·매핑 드라이브가 해석된 경로.
   - 스캔 루트에 먼저 적용하므로 하위 경로가 모두 이 형식을 물려받는다.
-- `path_key(p) = canonical(p).casefold()`. 비교는 **경로 세그먼트 단위**로만 한다. 예를 들어 `Temp2`는 `Temp`와 매칭되지 않는다.
+- `path_key(p) = fold(canonical(p))`. 비교는 **경로 세그먼트 단위**로만 한다. 예를 들어 `Temp2`는 `Temp`와 매칭되지 않는다.
+  - `fold`는 문자 하나를 문자 하나로 바꾸는 단순 대소문자 접기다(NTFS upcase 표 근사). `str.casefold()`는 `ß`→`ss`, `ﬁ`→`fi`처럼 NTFS가 구분하는 이름을 합쳐 `UNIQUE(scan_id, path_key)`를 깨뜨리므로 쓰지 않는다.
 - 템플릿 변수와 보호 목록 항목은 `GetLongPathNameW` → `canonical()` 순으로 확장한다(8.3 형식의 `%TEMP%` 대응). 경로가 존재하지 않으면 존재하는 가장 긴 접두사까지만 해석한다.
 - 정리 후보마다 **(volume serial, file ID)**를 저장하고, 실행 시점에 일치하는지 확인한다.
 - 골든 테스트: 대소문자 혼합 루트, 8.3 `%TEMP%`, SUBST, 한글 사용자명, 대소문자를 바꾼 재스캔에서 `user_mark` 유지.
