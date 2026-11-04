@@ -16,14 +16,23 @@ from pathlib import Path
 from storage_advisor.core import appdirs
 from storage_advisor.core.appdirs import AppDirs
 from storage_advisor.core.lock import DataDirLock
-from storage_advisor.core.models import Preflight, ProgressCallback, ScanPlan, ScanRow, ScanStats
+from storage_advisor.core.models import (
+    FindingAction,
+    Preflight,
+    ProgressCallback,
+    ScanPlan,
+    ScanRow,
+    ScanStats,
+)
 from storage_advisor.core.paths import StrPath
+from storage_advisor.platform import fileid
 from storage_advisor.rules.context import JudgeContext, gather_context
 from storage_advisor.rules.engine import Judgement, run_judgement
 from storage_advisor.rules.loader import RuleSet, load_rules
 from storage_advisor.scan import router
 from storage_advisor.scan.preflight import run_preflight
 from storage_advisor.scan.scanner import ScandirScanner
+from storage_advisor.store import queries
 from storage_advisor.store.queries import purge_stale
 from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
 from storage_advisor.store.writer import Writer, sqlite_writer_error
@@ -81,7 +90,9 @@ def run_scan(
     After the walk: ``writer.aggregate()`` -> ``on_phase("judging")`` ->
     ``rules.engine.run_judgement`` on a read-only connection (``rules`` default:
     ``load_rules(dirs.data)``; ``judge_context`` default: ``gather_context``) ->
-    ``writer.put_findings`` -> ``finish_scan``. A cancelled walk skips judging.
+    ``writer.put_findings`` -> ``writer.put_file_ids`` (identity of every selectable
+    ``trash`` finding, DESIGN §7.1 step 2) -> ``finish_scan``. A cancelled walk skips
+    judging.
 
     Raises:
         PreflightError, ScanRefusedError, LockBusyError, UnsafeLocationError, WriterError
@@ -129,6 +140,7 @@ def run_scan(
                     on_phase("judging")
                 judgement = _judge(db_path, ctx.scan_id, ruleset, jctx)
                 writer.put_findings(judgement.records)
+                writer.put_file_ids(_candidate_identities(db_path, ctx.scan_id))
             row = writer.finish_scan(stats)
         except KeyboardInterrupt:
             writer.abort("interrupted")
@@ -146,6 +158,34 @@ def run_scan(
         db_path=db_path,
         judgement=judgement,
     )
+
+
+def _candidate_identities(db_path: Path, scan_id: int) -> list[tuple[str, int, str]]:
+    """``(target_kind, target_id, file_id)`` of every selectable ``trash`` finding.
+
+    DESIGN §7.1 step 2: the clean executor refuses a target whose (volume serial, file
+    ID) differs from the scan's. The identity is read right after judging with one
+    attribute-only open per candidate (``platform.fileid.file_identity``: never a cloud
+    placeholder, never following a reparse point); candidates that cannot be probed keep
+    ``file_id = NULL`` and are refused by ``clean``.
+    """
+    conn = open_scan_db(db_path, readonly=True)
+    try:
+        rows = [
+            f
+            for f in queries.findings(conn, scan_id)
+            if f.selectable and f.action == FindingAction.TRASH
+        ]
+    except sqlite3.Error as exc:
+        raise sqlite_writer_error(exc, "reading findings failed") from exc
+    finally:
+        conn.close()
+    out: list[tuple[str, int, str]] = []
+    for f in rows:
+        fid = fileid.file_id(f.path)
+        if fid is not None:
+            out.append((f.target_kind, f.target_id, fid))
+    return out
 
 
 def _judge(db_path: Path, scan_id: int, ruleset: RuleSet, jctx: JudgeContext) -> Judgement:

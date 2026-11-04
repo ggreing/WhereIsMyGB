@@ -105,3 +105,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dependency: PyYAML. The scan database format version is now 4 (verdict rows are fully
   immutable and two more consistency checks); older databases are rebuilt by the next
   scan.
+- M3 recycle-bin executor (DESIGN §7, decisions in §7.6; Windows only): `stadv clean`
+  moves selected findings to the Recycle Bin and never deletes anything itself. Each
+  item is re-checked right before it moves: the scan must be the current one and at most
+  24 hours old; the item must still be the same file or folder (path and file ID
+  recorded by the scan), must not be or sit under a link, must not be a drive root, a
+  profile, a known folder or protected, must not contain protected items, links or
+  junctions of any kind, cloud-only files, `.git` or paths of 260 characters or more,
+  and its rule conditions (age, project idle time, files in use for `%TEMP%`) are checked
+  again. Items changed since the scan are confirmed again, or skipped with `--yes`. The
+  volume must be a plain local NTFS/ReFS drive (no SUBST, folder mount or network drive)
+  whose Recycle Bin is enabled, not set to delete immediately and large enough for the
+  whole batch, so Windows never pushes older items out. One shell operation per item
+  runs on its own thread with a progress sink that cancels anything that would not go to
+  the Recycle Bin; if a permanent delete is ever detected, the rest of the batch is
+  stopped. `clean` refuses to run as administrator.
+- `stadv clean`: preview by default (groups by rule with SAFE / LIKELY SAFE / REVIEW
+  labels, exclusive and shared size, paths, a Recycle Bin capacity line and the items
+  left out with the reason, e.g. "application running: msedge.exe x3"); `--execute`
+  asks for a selection (`1-5,8`, `g2`, `-g2.3`, `safe`, `none`, `?`) and a confirmation
+  that lists rule ids and names (typing `yes` above 10 GB or 1,000 items);
+  `--select <handles> --execute --yes` runs without prompts. Bulk selection only takes
+  SAFE / LIKELY SAFE rule items; REVIEW items need their handle. Also `--risk`, `--rule`,
+  `--category`, `--exclude`, `--max-bytes`, `--max-items`, `--allow-sync-root`,
+  `--lang`. Exit status 0 done, 3 refused, 4 some items not moved, 1 alarm or error.
+- `stadv history`: every item `clean` handled, its original path, its Recycle Bin item
+  and whether that item is still there, plus the Storage Sense Recycle Bin setting.
+- Every executed item is written to `audit.jsonl` in the data folder before and after it
+  moves (path, file ID, size, rules, risk, scan, Recycle Bin item, outcome).
+- Scans now record the file ID of every item that can be cleaned.
+- M3 safety review fixes: the item's identity is checked once more right before the shell call (and the shell gets exactly the path checked there); the 260 limit counts UTF-16 units, so names with emoji are measured correctly; Ctrl+C or an error during a move is recorded (`interrupted`, with what was observed) and `history` shows items whose outcome was never written as "interrupted - check the Recycle Bin"; a shell call that hangs for 10 minutes stops the batch (`timeout`) and releases the lock; a folder an app recreates right after it was recycled is no longer reported as refused; removing items from the selection (`-g2`, `-1-5`, `-safe`) now also removes REVIEW items; an unusable `--exclude` handle stops the run (exit 2); `history` only checks real Recycle Bin item paths and skips damaged audit lines; the scan age, current-scan check and running applications are re-checked for every item during the run; `%TEMP%` items that are too new or in use are reported as skipped; Recycle Bin registry values of the wrong type refuse the volume; the `RecycleBinSize` policy uses the stricter of the user and machine values.
+- `clean` warns when Storage Sense will empty the Recycle Bin ("items stay recoverable for about N day(s)"), honouring the machine policy over your own setting.

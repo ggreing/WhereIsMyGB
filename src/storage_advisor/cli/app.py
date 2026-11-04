@@ -11,7 +11,7 @@ from rich.console import Console
 from rich.table import Table
 
 from storage_advisor import __version__
-from storage_advisor.cli import report_cmd, scan_cmd
+from storage_advisor.cli import clean_cmd, history_cmd, report_cmd, scan_cmd
 from storage_advisor.platform import win_env
 
 app = typer.Typer(
@@ -72,6 +72,8 @@ def doctor() -> None:
 # Each command module owns its own file so commands can be developed independently.
 scan_cmd.register(app)
 report_cmd.register(app)
+clean_cmd.register(app)
+history_cmd.register(app)
 
 
 def main() -> None:

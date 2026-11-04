@@ -27,15 +27,20 @@ from storage_advisor.core.attrs import (
     is_cloud_tag,
     is_reparse,
     may_measure_alloc,
+    posix_attrs,
 )
 
 __all__ = [
     "EntryStat",
     "FileIdentity",
+    "ListedEntry",
     "compressed_size",
+    "entry_info",
     "entry_stat",
     "file_id",
     "file_identity",
+    "is_locked",
+    "list_entries",
     "nlink",
 ]
 
@@ -59,6 +64,17 @@ class EntryStat:
     st_file_attributes: int
     st_reparse_tag: int
     st_mtime_ns: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ListedEntry:
+    """One entry of a directory listing, read from the listing itself (nothing opened)."""
+
+    name: str
+    attrs: int
+    reparse_tag: int
+    size: int
+    mtime_ns: int
 
 
 def _format_id(serial: int, index: int) -> str:
@@ -114,6 +130,51 @@ if sys.platform == "win32":
         if low == _w.INVALID_FILE_SIZE and ctypes.get_last_error() != 0:
             return None
         return (int(high.value) << 32) | low
+
+    def _win_entry_info(path: str) -> ListedEntry | None:
+        if "*" in path or "?" in path.removeprefix("\\\\?\\"):
+            return None
+        data = wintypes.WIN32_FIND_DATAW()
+        h = _w.FindFirstFileExW(
+            _w.api_path(path),
+            _w.FIND_EX_INFO_BASIC,
+            ctypes.byref(data),
+            _w.FIND_EX_SEARCH_NAME_MATCH,
+            None,
+            0,
+        )
+        if _w.is_invalid_handle(h):
+            return None
+        try:
+            attrs = int(data.dwFileAttributes)
+            tag = int(data.dwReserved0) if is_reparse(attrs) else 0
+            size = (int(data.nFileSizeHigh) << 32) | int(data.nFileSizeLow)
+            ticks = (int(data.ftLastWriteTime.dwHighDateTime) << 32) | int(
+                data.ftLastWriteTime.dwLowDateTime
+            )
+            mtime = (ticks - _EPOCH_DELTA_100NS) * 100
+            return ListedEntry(str(data.cFileName), attrs, tag, size, mtime)
+        finally:
+            _w.FindClose(h)
+
+    _EPOCH_DELTA_100NS = 116_444_736_000_000_000
+    _DELETE = 0x00010000
+    _ERROR_SHARING_VIOLATION = 32
+
+    def _win_is_locked(path: str) -> bool:
+        h = _w.CreateFileW(
+            _w.api_path(path),
+            _DELETE,
+            _w.FILE_SHARE_ALL,
+            None,
+            _w.OPEN_EXISTING,
+            _w.FILE_FLAG_BACKUP_SEMANTICS | _w.FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+        if _w.is_invalid_handle(h):
+            return True  # sharing violation, or any other failure: treat as in use
+        _w.close(int(h))
+        return False
 
     def _win_entry_stat(path: str) -> EntryStat:
         attrs, tag, mtime_ns = _w.entry_metadata(path)
@@ -197,3 +258,59 @@ def compressed_size(path: str) -> int | None:
             return None
         blocks = getattr(st, "st_blocks", None)
         return int(blocks) * 512 if blocks is not None else None
+
+
+def list_entries(path: str) -> list[ListedEntry]:
+    r"""List one directory without following or opening any entry; the listing handle is
+    closed before returning.
+
+    Windows: ``os.scandir`` on the ``\?\`` form of ``path`` (long paths work) and
+    ``DirEntry.stat(follow_symlinks=False)``, which on Windows comes from the directory
+    listing (attributes, reparse tag, size, last-write time). POSIX: ``lstat`` per entry
+    with :func:`core.attrs.posix_attrs`.
+
+    Raises:
+        OSError: the directory or one of its entries cannot be read.
+    """
+    out: list[ListedEntry] = []
+    target = _w.api_path(path) if sys.platform == "win32" else path
+    with os.scandir(target) as it:
+        for entry in it:
+            st = entry.stat(follow_symlinks=False)
+            if sys.platform == "win32":
+                attrs, tag = st.st_file_attributes, st.st_reparse_tag
+            else:
+                attrs, tag = posix_attrs(st.st_mode, entry.name)
+            out.append(ListedEntry(entry.name, attrs, tag, int(st.st_size), st.st_mtime_ns))
+    return out
+
+
+def entry_info(path: str) -> ListedEntry | None:
+    """Metadata of ``path`` itself from its parent's listing (``FindFirstFileExW``; the
+    entry is never opened and a final reparse point is not followed), or None when it does
+    not exist or cannot be listed. Drive roots have no listing entry (None).
+
+    POSIX: ``os.lstat`` with :func:`core.attrs.posix_attrs`.
+    """
+    if sys.platform == "win32":
+        return _win_entry_info(path)
+    else:
+        try:
+            st = os.lstat(path)
+        except (OSError, ValueError):
+            return None
+        attrs, tag = posix_attrs(st.st_mode, os.path.basename(path))  # noqa: PTH119
+        return ListedEntry(os.path.basename(path), attrs, tag, int(st.st_size), st.st_mtime_ns)  # noqa: PTH119
+
+
+def is_locked(path: str) -> bool:
+    """True when ``path`` cannot be opened for ``DELETE`` access with full sharing (another
+    process holds it without ``FILE_SHARE_DELETE``), or cannot be opened at all.
+
+    The handle (``DELETE`` access, share R|W|D, backup semantics, reparse point not
+    followed) is closed immediately; nothing is read or changed. POSIX: always False.
+    """
+    if sys.platform == "win32":
+        return _win_is_locked(path)
+    else:
+        return False

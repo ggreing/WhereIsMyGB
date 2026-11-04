@@ -26,6 +26,7 @@ __all__ = [
     "FileSummary",
     "FindingRow",
     "ScanTotals",
+    "TargetRow",
     "aggregate",
     "child_dirs",
     "completed_scans",
@@ -34,6 +35,7 @@ __all__ = [
     "delete_scan",
     "find_dir",
     "finding_count",
+    "finding_targets",
     "findings",
     "flagged_dirs",
     "get_scan",
@@ -41,6 +43,7 @@ __all__ = [
     "purge_stale",
     "retention",
     "root_dir",
+    "scan_by_uid",
     "scan_by_uid_prefix",
     "scan_totals",
     "subtree_dirs",
@@ -297,6 +300,82 @@ def findings(
     return out
 
 
+@dataclass(frozen=True, slots=True)
+class TargetRow:
+    """A finding with everything the clean executor re-checks (DESIGN §7.1 steps 1-4).
+
+    For a file target the aggregates describe the file itself: ``agg_files`` 1,
+    ``agg_logical`` its size, ``agg_alloc`` its ``alloc_est``, ``newest_mtime_ns`` its
+    mtime.
+    """
+
+    finding: FindingRow
+    path_key: str
+    file_id: str | None
+    """``'volserial:fileid'`` recorded at scan time (None when never probed)."""
+    flags: int
+    mtime_ns: int | None
+    agg_files: int
+    agg_logical: int
+    agg_alloc: int
+    newest_mtime_ns: int | None
+
+
+def finding_targets(
+    conn: sqlite3.Connection, scan_id: int, finding_ids: Iterable[int] | None = None
+) -> list[TargetRow]:
+    """Findings of ``scan_id`` (optionally only ``finding_ids``) with target identity and
+    aggregates, largest reclaim first."""
+    rows = findings(conn, scan_id)
+    if finding_ids is not None:
+        wanted = set(finding_ids)
+        rows = [r for r in rows if r.id in wanted]
+    out: list[TargetRow] = []
+    for f in rows:
+        if f.target_kind == "dir":
+            d = conn.execute(
+                "SELECT path_key, file_id, flags, mtime_ns, agg_files, agg_logical, "
+                "agg_alloc, agg_newest_mtime_ns FROM dir WHERE id = ?",
+                (f.target_id,),
+            ).fetchone()
+            if d is None:
+                continue
+            out.append(
+                TargetRow(
+                    finding=f,
+                    path_key=str(d[0]),
+                    file_id=None if d[1] is None else str(d[1]),
+                    flags=int(d[2]),
+                    mtime_ns=_opt_int(d[3]),
+                    agg_files=int(d[4] or 0),
+                    agg_logical=int(d[5] or 0),
+                    agg_alloc=int(d[6] or 0),
+                    newest_mtime_ns=_opt_int(d[7]),
+                )
+            )
+        else:
+            r = conn.execute(
+                "SELECT file_id, flags, mtime_ns, size, alloc_est FROM file WHERE id = ?",
+                (f.target_id,),
+            ).fetchone()
+            if r is None:
+                continue
+            out.append(
+                TargetRow(
+                    finding=f,
+                    path_key=paths.key_from_canonical(f.path),
+                    file_id=None if r[0] is None else str(r[0]),
+                    flags=int(r[1]),
+                    mtime_ns=_opt_int(r[2]),
+                    agg_files=1,
+                    agg_logical=int(r[3]),
+                    agg_alloc=int(r[4]),
+                    newest_mtime_ns=_opt_int(r[2]),
+                )
+            )
+    return out
+
+
 def finding_count(conn: sqlite3.Connection, scan_id: int) -> int:
     """Number of findings stored for ``scan_id``."""
     row = conn.execute("SELECT COUNT(*) FROM finding WHERE scan_id = ?", (scan_id,)).fetchone()
@@ -335,6 +414,12 @@ def completed_scans(conn: sqlite3.Connection) -> list[ScanRow]:
         (ScanStatus.COMPLETED.value,),
     ).fetchall()
     return [_scan_row(r) for r in rows]
+
+
+def scan_by_uid(conn: sqlite3.Connection, scan_uid: str) -> ScanRow | None:
+    """The scan with exactly this ``scan_uid`` (any status)."""
+    row = conn.execute("SELECT * FROM scan WHERE scan_uid = ?", (scan_uid,)).fetchone()
+    return None if row is None else _scan_row(row)
 
 
 def scan_by_uid_prefix(conn: sqlite3.Connection, prefix: str) -> ScanRow | None:

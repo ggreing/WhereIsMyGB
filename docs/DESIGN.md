@@ -696,6 +696,55 @@ send2trash는 `FOF_NOCONFIRMATION`을 쓰면서 영구 삭제 경고를 끈다. 
 
 - `trash/` 모듈은 **분기 커버리지 100%**를 요구한다.
 - **VM 통합 테스트**(자체 호스팅 러너 또는 수동 릴리스 체크리스트)에서 다음 상황을 모두 거부하는지 확인한다: SMB 공유, FAT32 USB, NukeOnDelete, MaxCapacity 초과, 로컬 대상 SUBST, 폴더 마운트 볼륨, NoRecycleFiles 정책, 260자를 넘는 파일과 하위 경로가 260자를 넘는 디렉터리. GitHub 호스티드 러너에서는 이 중 일부만 가능하다.
+- 〔M3 구현 결정〕 실제 휴지통을 쓰는 통합 테스트는 `tests/test_trash_recycle_real.py`에 두고 `STADV_TEST_RECYCLE=1`일 때만 실행한다. 기본 테스트는 COM·볼륨·레지스트리를 모두 가짜로 바꿔 휴지통에 아무것도 보내지 않는다.
+
+### 7.6 M3 구현 결정 (2026-11-04) 〔M3 구현 결정〕
+
+§7.1–7.4를 구현하면서 문서에 없던 부분을 다음과 같이 정했다. 코드 위치는 `src/storage_advisor/trash/`, `cli/clean_cmd.py`, `cli/history_cmd.py`이다.
+
+**정체성 (2단계)**
+- 〔M3 구현 결정〕 스캔은 판정 직후 선택 가능한 `trash` finding마다 (volume serial, file ID)를 한 번씩 재서 `dir.file_id`/`file.file_id`에 기록한다(속성 전용 열기, placeholder·reparse 미추적). 이 값이 없는 finding(M3 이전 스캔, 측정 실패)은 `identity_unknown`으로 거부한다.
+- 〔M3 구현 결정〕 조상 검사는 드라이브 루트 아래 **모든** 조상을 부모 목록(`FindFirstFileExW`)으로 확인하고, reparse이거나 placeholder인 조상이 하나라도 있으면 거부한다. 그래서 Cloud Files 태그가 붙은 OneDrive 루트 아래 항목은 `--include-sync-roots`, `--allow-sync-root`를 줘도 지금은 거부된다(fail closed).
+
+**보호 재검사 (3단계)**
+- 〔M3 구현 결정〕 M2의 `base_structural_keys`·`build_protected`·`dir_protection`·`file_protection`을 그대로 쓴다. 대상 경로 자체에 `AppData\{Local,Roaming,LocalLow}` 구조가 있으면 그 위를 프로필로 보고 같은 항목을 적용한다(M2의 스캔 루트 위 프로필 탐지와 같은 규칙). 대상 아래에 있는 보호 키는 모두 lexists로 확인한다.
+- 〔M3 구현 결정〕 레지스트리 sync root 안이거나 조상에 동기화 마커가 있는데 finding이 `sync_root=0`이면 거부한다(`sync_root_changed`). 재보행 중 동기화 마커 이름을 만나도 같다.
+
+**재보행 (4단계)**
+- 〔M3 구현 결정〕 대상 안의 reparse point는 태그와 무관하게 **모두** 거부한다(junction, symlink뿐 아니라 WOF·dedup·벤더 태그 포함). 기본 예산은 20만 엔트리·60초다.
+- 〔M3 구현 결정〕 규칙 조건은 **주 규칙(rule_ids[0])만** 다시 평가한다(병합된 내부 규칙의 조건은 스캔 때 이미 만족했다). `min_age_hours`는 새로 본 최신 mtime으로, `project_idle_days`는 프로젝트 폴더 자신의 mtime과 **직속 엔트리**의 mtime(대상 가지 제외)으로 판정한다. M2처럼 형제 하위 트리 전체를 보지는 않는다(재보행 범위를 대상으로 한정하기 위해). `min_size_mb`는 다시 보지 않는다(작아져도 위험이 늘지 않음).
+- 〔M3 구현 결정〕 잠금 필터는 `target: contents` 규칙 항목에만 적용한다. 파일을 `DELETE` 접근·전체 공유로 열어 보고 실패하면(공유 위반 포함) 사용 중으로 보고 건너뛴다. 핸들은 즉시 닫는다.
+- 〔M3 구현 결정〕 "바뀜" 판정: 폴더는 파일 수·논리 크기가 스캔과 다르거나, 어느 엔트리든 mtime이 `scan.started_at`(초 단위) 이후면 바뀐 것으로 본다. 파일은 크기·mtime이 다르면 바뀐 것이다.
+
+**볼륨 pre-flight (5단계)**
+- 〔M3 구현 결정〕 BitBucket 키에 `MaxCapacity`가 없으면 기본값을 추정하지 않고 거부한다(`capacity_unknown`). `RecycleBinSize` 정책(%)이 있으면 HKCU·HKLM 값 중 작은 쪽을 적용해 둘 중 작은 용량을 쓴다. `NoRecycleFiles`·`NukeOnDelete`·`MaxCapacity`·`RecycleBinSize`가 정수가 아닌 형식(REG_SZ 등)이면 알 수 없는 설정으로 보고 그 볼륨을 거부한다(`policy_unknown`). 항목 크기는 max(논리 크기, 할당 크기)로 계산하고, 같은 볼륨에서 이번 실행에 받아들인 크기를 누적한다. 현재 사용량은 `SHQueryRecycleBinW("X:\")`로 해당 볼륨만 읽는다.
+- 〔M3 구현 결정〕 미리보기의 휴지통 한도 줄은 같은 검사를 파일을 건드리지 않고 시뮬레이션한 결과다.
+
+**실행·판정 (7단계)**
+- 〔M3 구현 결정〕 sink는 PreDeleteItem 외에 PreMove/PreCopy/PreRename/PreNewItem이 오면 휴지통 이동이 아니므로 모두 E_ABORT로 취소한다.
+- 〔M3 구현 결정〕 "휴지통"은 PerformOperations 성공, 경보 없음, 대상 부재, `psiNewlyCreated` 경로가 **대상과 같은 드라이브의 `X:\$Recycle.Bin\`** 아래에 실제로 존재할 때만이다. 대상이 사라졌는데 이 조건이 깨지면 영구 삭제 경보로 기록하고 배치를 중단한다. 대상이 남아 있는데 PostDeleteItem 경보가 났어도(E5) 배치를 중단한다.
+- 〔M3 구현 결정〕 `audit.jsonl`에는 실제로 실행한 항목만 before/after 두 줄을 쓴다(검사에서 거부된 항목은 화면에만 보인다). before 줄을 쓰지 못하면 그 항목을 실행하지 않고, before/after를 쓰지 못하면 남은 배치를 중단한다.
+- 〔M3 구현 결정〕 elevation 조회가 실패하면 elevated로 본다(거부).
+
+**`clean` 상호작용 (§7.3)**
+- 〔M3 구현 결정〕 선택 문법은 대화형 프롬프트 전용이며 `bulk_ok` 항목만 추가한다. REVIEW 항목은 번호로 지정하면 오류이고, 범위·그룹·`safe`는 건너뛴다. REVIEW는 `--select <핸들>`로만 고른다. 제외(`-...`)는 번호·범위·그룹·`-safe` 모두 **선택된 모든 항목**(REVIEW 포함)에 적용된다(리뷰 반영).
+- 〔M3 구현 결정〕 한 번의 `clean`은 스캔 하나만 다룬다: 첫 번째로 해석되는 `--select` 핸들의 스캔, 없으면 가장 최근 완료 스캔. 다른 스캔의 핸들은 제외 목록에 사유와 함께 나온다. `--select` 항목은 `--risk`/`--rule`/`--category` 필터와 무관하게 포함된다.
+- 〔M3 구현 결정〕 초기 선택: `--select`가 있으면 그 핸들만, 필터만 있으면 필터에 걸린 `bulk_ok` 항목 전부, 아무것도 없으면 `default_selected` 항목이다. `--exclude`가 마지막으로 뺀다.
+- 〔M3 구현 결정〕 `--yes`는 `--execute`와 함께일 때만 실행하며 `--select`가 필수다. 이때 `--max-items`/`--max-bytes`를 주지 않으면 1,000개/10 GB가 한도다. `--max-*`는 대화형에서도 상한으로 작동한다. `--yes`만 주면 미리보기다.
+- 〔M3 구현 결정〕 `requires_closed`는 finding의 모든 rule_id를 보고, 프로세스 목록을 얻지 못하면 해당 항목을 "앱 실행 중(목록 없음)"으로 제외한다. 미리보기와 실행 직전에 두 번 확인한다.
+- 〔M3 구현 결정〕 종료 코드: 모두 이동 0, 일부 거부·건너뜀이거나 `--select` 핸들 일부를 쓸 수 없으면 4, 영구 삭제 경보·시간 초과·중단(Ctrl+C) 1, 실행 전 거부(관리자, 비 Windows, 오래된 스캔, 한도 초과) 3, 쓸 수 없는 `--exclude` 핸들(형식 오류, 다른 스캔, 없는 finding) 2. `--exclude`는 조용히 무시하지 않고 핸들 목록과 함께 실행 전체를 거부한다.
+
+**독립 안전 리뷰 반영 (2026-11-04)**
+
+- 〔M3 구현 결정〕 정체성 재확인: 재보행(최대 60초) 뒤에 대상이 바뀌는 경우를 막으려고, `before` 감사 기록을 쓴 **직후, IFileOperation 직전**에 2단계의 가벼운 검사(대상 존재, reparse·placeholder 아님, 종류, canonical 키, 조상 reparse 없음, volume serial·file ID 일치)를 다시 한다. 실패하면 `after`에 거부로 기록한다. IShellItem은 이 검사에서 확인한 canonical 경로로 만든다. 남는 창(검사와 셸 호출 사이)을 닫기 위해 조상 폴더를 `FILE_SHARE_DELETE` 없이 열어 두는 방법은 **후속 과제**다. M0-S1 E7은 공유 R|W|D 핸들만 측정했으므로, 공유 삭제 없는 조상 핸들이 같은 볼륨 rename(휴지통 이동) 자체를 막는지 먼저 측정해야 한다.
+- 〔M3 구현 결정〕 260자 한도는 Python 코드 포인트가 아니라 **UTF-16 코드 단위**(`utf16_len`)로 센다(BMP 밖 문자는 2). 대상, 재보행의 모든 하위 경로, 볼륨 pre-flight, 미리보기 제외에 같은 함수를 쓴다.
+- 〔M3 구현 결정〕 셸 호출이나 결과 판정 중 Ctrl+C·예외가 오면 파일 시스템만 보고 상태를 판정해(`target_present`) `after`를 결과 `interrupted`로 쓰고, 대상이 사라졌으면 "휴지통을 확인하세요" 경보를 출력한 뒤 예외를 다시 던진다. 프로세스가 죽어 `after`가 없는 `before`(같은 batch·seq)는 `history`에 "중단됨 - 휴지통을 확인하세요"로 나온다.
+- 〔M3 구현 결정〕 시간 제한: 항목당 셸 호출 600초, STA 스레드 시작·종료 대기 60초. 시간을 넘기면 결과 `timeout`으로 `after`를 쓰고 배치를 중단한다. 멈춘 스레드는 daemon이라 버려지고, 데이터 폴더 락은 정상적으로 풀린다. 그 recycler는 더 이상 작업을 받지 않는다.
+- 〔M3 구현 결정〕 셸이 성공을 보고했고 `$R`가 존재하는데 같은 경로에 **다른 file ID**의 항목이 다시 생겼으면(예: 곧바로 재생성된 `__pycache__`) "휴지통"으로 기록하고 "이동 후 다시 만들어짐"을 남긴다. file ID가 같으면 이동되지 않은 것이므로 거부다.
+- 〔M3 구현 결정〕 실행 시점에 1단계 스캔 게이트(현재 스캔인지, 24시간 이내인지)를 **항목마다** scan.db에서 다시 확인하고, 실행 중인 프로세스 목록도 항목마다 새로 읽는다.
+- 〔M3 구현 결정〕 `target: contents` 하위 항목이 나이 조건이나 잠금 필터에 걸리면 §7.1 4단계대로 **건너뜀(SKIPPED)**으로 기록한다. 그 밖의 규칙 조건 위반은 거부다.
+- 〔M3 구현 결정〕 `history`는 감사 기록의 `$R` 경로가 정확히 `X:\$Recycle.Bin\<SID>\$R...` 형식이고 로컬 고정 드라이브일 때만 존재 여부를 확인한다. 그 밖의 경로(UNC 등)는 건드리지 않고 "알 수 없음"으로 둔다. JSON이 아니거나 시각·크기·경로가 잘못된 줄(NaN·Infinity·범위 밖 값 포함)은 건너뛰고 개수를 표시한다.
+- 〔M3 구현 결정〕 저장소 센스: 머신 정책 `HKLM\SOFTWARE\Policies\Microsoft\Windows\StorageSense`(`ConfigStorageSenseGlobal`, `ConfigStorageSenseRecycleBinCleanupThreshold`)이 HKCU 값보다 우선한다. 저장소 센스가 휴지통을 N일 후 비우면 미리보기의 휴지통 한도 줄, 확인 화면, `--yes` 출력에 "약 N일 동안만 복원 가능"을 표시한다(읽기 전용).
 
 ---
 

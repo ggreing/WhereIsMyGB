@@ -84,3 +84,7 @@ def _fake_system_values(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(context, "entry_exists_provider", lambda p: False)
     monkeypatch.setattr(locales, "ui_language_provider", lambda: None)
     monkeypatch.delenv("STADV_LANG", raising=False)
+    # Recycle Bin / Storage Sense registry values: nothing set unless a test says so.
+    from storage_advisor.platform import recycle
+
+    monkeypatch.setattr(recycle, "registry_reader", lambda hive, sub, name: None)

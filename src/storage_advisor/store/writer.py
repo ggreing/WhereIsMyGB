@@ -331,6 +331,28 @@ class Writer:
         result = self._call(_Command(lambda conn: self._insert_findings(conn, records)))
         return cast(int, result)
 
+    def put_file_ids(self, items: list[tuple[str, int, str]]) -> int:
+        """Record ``(target_kind, target_id, file_id)`` identities of cleanup candidates.
+
+        DESIGN §5.3 stores ``file_id`` for cleanup candidates only: the scan service probes
+        the selectable ``trash`` findings after judging and the clean executor compares
+        them before moving anything (§7.1 step 2). ``target_kind`` is ``"dir"`` or
+        ``"file"``; rows of other scans are never touched. Returns the number of rows
+        updated.
+
+        Raises:
+            WriterError: the writer failed or the scan was cancelled.
+            RuntimeError: the scan was not started or is no longer running.
+            ValueError: an unknown ``target_kind``.
+        """
+        self._check_running("put_file_ids")
+        if any(kind not in ("dir", "file") for kind, _, _ in items):
+            raise ValueError("target_kind must be 'dir' or 'file'")
+        if not items:
+            return 0
+        result = self._call(_Command(lambda conn: self._update_file_ids(conn, items)))
+        return cast(int, result)
+
     def finish_scan(self, stats: ScanStats) -> ScanRow:
         """Drain the queue, then in the writer thread, in order:
 
@@ -781,6 +803,40 @@ class Writer:
             raise sqlite_writer_error(exc, "writing findings failed") from exc
         self.findings_written += len(records)
         return len(records)
+
+    def _update_file_ids(
+        self, conn: sqlite3.Connection | None, items: list[tuple[str, int, str]]
+    ) -> object:
+        ctx = self._ctx
+        if conn is None or ctx is None:
+            raise WriterError("the scan database is not open", code="writer_failed")
+        if self._cancel_requested():
+            raise WriterError("the scan was cancelled", code="cancelled")
+        dirs = [(fid, tid, ctx.scan_id) for kind, tid, fid in items if kind == "dir"]
+        files = [(fid, tid, ctx.scan_id) for kind, tid, fid in items if kind == "file"]
+        try:
+            conn.execute("BEGIN")
+            try:
+                n = 0
+                if dirs:
+                    n += conn.executemany(
+                        "UPDATE dir SET file_id = ? WHERE id = ? AND scan_id = ?", dirs
+                    ).rowcount
+                if files:
+                    n += conn.executemany(
+                        "UPDATE file SET file_id = ? WHERE id = ? AND dir_id IN "
+                        "(SELECT id FROM dir WHERE scan_id = ?)",
+                        files,
+                    ).rowcount
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        except BaseException as exc:
+            self._fail(exc, conn)
+            raise sqlite_writer_error(exc, "writing file ids failed") from exc
+        return n
 
     def _cancel_requested(self) -> bool:
         return self._discard or self.cancel_event.is_set()

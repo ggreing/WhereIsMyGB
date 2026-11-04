@@ -104,6 +104,11 @@ strict = true
 warn_unreachable = true
 pretty = true
 
+[[tool.mypy.overrides]]
+# pywin32 ships no type information; only trash/shellop.py imports it (lazily).
+module = ["pythoncom", "pywintypes", "win32com.*"]
+ignore_missing_imports = true
+
 # --- pytest -----------------------------------------------------------------------------------
 
 [tool.pytest.ini_options]
