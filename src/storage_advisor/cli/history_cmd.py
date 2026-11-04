@@ -27,14 +27,14 @@ from storage_advisor.platform import recycle
 from storage_advisor.platform.recycle import StorageSense
 from storage_advisor.trash.history import load_history
 
-__all__ = ["register", "storage_sense_provider", "storage_sense_text"]
+__all__ = ["register", "storage_sense_provider", "storage_sense_state", "storage_sense_text"]
 
 #: Storage Sense probe (tests replace it; it reads HKCU only).
 storage_sense_provider: Callable[[], StorageSense] = recycle.storage_sense
 
 
-def storage_sense_text(ss: StorageSense, lang: str) -> str:
-    """Human text for the Storage Sense state."""
+def storage_sense_state(ss: StorageSense, lang: str) -> str:
+    """Human text for the Storage Sense state ("on, empties the Recycle Bin after N days")."""
     if ss.enabled is None:
         state = tr(lang, "history_ss_unknown")
     elif not ss.enabled:
@@ -45,7 +45,12 @@ def storage_sense_text(ss: StorageSense, lang: str) -> str:
         state = tr(lang, "history_ss_never")
     else:
         state = tr(lang, "history_ss_days", days=ss.recycle_bin_days)
-    return tr(lang, "history_storage_sense", state=state)
+    return state
+
+
+def storage_sense_text(ss: StorageSense, lang: str) -> str:
+    """``Storage Sense: <state>``."""
+    return tr(lang, "history_storage_sense", state=storage_sense_state(ss, lang))
 
 
 def history(

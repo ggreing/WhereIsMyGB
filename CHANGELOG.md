@@ -136,3 +136,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Scans now record the file ID of every item that can be cleaned.
 - M3 safety review fixes: the item's identity is checked once more right before the shell call (and the shell gets exactly the path checked there); the 260 limit counts UTF-16 units, so names with emoji are measured correctly; Ctrl+C or an error during a move is recorded (`interrupted`, with what was observed) and `history` shows items whose outcome was never written as "interrupted - check the Recycle Bin"; a shell call that hangs for 10 minutes stops the batch (`timeout`) and releases the lock; a folder an app recreates right after it was recycled is no longer reported as refused; removing items from the selection (`-g2`, `-1-5`, `-safe`) now also removes REVIEW items; an unusable `--exclude` handle stops the run (exit 2); `history` only checks real Recycle Bin item paths and skips damaged audit lines; the scan age, current-scan check and running applications are re-checked for every item during the run; `%TEMP%` items that are too new or in use are reported as skipped; Recycle Bin registry values of the wrong type refuse the volume; the `RecycleBinSize` policy uses the stricter of the user and machine values.
 - `clean` warns when Storage Sense will empty the Recycle Bin ("items stay recoverable for about N day(s)"), honouring the machine policy over your own setting.
+- `stadv report --plan` (DESIGN §10.3): one table that ranks what `clean` can move to the
+  Recycle Bin (the same groups `g1`, `g2`, ... as `clean`, with risk labels and how many
+  items are selected by default) together with the commands stadv only shows as text
+  (`ollama rm`, `docker system prune` + vhdx compact, `pnpm store prune`, ...), by the
+  space they would free. Groups you can take in bulk and commands come first; REVIEW
+  items are flagged "pick by handle" with their handles. Below the table: how much the
+  Recycle Bin holds now (empty it in Explorer to get that space back at once), how many
+  items fit under the Recycle Bin limit and how many would exceed it, the Storage Sense
+  warning (items stay recoverable for about N days), a warning when the scan is older
+  than the 24 hours `clean` accepts, and the items left out with the reason: application
+  running, path too long, sync folder (needs `--allow-sync-root`), administrator
+  required (use Disk Cleanup). `--json` and `--lang en|ko` are supported; nothing is
+  ever run.
+- `stadv doctor` is now a real read-only check-up (it replaces the placeholder): OS
+  build, Python/stadv version and whether it runs as a frozen exe, elevation (with the
+  `runas /trustlevel:0x20000` hint), LongPathsEnabled, the VC++ runtime, CPU instruction
+  sets (AVX/AVX2/AVX-512, for the local engine planned for v0.2), the Recycle Bin
+  policies and, for the system drive and every drive you scanned (or `--volume X:`),
+  MaxCapacity, NukeOnDelete and the current usage, Storage Sense and its retention, sync
+  folders (names only; never opened), TEMP/TMP of your user environment against the
+  process, rule templates (resolved roots and rules disabled for this run), your rules in
+  `rules.d` (count, ids, errors), the data folders and their ownership marker, the lock,
+  `scan.db` (size, version) and the last scan per folder, and "local AI: not available
+  in v0.1". Each check is OK / WARN / FAIL / INFO with a one-line hint; the exit status
+  is 1 when any check FAILs. `--json`, `--plain`, `--lang en|ko`. Other drive letters
+  are never enumerated.
+- `stadv doctor --export PATH` writes a diagnostics bundle (`.json`, or `.zip` with
+  `doctor.json` and `scan_summary.json`) to attach to a bug report: the checks plus a
+  summary of each scan (root, counts, sizes, findings per risk; no file or folder names).
+  Your user name, profile path, SIDs and computer name are replaced with `<USER>`,
+  `<USERPROFILE>`, `<SID>` and `<HOST>`. It refuses to write directly into your profile,
+  a well-known folder (Desktop, Documents, ...) or a drive root, and anywhere on a network
+  path or inside a cloud sync folder.

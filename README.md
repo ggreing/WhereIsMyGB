@@ -2,8 +2,10 @@
 
 # Storage Advisor (working title)
 
-> **Status: pre-alpha, design phase.** Nothing here cleans anything yet. The CLI only has
-> `--version` and a placeholder `doctor` command. Do not use it on real data.
+> **Status: pre-release (v0.1 in development).** Scanning, rule-based findings, the
+> execution plan, recycle-bin-only cleaning, history and `doctor` work on Windows. There
+> is no PyPI package or signed executable yet: install from source as shown below, and
+> read the preview of every `clean` before you add `--execute`.
 
 Storage Advisor is a Windows-first, open-source command-line tool that scans your local disk and
 goes beyond "what is big" to explain **"can I remove this, and why?"**
@@ -35,13 +37,46 @@ goes beyond "what is big" to explain **"can I remove this, and why?"**
   they are sent.
 - **No self-elevation.** It never asks for administrator rights, and it refuses to clean when
   it is run elevated.
-- OneDrive and other sync folders get extra warnings, because deletions there sync to every
-  device.
+- **Fail closed.** Every item is checked again right before it moves (same file ID, no
+  links inside, not protected, not changed since the scan, Recycle Bin large enough); if
+  anything cannot be confirmed, the item is refused and left where it is.
+- **Sync folders are skipped by default.** OneDrive and other cloud sync roots are not
+  scanned unless you pass `--include-sync-roots`, and items there also need
+  `--allow-sync-root`, because a deletion there reaches every device.
+- **Storage Sense caveat.** If Storage Sense is set to empty the Recycle Bin after N days,
+  recycled items can only be restored for about N days; `report --plan`, `clean`,
+  `history` and `doctor` say so.
 
 ## Design
 
 - [Design document (Korean)](docs/DESIGN.md)
 - [Architecture Decision Records](docs/adr/README.md)
+
+## Usage (pre-release, from source)
+
+Requirements: Windows 10 22H2 or later (cleaning is Windows only; scanning and reports also
+run on Linux and macOS), Python 3.12+ and [uv](https://docs.astral.sh/uv/). There is no
+PyPI release yet. In a copy of this repository:
+
+```console
+py -3.13 -m uv sync                 # installs stadv into .venv (elsewhere: uv sync)
+uv run stadv scan                   # your profile by default, or: uv run stadv scan D:\work
+uv run stadv report                 # what takes space, findings by rule with handles <scan>:<id>
+uv run stadv report --plan          # one ranked plan: Recycle Bin groups + commands to run yourself
+uv run stadv clean                  # preview only: groups g1, g2, ..., capacity, what is left out
+uv run stadv clean --select 7f3a9c:42,7f3a9c:43 --execute   # move these to the Recycle Bin
+uv run stadv history                # what was moved, where it is in the Recycle Bin
+uv run stadv doctor                 # read-only check-up; --export diag.zip for a bug report
+```
+
+- `clean` without `--execute` never moves anything. `--execute` asks for a selection
+  (`1-5,8`, `g2`, `-g2.3`, `safe`, `none`, `?`) and a confirmation; add `--yes` to skip
+  the prompts (it then needs `--select` handles). REVIEW items can only be picked by handle.
+- Commands such as `ollama rm` or `docker system prune` are only ever shown as text: stadv
+  never runs them.
+- Every command takes `--plain`; `report`, `clean`, `history` and `doctor` take
+  `--lang en|ko` (or set `STADV_LANG`); `scan`, `report` and `doctor` can print `--json`.
+  `STADV_HOME` moves stadv's own data (scan database, audit log) to another local folder.
 
 ## Development quickstart
 

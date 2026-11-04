@@ -53,6 +53,7 @@ from storage_advisor.rules.templates import TemplateContext
 __all__ = [
     "SYNC_ANCESTOR_MARKERS",
     "JudgeContext",
+    "ancestor_sync_roots",
     "canonical_provider",
     "entry_exists_provider",
     "gather_context",
@@ -88,15 +89,16 @@ def _canonical_or_none(path: str) -> str | None:
 
 
 def _entry_exists(path: str) -> bool:
-    if _IS_WINDOWS:
+    if sys.platform == "win32":
         from storage_advisor.platform import _win32
 
         return _win32.find_entry(path) is not None
-    try:
-        os.lstat(path)
-    except OSError:
-        return False
-    return True
+    else:
+        try:
+            os.lstat(path)
+        except OSError:
+            return False
+        return True
 
 
 def _install_dirs() -> list[str]:
@@ -187,8 +189,9 @@ def _prefix_map(anchors: Iterable[str], skip: list[str]) -> tuple[dict[str, str]
     return mapping, failed
 
 
-def _ancestor_sync_roots(root: str, skip: list[str]) -> list[str]:
-    """Keys of ancestors of ``root`` that hold a sync-client marker entry."""
+def ancestor_sync_roots(root: str, skip: list[str]) -> list[str]:
+    """Keys of ancestors of ``root`` that hold a sync-client marker entry (``root`` itself
+    is not probed; ancestors inside ``skip`` stop the walk)."""
     norm = _norm(root)
     if norm is None:
         return []
@@ -246,7 +249,7 @@ def gather_context(
     probe = TemplateContext(prefix_map=prefix_map)
     sync = [probe.remap_key(k) or k for k in raw_sync]
     if preflight is not None:
-        sync.extend(_ancestor_sync_roots(preflight.root, sync))
+        sync.extend(ancestor_sync_roots(preflight.root, sync))
     tool_paths: list[str] = []
     if dirs is not None:
         tool_paths.extend(os.fspath(d) for d in (dirs.data, dirs.cache, dirs.log))

@@ -5,9 +5,10 @@ from __future__ import annotations
 import pytest
 from typer.testing import CliRunner
 
+from fixtures.doctor import fake_probes as probes
 from storage_advisor import __version__
+from storage_advisor.cli import doctor_cmd
 from storage_advisor.cli.app import app
-from storage_advisor.platform import win_env
 
 runner = CliRunner()
 
@@ -23,10 +24,11 @@ def test_no_args_shows_help() -> None:
     assert "doctor" in result.output
 
 
-def test_doctor_exits_zero_and_reports_probes() -> None:
-    result = runner.invoke(app, ["doctor"])
+def test_doctor_exits_zero_and_reports_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(doctor_cmd, "probes_factory", probes)
+    result = runner.invoke(app, ["doctor", "--lang", "en"])
     assert result.exit_code == 0, result.output
-    for label in ("Python", "Platform", "Elevated", "LongPathsEnabled"):
+    for label in ("Runtime", "Operating system", "Elevation", "LongPathsEnabled"):
         assert label in result.output
 
 
@@ -34,7 +36,7 @@ def test_doctor_survives_elevation_probe_failure(monkeypatch: pytest.MonkeyPatch
     def boom() -> bool:
         raise OSError("token query failed")
 
-    monkeypatch.setattr(win_env, "is_elevated", boom)
-    result = runner.invoke(app, ["doctor"])
+    monkeypatch.setattr(doctor_cmd, "probes_factory", lambda: probes(elevated=boom))
+    result = runner.invoke(app, ["doctor", "--lang", "en"])
     assert result.exit_code == 0, result.output
     assert "unknown" in result.output

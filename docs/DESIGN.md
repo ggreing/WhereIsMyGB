@@ -943,7 +943,7 @@ sha256(canonical_json(bucketed payload as sent)
 | `<tool> history` | 이동 기록과 휴지통 위치 |
 | `<tool> model list\|download\|import\|remove` | 모델 관리 |
 | `<tool> config get\|set\|set-key\|remove-key` | 설정과 키 관리 |
-| `<tool> doctor [--export]` | 환경 진단: CPU 명령어 셋, VC++ 런타임, LongPathsEnabled, 휴지통 상태와 정책, Storage Sense, UAC/권한, sync root, 템플릿 검증 결과, 로드된 사용자 규칙, 엔진·모델. `--export`는 마스킹된 진단 번들을 만든다 |
+| `<tool> doctor [--export PATH] [--volume X:]` | 환경 진단(v0.1 결정은 §10.4): CPU 명령어 셋, VC++ 런타임, LongPathsEnabled, 휴지통 상태와 정책, Storage Sense, UAC/권한, sync root, 템플릿 검증 결과, 로드된 사용자 규칙, 엔진·모델. `--export`는 마스킹된 진단 번들을 만든다 |
 | `<tool> uninstall-data [--keep-models]` | §9.2 계약에 따른 정리 |
 
 ### 10.2 출력 원칙
@@ -955,6 +955,8 @@ sha256(canonical_json(bucketed payload as sent)
 
 ### 10.3 실행 계획 (`report --plan`)
 
+> v0.1 구현 결정은 §10.4에 정리했다.
+
 휴지통으로 이동할 항목과 네이티브 명령 단계를 **하나의 순위표**로 보여준다.
 
 ```
@@ -965,6 +967,25 @@ sha256(canonical_json(bucketed payload as sent)
  4   6.1 GB   휴지통 (g3: Chromium 캐시)      SAFE   ※ Edge 실행 중 1.2 GB 제외
  …  현재 휴지통 12.4 GB — 탐색기에서 비우면 즉시 확보
 ```
+
+### 10.4 v0.1 구현 결정: `report --plan`, `doctor` (2026-11-05) 〔v0.1 구현 결정〕
+
+코드 위치는 `cli/plan_view.py`, `cli/doctor_cmd.py`, `doctor/`, `platform/sysinfo.py`이다.
+
+**`report --plan`**
+
+- 〔v0.1 구현 결정〕 휴지통 행은 `clean`의 `build_plan`을 그대로 쓴다. 그래서 풀, 그룹 번호(`g1`, `g2` …), 제외 사유가 `clean` 미리보기와 같다. PATH와 `--scan`은 스캔만 고르고, 계획은 언제나 그 스캔 전체를 다룬다(그룹 번호를 `clean`과 맞추기 위해).
+- 〔v0.1 구현 결정〕 24시간이 지난 스캔도 계획은 보여 주고 "clean이 거부한다, 다시 스캔하라"는 경고를 붙인다. 루트의 현재 스캔이 아니면 `clean`처럼 거부한다(종료 3).
+- 〔v0.1 구현 결정〕 순위: 일괄 선택할 수 있는 휴지통 행(`bulk_ok` 항목)과 명령 행을 예상 확보량 순으로 먼저 놓고, 핸들로만 고를 수 있는 행("검토 필요, 핸들로 선택", 처음 3개 핸들 표시)을 그 뒤에 확보량 순으로 놓는다. 한 그룹에 `bulk_ok` 항목과 아닌 항목이 섞이면 같은 그룹 번호로 두 행이 된다.
+- 〔v0.1 구현 결정〕 명령 행은 권고 finding(`native_command`/`explain_only`, 보호 목록의 docker vhdx·hiberfil 안내)을 `native_cleanup` 허용 목록 id별로 묶고, 관련 finding의 `reclaim_alloc` 합을 예상 크기로 쓴다. `trash` 규칙의 대체 명령(`pip cache purge` 등)은 휴지통 행과 같은 공간이므로 명령 행에 넣지 않는다. 관리자 권한이 필요한 항목(`requires_admin`)은 명령 행이 아니라 제외 목록에 "관리자 권한 필요: <Disk Cleanup 등 안내>"로 넣는다.
+- 〔v0.1 구현 결정〕 휴지통 한도 줄은 계획 순서대로 모든 휴지통 행 항목에 `capacity_plan`을 적용한 결과다. 현재 휴지통 사용량은 그 볼륨들에서, 휴지통 행이 없으면 스캔 루트의 볼륨에서 읽는다. 제외된 항목의 크기는 같은 규칙의 첫 휴지통 행에 "이 규칙의 N 제외"로도 표시한다.
+
+**`doctor`**
+
+- 〔v0.1 구현 결정〕 휴지통 볼륨 검사는 시스템 드라이브, `scan.db`에 기록된 루트의 드라이브, `--volume`으로 지정한 드라이브에만 한다. 다른 드라이브 문자는 열거하지 않는다(가상 클라우드 드라이브가 `DRIVE_FIXED`로 보일 수 있다). `DRIVE_FIXED`가 아니면 `GetDriveTypeW` 말고는 아무것도 부르지 않는다. 판정은 실행기와 같은 `VolumeGate`를 쓴다.
+- 〔v0.1 구현 결정〕 상태 기준: **FAIL**은 `clean`이 동작할 수 없는 경우다(NoRecycleFiles, NukeOnDelete, 휴지통 정책 형식 오류, MaxCapacity 없음, 볼륨 GUID 없음, 거부된 `STADV_HOME`, 마커 없는 기존 폴더, 내장 카탈로그 로드 실패). **WARN**은 관리자 실행, 22H2 미만 Windows, 휴지통 80% 이상 사용, 저장소 센스의 휴지통 자동 비움, TEMP/TMP 불일치, 템플릿으로 꺼진 규칙, 사용자 규칙 오류, 잠금 사용 중, 쓸 수 없는 scan.db, 고정 디스크가 아니거나 NTFS/ReFS가 아닌 볼륨이다. LongPathsEnabled 꺼짐과 VC++ 런타임 없음은 v0.1에 영향이 없어 INFO다. 검사 하나가 예외를 내면 그 검사만 WARN("검사 실패")으로 보고하고 나머지는 계속한다.
+- 〔v0.1 구현 결정〕 잠금 검사는 잠금 파일이 없으면 만들지 않고 "사용 가능"으로 본다. 있으면 잡았다가 바로 놓아 본다.
+- 〔v0.1 구현 결정〕 `--export`: `.json`이면 JSON 하나, `.zip`이면 `doctor.json`과 `scan_summary.json`. 스캔 요약에는 루트, 시각, 개수, 크기, 위험도별 finding 합계만 있고 파일·폴더 이름은 없다. 모든 문자열을 쓰기 전에 가린다: SID → `<SID>`, 프로필 경로(USERPROFILE, Profile known folder와 그 canonical 형태, 대소문자·구분자 무관, 세그먼트 경계까지만) → `<USERPROFILE>`, 사용자 이름(USERNAME과 프로필 마지막 세그먼트)과 컴퓨터 이름은 **단어 단위**로 `<USER>`/`<HOST>`. 사용자 이름이 흔한 단어("user")면 안내 문장 속 같은 단어도 가려진다(과잉 마스킹을 택함). 검사 제목·라벨 같은 도구 고정 텍스트는 가리지 않는다. 저장 폴더는 `STADV_HOME`과 같은 검증(`validate_override_root`)을 통과해야 하고, 동기화 폴더(OneDrive 환경 변수, 레지스트리 등록, 상위 폴더의 동기화 마커) 안이면 거부한다. 같은 이름의 파일은 일반 파일일 때만 덮어쓴다.
 
 ---
 

@@ -307,6 +307,285 @@ MESSAGES["ko"].update(
     }
 )
 
+#: ``stadv report --plan`` (DESIGN §10.3).
+MESSAGES["en"].update(
+    {
+        "plan_title": "Execution plan for scan {uid} of {root}, finished {when}",
+        "plan_stale": "This scan is {hours} h old; stadv clean refuses scans older than 24 h. "
+        "Run 'stadv scan' again before cleaning.",
+        "plan_reclaim": "Est. reclaim",
+        "plan_method": "Method",
+        "plan_label": "Risk",
+        "plan_method_recycle": "Recycle Bin (g{group}: {title} x{count})",
+        "plan_method_command": "Command: {command}",
+        "plan_text_only": "TEXT ONLY",
+        "plan_default": "{n:,} selected by default",
+        "plan_pick_by_handle": "needs review, pick by handle: --select {handles}",
+        "plan_row_excluded": "{size} of this rule not included (see below)",
+        "plan_hardlink": "hard-linked data: may free less",
+        "plan_empty": "Nothing to plan: no item can go to the Recycle Bin and no command applies.",
+        "plan_bin_usage": "Recycle Bin {root} holds {size} now: empty it in Explorer to reclaim "
+        "that space now.",
+        "plan_bin_empty": "Recycle Bin {root} is empty.",
+        "plan_budget": "Recycle Bin {root}: limit {cap}, {used} in use -> {fit} ({fit_size}) can "
+        "move now",
+        "plan_budget_over": "; {over} ({over_size}) exceed the limit",
+        "plan_storage_sense": "Storage Sense empties the Recycle Bin after {days} day(s): recycled "
+        "items stay recoverable for about {days} day(s) only.",
+        "plan_next": "Next: 'stadv clean' (preview), then 'stadv clean --select <handles> "
+        "--execute' (or g<n> at its prompt).",
+        "plan_commands_note": "stadv never runs the commands above (TEXT ONLY); run them yourself.",
+        "plan_reason.requires_admin": "administrator required",
+    }
+)
+MESSAGES["ko"].update(
+    {
+        "plan_title": "{root} 스캔 {uid}의 실행 계획 (완료 {when})",
+        "plan_stale": "이 스캔은 {hours}시간 전 것입니다. stadv clean은 24시간이 지난 스캔을 "
+        "거부합니다. 정리 전에 'stadv scan'을 다시 실행하세요.",
+        "plan_reclaim": "예상 확보",
+        "plan_method": "방법",
+        "plan_label": "위험도",
+        "plan_method_recycle": "휴지통 (g{group}: {title} ×{count})",
+        "plan_method_command": "명령: {command}",
+        "plan_text_only": "TEXT ONLY",
+        "plan_default": "기본 선택 {n:,}개",
+        "plan_pick_by_handle": "검토 필요, 핸들로 선택: --select {handles}",
+        "plan_row_excluded": "이 규칙의 {size} 제외 (아래 참고)",
+        "plan_hardlink": "하드링크 공유: 실제 확보량이 적을 수 있음",
+        "plan_empty": "계획할 항목이 없습니다. 휴지통으로 옮길 항목도, 해당하는 명령도 없습니다.",
+        "plan_bin_usage": "휴지통 {root}에 지금 {size}가 있습니다. 탐색기에서 비우면 바로 "
+        "확보됩니다.",
+        "plan_bin_empty": "휴지통 {root}은(는) 비어 있습니다.",
+        "plan_budget": "휴지통 {root}: 한도 {cap}, 사용 중 {used} -> 지금 {fit}({fit_size}) "
+        "이동 가능",
+        "plan_budget_over": "; {over}({over_size})는 한도 초과",
+        "plan_storage_sense": "저장소 센스가 {days}일 후 휴지통을 비웁니다. 휴지통으로 옮긴 "
+        "항목은 약 {days}일 동안만 복원할 수 있습니다.",
+        "plan_next": "다음: 'stadv clean'(미리보기) 후 'stadv clean --select <핸들> --execute' "
+        "(프롬프트에서는 g<번호>).",
+        "plan_commands_note": "위 명령(TEXT ONLY)은 stadv가 실행하지 않습니다. 직접 실행하세요.",
+        "plan_reason.requires_admin": "관리자 권한 필요",
+    }
+)
+
+#: ``stadv doctor`` (DESIGN §10.1).
+MESSAGES["en"].update(
+    {
+        "doctor_section.system": "System",
+        "doctor_section.recycle": "Recycle Bin",
+        "doctor_section.rules": "Rules and sync folders",
+        "doctor_section.data": "stadv data",
+        "doctor_section.engine": "Local AI",
+        "doctor.os": "Operating system",
+        "doctor.python": "Runtime",
+        "doctor.elevation": "Elevation (admin)",
+        "doctor.long_paths": "LongPathsEnabled",
+        "doctor.vc_runtime": "VC++ runtime",
+        "doctor.cpu": "CPU instruction sets",
+        "doctor.recycle_policy": "Recycle Bin policies",
+        "doctor.recycle_volume": "Recycle Bin {root}",
+        "doctor.storage_sense": "Storage Sense",
+        "doctor.sync_roots": "Sync folders",
+        "doctor.temp": "TEMP / TMP",
+        "doctor.templates": "Rule templates",
+        "doctor.user_rules": "User rules (rules.d)",
+        "doctor.data_dirs": "Data folders",
+        "doctor.lock": "Data-folder lock",
+        "doctor.scan_db": "scan.db",
+        "doctor.scans": "Last scan per folder",
+        "doctor.engine": "Engine and models",
+        "doctor_na": "not applicable on this platform",
+        "doctor_unknown": "unknown",
+        "doctor_on": "on",
+        "doctor_off": "off",
+        "doctor_none": "none",
+        "doctor_none_found": "none found",
+        "doctor_not_set": "not set",
+        "doctor_not_found": "not found",
+        "doctor_unreadable": "unreadable",
+        "doctor_not_created": "not created yet",
+        "doctor_frozen": "frozen executable",
+        "doctor_not_frozen": "Python install (not frozen)",
+        "doctor_elevated": "elevated (administrator)",
+        "doctor_not_elevated": "not elevated",
+        "doctor_percent": "{n}%",
+        "doctor_policy_value": "NoRecycleFiles {no_recycle}, RecycleBinSize {size}",
+        "doctor_not_fixed": "not a fixed local drive ({kind})",
+        "doctor_bin_value": "limit {cap}, {used} in use",
+        "doctor_sync_value": "{n} found (first: {first})",
+        "doctor_temp_differs": "{names} differs between your user environment and this process",
+        "doctor_templates_value": "{usable} of {enabled} enabled rules usable",
+        "doctor_user_rules_value": "{files} file(s), {rules} rule(s)",
+        "doctor_lock_free": "free",
+        "doctor_lock_busy": "held by another stadv process",
+        "doctor_scan_db_value": "schema v{version}, {size}, {n} completed scan(s)",
+        "doctor_scan_db_bad": "{size}, cannot be used ({code})",
+        "doctor_engine_value": "not available in v0.1",
+        "doctor_check_failed": "check failed: {error}",
+        "doctor_summary": "{ok} OK, {warn} WARN, {fail} FAIL, {info} INFO",
+        "doctor_exported": "Diagnostics written to {path} (user name, profile path, SIDs and "
+        "computer name masked).",
+        "doctor_hint_tier2": "stadv clean is disabled on this platform (Windows only); scan and "
+        "report work.",
+        "doctor_hint_old_windows": "stadv supports Windows 10 22H2 (build 19045) and later.",
+        "doctor_hint_elevated": "stadv clean refuses to run elevated. Use a normal terminal, or: "
+        'runas /trustlevel:0x20000 "stadv clean ..."',
+        "doctor_hint_elevation_unknown": "The token could not be queried; stadv clean treats "
+        "this as elevated and refuses.",
+        "doctor_hint_long_paths": "Paths of 260+ characters are never recycled by stadv anyway; "
+        "turning this on only helps other tools.",
+        "doctor_hint_vc_runtime": "Not needed in v0.1; the local AI engine (v0.2) will need the "
+        "Visual C++ 2015-2022 runtime.",
+        "doctor_hint_cpu": "Informational: the local AI engine (v0.2) picks its build from these.",
+        "doctor_hint_policy_unknown": "A Recycle Bin policy has an unexpected registry type; "
+        "stadv clean refuses every volume until it is fixed.",
+        "doctor_hint_no_recycle": "Windows deletes instead of recycling; stadv clean refuses "
+        "everything while this policy is set.",
+        "doctor_hint_not_fixed": "stadv never recycles on this drive.",
+        "doctor_hint_bin_full": "The Recycle Bin is nearly full: empty it in Explorer so stadv "
+        "clean can move more without pushing older items out.",
+        "doctor_hint_bin_refused": "stadv clean refuses items on this volume.",
+        "doctor_hint_bin.nuke_on_delete": "Recycle Bin properties: choose 'Custom size' instead "
+        "of 'Don't move files to the Recycle Bin'.",
+        "doctor_hint_bin.capacity_unknown": "Open the Recycle Bin properties in Explorer and "
+        "press OK once so Windows records the size; until then stadv clean refuses this volume.",
+        "doctor_hint_bin.no_recycle_policy": "Windows deletes instead of recycling; stadv clean "
+        "refuses everything while this policy is set.",
+        "doctor_hint_bin.unsupported_fs": "Only NTFS and ReFS volumes are used by stadv clean.",
+        "doctor_hint_storage_sense": "Recycled items stay recoverable for about {days} day(s); "
+        "'stadv history' shows where they went.",
+        "doctor_hint_sync": "Not scanned by default; deletions there sync to every device "
+        "(--include-sync-roots, --allow-sync-root).",
+        "doctor_hint_temp_unset": "HKCU\\Environment has no TEMP/TMP; the TEMP rules are disabled.",
+        "doctor_hint_temp_differs": "stadv's TEMP rules use your user environment "
+        "(HKCU\\Environment), not this process.",
+        "doctor_hint_not_reconciled": "Your profile could not be matched with scanned paths; "
+        "only protected items are shown (fail closed).",
+        "doctor_hint_templates": "Disabled for this run: {ids} (see the notices of 'stadv "
+        "report').",
+        "doctor_hint_user_rules_none": "Put your own YAML rules in {folder}.",
+        "doctor_hint_user_rules_errors": "{n} problem(s); see the doctor --json output or the "
+        "notices of 'stadv report'.",
+        "doctor_hint_home_refused": "Fix or unset STADV_HOME.",
+        "doctor_hint_foreign": "A folder exists without the {marker} marker; stadv will not use "
+        "it. Move it away or choose another STADV_HOME.",
+        "doctor_hint_not_created": "Created by the first 'stadv scan'.",
+        "doctor_hint_lock_busy": "Another stadv command is running; wait for it to finish.",
+        "doctor_hint_no_scan": "Run 'stadv scan' first.",
+        "doctor_hint_scan_db": "The next 'stadv scan' rebuilds it.",
+        "doctor_hint_scan_old": "stadv clean needs a scan from the last 24 hours.",
+        "doctor_hint_engine": "Local AI analysis arrives in v0.2; v0.1 decides by rules only.",
+    }
+)
+MESSAGES["ko"].update(
+    {
+        "doctor_section.system": "시스템",
+        "doctor_section.recycle": "휴지통",
+        "doctor_section.rules": "규칙과 동기화 폴더",
+        "doctor_section.data": "stadv 데이터",
+        "doctor_section.engine": "로컬 AI",
+        "doctor.os": "운영체제",
+        "doctor.python": "런타임",
+        "doctor.elevation": "권한 상승(관리자)",
+        "doctor.long_paths": "LongPathsEnabled",
+        "doctor.vc_runtime": "VC++ 런타임",
+        "doctor.cpu": "CPU 명령어 셋",
+        "doctor.recycle_policy": "휴지통 정책",
+        "doctor.recycle_volume": "휴지통 {root}",
+        "doctor.storage_sense": "저장소 센스",
+        "doctor.sync_roots": "동기화 폴더",
+        "doctor.temp": "TEMP / TMP",
+        "doctor.templates": "규칙 템플릿",
+        "doctor.user_rules": "사용자 규칙 (rules.d)",
+        "doctor.data_dirs": "데이터 폴더",
+        "doctor.lock": "데이터 폴더 잠금",
+        "doctor.scan_db": "scan.db",
+        "doctor.scans": "폴더별 마지막 스캔",
+        "doctor.engine": "엔진과 모델",
+        "doctor_na": "이 플랫폼에는 해당 없음",
+        "doctor_unknown": "알 수 없음",
+        "doctor_on": "켜짐",
+        "doctor_off": "꺼짐",
+        "doctor_none": "없음",
+        "doctor_none_found": "찾지 못함",
+        "doctor_not_set": "설정 안 됨",
+        "doctor_not_found": "찾지 못함",
+        "doctor_unreadable": "읽을 수 없음",
+        "doctor_not_created": "아직 만들어지지 않음",
+        "doctor_frozen": "실행 파일(frozen)",
+        "doctor_not_frozen": "Python 설치본(frozen 아님)",
+        "doctor_elevated": "관리자 권한으로 실행 중",
+        "doctor_not_elevated": "일반 권한",
+        "doctor_percent": "{n}%",
+        "doctor_policy_value": "NoRecycleFiles {no_recycle}, RecycleBinSize {size}",
+        "doctor_not_fixed": "로컬 고정 디스크가 아님 ({kind})",
+        "doctor_bin_value": "한도 {cap}, 사용 중 {used}",
+        "doctor_sync_value": "{n}개 발견 (첫 번째: {first})",
+        "doctor_temp_differs": "{names} 값이 사용자 환경과 이 프로세스에서 다름",
+        "doctor_templates_value": "활성 규칙 {enabled}개 중 {usable}개 사용 가능",
+        "doctor_user_rules_value": "파일 {files}개, 규칙 {rules}개",
+        "doctor_lock_free": "사용 가능",
+        "doctor_lock_busy": "다른 stadv 프로세스가 사용 중",
+        "doctor_scan_db_value": "스키마 v{version}, {size}, 완료된 스캔 {n}개",
+        "doctor_scan_db_bad": "{size}, 사용할 수 없음 ({code})",
+        "doctor_engine_value": "v0.1에서는 제공하지 않음",
+        "doctor_check_failed": "검사 실패: {error}",
+        "doctor_summary": "OK {ok}, WARN {warn}, FAIL {fail}, INFO {info}",
+        "doctor_exported": "진단 정보를 {path}에 저장했습니다 (사용자 이름, 프로필 경로, SID, "
+        "컴퓨터 이름은 가림).",
+        "doctor_hint_tier2": "이 플랫폼에서는 stadv clean을 쓸 수 없습니다(Windows 전용). "
+        "scan과 report는 동작합니다.",
+        "doctor_hint_old_windows": "stadv는 Windows 10 22H2(빌드 19045) 이상을 지원합니다.",
+        "doctor_hint_elevated": "stadv clean은 관리자 권한에서 실행을 거부합니다. 일반 터미널을 "
+        ' 쓰거나 runas /trustlevel:0x20000 "stadv clean ..."을 사용하세요.',
+        "doctor_hint_elevation_unknown": "토큰을 조회하지 못했습니다. stadv clean은 이를 관리자 "
+        "권한으로 보고 거부합니다.",
+        "doctor_hint_long_paths": "260자 이상 경로는 어차피 stadv가 휴지통으로 옮기지 않습니다. "
+        "켜면 다른 도구에만 도움이 됩니다.",
+        "doctor_hint_vc_runtime": "v0.1에는 필요 없습니다. 로컬 AI 엔진(v0.2)에는 Visual C++ "
+        "2015-2022 런타임이 필요합니다.",
+        "doctor_hint_cpu": "참고용: 로컬 AI 엔진(v0.2)이 이 정보로 빌드를 고릅니다.",
+        "doctor_hint_policy_unknown": "휴지통 정책의 레지스트리 형식이 예상과 다릅니다. 고칠 "
+        "때까지 stadv clean은 모든 볼륨을 거부합니다.",
+        "doctor_hint_no_recycle": "Windows가 휴지통 대신 바로 삭제합니다. 이 정책이 켜져 있는 "
+        "동안 stadv clean은 모두 거부합니다.",
+        "doctor_hint_not_fixed": "stadv는 이 드라이브에서 휴지통 이동을 하지 않습니다.",
+        "doctor_hint_bin_full": "휴지통이 거의 찼습니다. 탐색기에서 비워야 오래된 항목을 밀어내지 "
+        "않고 더 옮길 수 있습니다.",
+        "doctor_hint_bin_refused": "stadv clean은 이 볼륨의 항목을 거부합니다.",
+        "doctor_hint_bin.nuke_on_delete": "휴지통 속성에서 '파일을 휴지통에 버리지 않고 바로 "
+        "제거' 대신 '사용자 지정 크기'를 선택하세요.",
+        "doctor_hint_bin.capacity_unknown": "탐색기에서 휴지통 속성을 열고 확인을 한 번 누르면 "
+        "Windows가 크기를 기록합니다. 그 전까지 stadv clean은 이 볼륨을 거부합니다.",
+        "doctor_hint_bin.no_recycle_policy": "Windows가 휴지통 대신 바로 삭제합니다. 이 정책이 "
+        "켜져 있는 동안 stadv clean은 모두 거부합니다.",
+        "doctor_hint_bin.unsupported_fs": "stadv clean은 NTFS와 ReFS 볼륨만 사용합니다.",
+        "doctor_hint_storage_sense": "휴지통으로 옮긴 항목은 약 {days}일 동안만 복원할 수 "
+        "있습니다. 위치는 'stadv history'에서 볼 수 있습니다.",
+        "doctor_hint_sync": "기본적으로 스캔하지 않습니다. 이곳의 삭제는 모든 기기에 동기화됩니다 "
+        "(--include-sync-roots, --allow-sync-root).",
+        "doctor_hint_temp_unset": "HKCU\\Environment에 TEMP/TMP가 없어 TEMP 규칙이 꺼집니다.",
+        "doctor_hint_temp_differs": "stadv의 TEMP 규칙은 이 프로세스가 아니라 사용자 환경 "
+        "(HKCU\\Environment) 값을 씁니다.",
+        "doctor_hint_not_reconciled": "프로필을 스캔 경로와 맞추지 못해 보호 항목만 "
+        "표시합니다(fail closed).",
+        "doctor_hint_templates": "이번 실행에서 비활성: {ids} ('stadv report'의 규칙 알림 참고).",
+        "doctor_hint_user_rules_none": "직접 만든 YAML 규칙은 {folder}에 두세요.",
+        "doctor_hint_user_rules_errors": "문제 {n}건. doctor --json 출력이나 'stadv report'의 "
+        "규칙 알림을 확인하세요.",
+        "doctor_hint_home_refused": "STADV_HOME을 고치거나 해제하세요.",
+        "doctor_hint_foreign": "{marker} 마커 없는 폴더가 있어 stadv가 쓰지 않습니다. 옮기거나 "
+        "다른 STADV_HOME을 고르세요.",
+        "doctor_hint_not_created": "첫 'stadv scan' 때 만들어집니다.",
+        "doctor_hint_lock_busy": "다른 stadv 명령이 실행 중입니다. 끝날 때까지 기다리세요.",
+        "doctor_hint_no_scan": "먼저 'stadv scan'을 실행하세요.",
+        "doctor_hint_scan_db": "다음 'stadv scan'이 다시 만듭니다.",
+        "doctor_hint_scan_old": "stadv clean에는 24시간 이내의 스캔이 필요합니다.",
+        "doctor_hint_engine": "로컬 AI 분석은 v0.2에서 제공합니다. v0.1은 규칙으로만 판정합니다.",
+    }
+)
+
 
 def normalize_lang(value: str | None) -> str | None:
     """``"ko"``, ``"ko-KR"``, ``"ko_KR.UTF-8"`` -> ``"ko"``; ``"en..."`` -> ``"en"``; else None."""

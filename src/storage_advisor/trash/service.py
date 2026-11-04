@@ -300,8 +300,13 @@ def build_plan(
     rules: Mapping[str, Rule],
     processes: Callable[[], Counter[str]] = _processes.running_executables,
     now: float | None = None,
+    scan: ScanRow | None = None,
 ) -> Plan:
     """The preview plan (see module docstring).
+
+    ``scan`` is the scan to plan when no ``--select`` handle names one (default: the most
+    recent completed scan); ``stadv report --plan`` passes the scan its report shows. The
+    gates of step 1 apply to it either way.
 
     Raises:
         CleanRefusedError: no usable scan, or the scan is not current / too old.
@@ -329,7 +334,7 @@ def build_plan(
             continue
         wanted.append((h, fid))
     if row is None:
-        row = queries.latest_scan(conn)
+        row = scan if scan is not None else queries.latest_scan(conn)
         if row is None:
             raise CleanRefusedError(
                 "no completed scan found; run 'stadv scan' first", code="no_scan"

@@ -273,7 +273,10 @@ def list_entries(path: str) -> list[ListedEntry]:
         OSError: the directory or one of its entries cannot be read.
     """
     out: list[ListedEntry] = []
-    target = _w.api_path(path) if sys.platform == "win32" else path
+    if sys.platform == "win32":
+        target = _w.api_path(path)
+    else:
+        target = path
     with os.scandir(target) as it:
         for entry in it:
             st = entry.stat(follow_symlinks=False)

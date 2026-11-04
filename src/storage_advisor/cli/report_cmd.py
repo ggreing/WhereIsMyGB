@@ -1,4 +1,5 @@
-"""``stadv report [PATH] [--top N] [--risk R,...] [--lang L] [--scan UID] [--plain] [--json]``.
+"""``stadv report [PATH] [--top N] [--risk R,...] [--lang L] [--scan UID] [--plan]
+[--plain] [--json]``.
 
 Size view (M1) plus the findings of the rule judge (M2, DESIGN §6, §10). Opens scan.db
 read-only from ``core.appdirs.resolve_dirs().cache``
@@ -28,6 +29,12 @@ With PATH only findings inside PATH are listed.
 Flags are shown as text labels (no colour-only meaning); paths are rendered with
 ``rich.text.Text`` after control characters are replaced. ``--json`` emits the same data.
 No usable scan -> exit 1 with a hint to run ``stadv scan``.
+
+``--plan`` shows the execution plan of the selected scan instead (``cli.plan_view``,
+DESIGN §10.3): Recycle Bin groups and text-only commands in one table ranked by the space
+they free, then the Recycle Bin usage and capacity budget, the Storage Sense warning and
+the items left out with their reason. A scan that is not the current one of its root is
+refused (exit 3), as in ``stadv clean``.
 """
 
 from __future__ import annotations
@@ -51,7 +58,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from storage_advisor.cli import findings_view
+from storage_advisor.cli import findings_view, plan_view
 from storage_advisor.cli._text import clean as _clean
 from storage_advisor.core import paths
 from storage_advisor.core.appdirs import AppDirs, is_owned, resolve_dirs
@@ -657,6 +664,14 @@ def report(
     ] = None,
     plain: Annotated[bool, typer.Option("--plain", help="No table borders or styling.")] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
+    plan: Annotated[
+        bool,
+        typer.Option(
+            "--plan",
+            help="Show the execution plan: Recycle Bin groups and commands to run yourself, "
+            "ranked by the space they free.",
+        ),
+    ] = False,
 ) -> None:
     """Show what takes space in the last scan and what can be cleaned."""
     _ensure_utf8_stdout()
@@ -674,18 +689,27 @@ def report(
         conn = open_scan_db(db_path, readonly=True)
     except StadvError as exc:
         raise _fail(out_err, exc, as_json) from None
+    xplan: plan_view.ExecutionPlan | None = None
     try:
-        data = build_report(
-            conn,
-            path=Path(path) if path is not None else None,
-            scan_uid=scan_uid,
-            top=top,
-            risks=risks,
-        )
         dirs = resolve_dirs()
-        data = dataclasses.replace(data, footprint=tool_footprint(dirs))
         ruleset = load_rules(dirs.data)
-        notices = rule_notices(ruleset, dirs)
+        if plan:
+            target = Path(path) if path is not None else None
+            key = _path_key(target) if target is not None else None
+            row = _select_scan(conn, key, target, scan_uid)
+            xplan = plan_view.build_execution_plan(
+                conn, scan=row, rules=ruleset.by_id, lang=language
+            )
+        else:
+            data = build_report(
+                conn,
+                path=Path(path) if path is not None else None,
+                scan_uid=scan_uid,
+                top=top,
+                risks=risks,
+            )
+            data = dataclasses.replace(data, footprint=tool_footprint(dirs))
+            notices = rule_notices(ruleset, dirs)
     except StadvError as exc:
         raise _fail(out_err, exc, as_json) from None
     except sqlite3.Error as exc:
@@ -696,6 +720,14 @@ def report(
         raise _fail(out_err, err, as_json) from None
     finally:
         conn.close()
+    if xplan is not None:
+        if as_json:
+            typer.echo(
+                json.dumps(plan_view.plan_json(xplan, lang=language), ensure_ascii=False, indent=2)
+            )
+        else:
+            plan_view.print_plan(console, xplan, lang=language, top=top, plain=plain)
+        return
     rules = ruleset.by_id
     if as_json:
         doc = report_json(data, rules=rules, lang=language, notices=notices)

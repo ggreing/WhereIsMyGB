@@ -38,6 +38,7 @@ __all__ = [
     "group_findings",
     "guidance",
     "handle",
+    "native_step",
     "parse_risks",
     "print_findings",
     "risk_totals",
@@ -179,20 +180,31 @@ class Guidance:
     note: str
 
 
+def native_step(f: FindingRow, rules: dict[str, Rule], lang: str) -> tuple[str, str] | None:
+    """``(native command id, title)`` when ``f`` is a native-command / explain-only item
+    or a protected item with a command to show; None otherwise (also for an id that is not
+    in the ``NATIVE_COMMANDS`` allowlist)."""
+    native_id: str | None = None
+    title = ""
+    rule = rules.get(f.rule_ids[0]) if f.rule_ids else None
+    if rule is not None and rule.native_cleanup and f.action != FindingAction.TRASH:
+        native_id, title = rule.native_cleanup, rule.name.get(lang)
+    elif f.source == FindingSource.PROTECTED and f.block_reason in protected_list.GUIDANCE:
+        native_id = protected_list.GUIDANCE[f.block_reason]
+        title = tr(lang, "group_protected")
+    if native_id is None or native_id not in NATIVE_COMMANDS:
+        return None
+    return native_id, title
+
+
 def guidance(rows: Sequence[FindingRow], rules: dict[str, Rule], lang: str) -> list[Guidance]:
     """Native-command and explain-only items that carry a command to show (largest first)."""
     out: list[Guidance] = []
     for f in rows:
-        native_id: str | None = None
-        title = ""
-        rule = rules.get(f.rule_ids[0]) if f.rule_ids else None
-        if rule is not None and rule.native_cleanup and f.action != FindingAction.TRASH:
-            native_id, title = rule.native_cleanup, rule.name.get(lang)
-        elif f.source == FindingSource.PROTECTED and f.block_reason in protected_list.GUIDANCE:
-            native_id = protected_list.GUIDANCE[f.block_reason]
-            title = tr(lang, "group_protected")
-        if native_id is None or native_id not in NATIVE_COMMANDS:
+        step = native_step(f, rules, lang)
+        if step is None:
             continue
+        native_id, title = step
         cmd = NATIVE_COMMANDS[native_id]
         out.append(Guidance(cmd.command, title, f.path, f.reclaim_alloc, cmd.note.get(lang)))
     return sorted(out, key=lambda g: (-g.size, g.command))
