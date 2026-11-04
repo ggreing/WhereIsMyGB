@@ -13,4 +13,4 @@
 | [0006](0006-byok-raw-httpx-masking.md) | BYOK는 httpx 직접 어댑터, 기본 마스킹 | 승인 (마스킹 기본: 사용자 결정) |
 | [0007](0007-no-elevation-telemetry-autoupdate.md) | 권한 상승·텔레메트리·자동 업데이트·원격 규칙 없음 | 제안 |
 | [0008](0008-python-toolchain-packaging.md) | Python 3.12+, Typer/Rich, uv/hatchling, PyInstaller onedir | 승인 (Python + exe: 사용자 결정) |
-| [0009](0009-sync-roots-not-descended-by-default.md) | sync root는 기본적으로 내려가지 않음 (`--include-sync-roots` opt-in) | 제안 |
+| [0009](0009-sync-roots-not-descended-by-default.md) | sync root는 기본적으로 내려가지 않음 (`--include-sync-roots` opt-in) | 승인 (사용자 결정) |
