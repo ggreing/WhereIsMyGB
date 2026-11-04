@@ -312,9 +312,13 @@ def test_finding_verdict_is_immutable(db: sqlite3.Connection, column: str, value
 def test_finding_non_verdict_columns_are_mutable(db: sqlite3.Connection) -> None:
     sid = _scan(db)
     fid = _finding(db, sid)
-    db.execute("UPDATE finding SET block_reason = 'app_running' WHERE id = ?", (fid,))
-    row = db.execute("SELECT block_reason FROM finding WHERE id = ?", (fid,)).fetchone()
-    assert row[0] == "app_running"
+    # Schema v4: block_reason is part of the immutable verdict; sizes and the v0.2
+    # duplicate group may still be filled in later.
+    db.execute("UPDATE finding SET dup_group_id = 7, reclaim_alloc = 1 WHERE id = ?", (fid,))
+    row = db.execute("SELECT dup_group_id, reclaim_alloc FROM finding WHERE id = ?", (fid,))
+    assert tuple(row.fetchone()) == (7, 1)
+    with pytest.raises(sqlite3.IntegrityError, match="immutable"):
+        db.execute("UPDATE finding SET block_reason = 'app_running' WHERE id = ?", (fid,))
 
 
 def test_llm_job_status_check(db: sqlite3.Connection) -> None:

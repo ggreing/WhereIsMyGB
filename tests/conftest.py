@@ -1,7 +1,10 @@
-"""Suite-wide guards: no test may reach the real profile, the real app folders or OneDrive.
+r"""Suite-wide guards: no test may reach the real profile, the real app folders or OneDrive.
 
 * Session start: abort the run when pytest's base temp directory is inside a OneDrive
   folder or (on Windows) not on the C: volume. Every tree the tests build lives there.
+* Every test: known folders, ``HKCU\Environment`` TEMP/TMP, registered sync roots and the
+  UI language are fakes derived from the isolated profile (``fixtures.system``); nothing
+  reads the real registry.
 * Every test: ``STADV_HOME``, ``USERPROFILE``, ``HOME`` and ``LOCALAPPDATA`` point at a
   fresh folder of their own, and the OneDrive variables at a folder that does not exist.
   ``default_scan_root()``, ``resolve_dirs()`` and the sync-root keys therefore never name a
@@ -49,3 +52,35 @@ def _isolated_env(
     monkeypatch.setenv("LOCALAPPDATA", str(local))
     for name in _ONEDRIVE_ENVS:
         monkeypatch.setenv(name, str(profile / "OneDrive"))
+
+
+@pytest.fixture(autouse=True)
+def _fake_system_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    r"""Known folders, ``HKCU\Environment``, registered sync roots and the UI language come
+    from fakes derived from the isolated profile: tests never read the real registry and
+    the rule engine never sees the real user's folders. Tests override the providers in
+    ``storage_advisor.rules.context`` (or ``storage_advisor.locales``) when they need to."""
+    import os
+
+    from fixtures.system import fake_known_folders
+    from storage_advisor import locales
+    from storage_advisor.rules import context
+
+    def known() -> dict[str, str]:
+        profile = os.environ["USERPROFILE"]
+        return fake_known_folders(profile)
+
+    def user_env(name: str) -> str | None:
+        if name in ("TEMP", "TMP"):
+            return str(Path(os.environ["USERPROFILE"], "AppData", "Local", "Temp"))
+        return None
+
+    monkeypatch.setattr(context, "known_folders_provider", known)
+    monkeypatch.setattr(context, "user_env_provider", user_env)
+    monkeypatch.setattr(context, "sync_roots_provider", list)
+    # No junctions in test trees: canonical form == configured form. No sync markers above
+    # any scan root. Tests that need either replace these.
+    monkeypatch.setattr(context, "canonical_provider", lambda p: p)
+    monkeypatch.setattr(context, "entry_exists_provider", lambda p: False)
+    monkeypatch.setattr(locales, "ui_language_provider", lambda: None)
+    monkeypatch.delenv("STADV_LANG", raising=False)

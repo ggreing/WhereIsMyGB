@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import enum
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import NamedTuple, Protocol
 
@@ -24,12 +24,16 @@ __all__ = [
     "DriveType",
     "FileFlags",
     "FileRecord",
+    "FindingAction",
+    "FindingRecord",
+    "FindingSource",
     "FsType",
     "Media",
     "Notice",
     "Preflight",
     "ProgressCallback",
     "RecordSink",
+    "Risk",
     "ScanContext",
     "ScanError",
     "ScanPlan",
@@ -193,6 +197,46 @@ class ScanStatus(enum.StrEnum):
     ABORTED = "aborted"
 
 
+class Risk(enum.StrEnum):
+    """Verdict risk (DESIGN §6.1). Values match the ``finding.risk`` CHECK."""
+
+    SAFE = "safe"
+    LIKELY_SAFE = "likely_safe"
+    REVIEW = "review"
+    NEVER = "never"
+
+    @property
+    def strictness(self) -> int:
+        """Merge order: ``never > review > likely_safe > safe`` (larger is stricter)."""
+        return _RISK_ORDER[self]
+
+    @classmethod
+    def strictest(cls, risks: Iterable[Risk]) -> Risk:
+        """The strictest of ``risks`` (``SAFE`` for an empty iterable)."""
+        return max(risks, key=_RISK_ORDER.__getitem__, default=cls.SAFE)
+
+
+_RISK_ORDER: dict[Risk, int] = {Risk.SAFE: 0, Risk.LIKELY_SAFE: 1, Risk.REVIEW: 2, Risk.NEVER: 3}
+
+
+class FindingAction(enum.StrEnum):
+    """``finding.action`` values."""
+
+    TRASH = "trash"
+    NATIVE_COMMAND = "native_command"
+    EXPLAIN_ONLY = "explain_only"
+
+
+class FindingSource(enum.StrEnum):
+    """``finding.source`` values (judgement layer that produced the verdict)."""
+
+    STRUCTURAL = "structural"
+    PROTECTED = "protected"
+    RULE = "rule"
+    DUPLICATE = "duplicate"
+    UNMATCHED = "unmatched"
+
+
 # --- records written by the scanner ------------------------------------------------------------
 
 
@@ -243,6 +287,31 @@ class FileRecord(NamedTuple):
     attrs: int
     flags: int
     file_id: str | None = None
+
+
+class FindingRecord(NamedTuple):
+    """One ``finding`` row (the row id is assigned by SQLite). Booleans are stored as 0/1.
+
+    The ``finding`` CHECK constraints (DESIGN §5.3) reject inconsistent combinations;
+    ``rules.engine`` only produces rows that satisfy them.
+    """
+
+    scan_id: int
+    target_kind: str
+    """``"dir"`` or ``"file"``."""
+    target_id: int
+    source: str
+    rule_ids: str | None
+    """JSON array of every matched rule id (primary rule first), or None."""
+    risk: str
+    action: str
+    selectable: int
+    default_selected: int
+    sync_root: int
+    bulk_ok: int
+    reclaim_alloc: int
+    shared_alloc: int
+    block_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,0 +1,18 @@
+# Generic fallbacks. A generic rule yields to every specific rule that matches the same
+# folder, a parent or a child (rules.engine).
+schema_version: 1
+rules:
+  - id: generic.cachedir_tag
+    name: {en: "Cache folder (CACHEDIR.TAG)", ko: "캐시 폴더(CACHEDIR.TAG)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: cachedir_tag
+    regenerates: true
+    regeneration_note: {en: "The program that wrote the tag marked this folder as a regenerable cache.", ko: "태그를 남긴 프로그램이 이 폴더를 다시 만들 수 있는 캐시로 표시했습니다."}
+    action: trash
+    references: ["https://bford.info/cachedir/"]
+    added_in: "0.1.0"

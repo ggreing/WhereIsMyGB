@@ -1,0 +1,44 @@
+# Korea-specific apps (DESIGN §6.4). The paths are not yet verified on a Korean Windows
+# machine: every rule here stays 'review' and ships disabled (enable with an override).
+schema_version: 1
+rules:
+  - id: korea.kakaotalk_chat_data
+    name: {en: "KakaoTalk received media (chat_data)", ko: "카카오톡 받은 미디어(chat_data)"}
+    category: korea
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    enabled: false
+    target: dir
+    requires_closed: [KakaoTalk.exe]
+    match:
+      kind: path
+      paths: ["${LOCALAPPDATA}/Kakao/KakaoTalk/users/*/chat_data"]
+    regenerates: false
+    regeneration_note: {en: "Photos and files from chats can only be downloaded again while they are kept on Kakao's servers. Quit KakaoTalk first.", ko: "채팅의 사진과 파일은 카카오 서버에 보관된 동안에만 다시 받을 수 있습니다. 먼저 카카오톡을 종료하세요."}
+    action: trash
+    llm_hint: "Low-confidence path, not verified on a Korean Windows install."
+    references: ["https://cs.kakao.com/"]
+    added_in: "0.1.0"
+
+  - id: korea.whale_cache
+    name: {en: "Naver Whale cache", ko: "네이버 웨일 캐시"}
+    category: korea
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    enabled: false
+    target: dir
+    requires_closed: [whale.exe]
+    match:
+      kind: path
+      paths:
+        - "${LOCALAPPDATA}/Naver/Naver Whale/User Data/*/Cache/Cache_Data"
+        - "${LOCALAPPDATA}/Naver/Naver Whale/User Data/*/Code Cache"
+        - "${LOCALAPPDATA}/Naver/Naver Whale/User Data/*/GPUCache"
+    regenerates: true
+    regeneration_note: {en: "Whale downloads page data again; close Whale first.", ko: "웨일이 페이지 데이터를 다시 받습니다. 먼저 웨일을 닫으세요."}
+    action: trash
+    llm_hint: "Chromium-based; low-confidence path."
+    references: ["https://chromium.googlesource.com/chromium/src/+/HEAD/docs/user_data_dir.md"]
+    added_in: "0.1.0"

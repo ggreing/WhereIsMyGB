@@ -1,4 +1,9 @@
-"""Scan orchestration used by ``stadv scan`` (no Typer imports). Owner: scanner agent."""
+"""Scan orchestration used by ``stadv scan`` (no Typer imports). Owner: scanner agent.
+
+A scan is: preflight -> plan -> walk -> aggregate -> judge (rules, DESIGN §6) -> complete.
+Judging runs before the scan is marked completed, so a completed scan always has its
+findings (and a judging failure aborts the scan instead of leaving it half done).
+"""
 
 from __future__ import annotations
 
@@ -13,6 +18,9 @@ from storage_advisor.core.appdirs import AppDirs
 from storage_advisor.core.lock import DataDirLock
 from storage_advisor.core.models import Preflight, ProgressCallback, ScanPlan, ScanRow, ScanStats
 from storage_advisor.core.paths import StrPath
+from storage_advisor.rules.context import JudgeContext, gather_context
+from storage_advisor.rules.engine import Judgement, run_judgement
+from storage_advisor.rules.loader import RuleSet, load_rules
 from storage_advisor.scan import router
 from storage_advisor.scan.preflight import run_preflight
 from storage_advisor.scan.scanner import ScandirScanner
@@ -20,10 +28,12 @@ from storage_advisor.store.queries import purge_stale
 from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
 from storage_advisor.store.writer import Writer, sqlite_writer_error
 
-__all__ = ["PlanCallback", "ScanOutcome", "run_scan"]
+__all__ = ["PhaseCallback", "PlanCallback", "ScanOutcome", "run_scan"]
 
 PlanCallback = Callable[[Preflight, ScanPlan], None]
 """Called once after preflight and routing, before any directory is listed."""
+PhaseCallback = Callable[[str], None]
+"""Called with ``"judging"`` when the walk is done and the rules are applied."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +46,8 @@ class ScanOutcome:
     plan: ScanPlan
     db_path: Path | None = None
     """The scan.db the result was written to."""
+    judgement: Judgement | None = None
+    """Findings summary and rule notices (None only for outcomes built by tests)."""
 
 
 def run_scan(
@@ -47,6 +59,9 @@ def run_scan(
     cancel: threading.Event | None = None,
     on_plan: PlanCallback | None = None,
     include_sync_roots: bool = False,
+    rules: RuleSet | None = None,
+    judge_context: JudgeContext | None = None,
+    on_phase: PhaseCallback | None = None,
 ) -> ScanOutcome:
     """Run a full scan of ``root``.
 
@@ -62,6 +77,11 @@ def run_scan(
     On any exception or KeyboardInterrupt: ``writer.abort(...)``, ``close()``, re-raise.
 
     ``include_sync_roots`` opts in to scanning cloud sync folders (ADR-0009).
+
+    After the walk: ``writer.aggregate()`` -> ``on_phase("judging")`` ->
+    ``rules.engine.run_judgement`` on a read-only connection (``rules`` default:
+    ``load_rules(dirs.data)``; ``judge_context`` default: ``gather_context``) ->
+    ``writer.put_findings`` -> ``finish_scan``. A cancelled walk skips judging.
 
     Raises:
         PreflightError, ScanRefusedError, LockBusyError, UnsafeLocationError, WriterError
@@ -84,6 +104,12 @@ def run_scan(
         scan_plan = router.plan(
             preflight, workers=workers, include_sync_roots=include_sync_roots, dirs=dirs
         )
+        ruleset = rules if rules is not None else load_rules(dirs.data)
+        jctx = (
+            judge_context
+            if judge_context is not None
+            else gather_context(dirs=dirs, preflight=preflight)
+        )
         if on_plan is not None:
             on_plan(preflight, scan_plan)
 
@@ -95,6 +121,14 @@ def run_scan(
             # caller's token covers both without a watcher thread.
             token = writer.cancel_event if cancel is None else cancel
             stats = scanner.scan(ctx, scan_plan, writer, token, progress_cb)
+            judgement: Judgement | None = None
+            stopped = (cancel is not None and cancel.is_set()) or writer.cancel_event.is_set()
+            if not stats.cancelled and not stopped:
+                writer.aggregate()
+                if on_phase is not None:
+                    on_phase("judging")
+                judgement = _judge(db_path, ctx.scan_id, ruleset, jctx)
+                writer.put_findings(judgement.records)
             row = writer.finish_scan(stats)
         except KeyboardInterrupt:
             writer.abort("interrupted")
@@ -104,4 +138,22 @@ def run_scan(
             raise
         finally:
             writer.close()
-    return ScanOutcome(scan=row, stats=stats, preflight=preflight, plan=scan_plan, db_path=db_path)
+    return ScanOutcome(
+        scan=row,
+        stats=stats,
+        preflight=preflight,
+        plan=scan_plan,
+        db_path=db_path,
+        judgement=judgement,
+    )
+
+
+def _judge(db_path: Path, scan_id: int, ruleset: RuleSet, jctx: JudgeContext) -> Judgement:
+    """Judge the aggregated (still running) scan through a read-only connection."""
+    conn = open_scan_db(db_path, readonly=True)
+    try:
+        return run_judgement(conn, scan_id, ruleset.enabled, jctx, extra_notices=ruleset.notices)
+    except sqlite3.Error as exc:
+        raise sqlite_writer_error(exc, "judging the scan failed") from exc
+    finally:
+        conn.close()

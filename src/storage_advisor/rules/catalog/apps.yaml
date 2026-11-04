@@ -1,0 +1,77 @@
+# Desktop app caches (DESIGN §6.4). Electron apps keep Chromium-style caches.
+schema_version: 1
+rules:
+  - id: app.discord_cache
+    name: {en: "Discord cache", ko: "Discord 캐시"}
+    category: app
+    platforms: [windows]
+    risk: safe
+    default_selected: true
+    target: dir
+    requires_closed: [Discord.exe]
+    match:
+      kind: path
+      paths:
+        - "${APPDATA}/discord/Cache/Cache_Data"
+        - "${APPDATA}/discord/Code Cache"
+        - "${APPDATA}/discord/GPUCache"
+    regenerates: true
+    regeneration_note: {en: "Discord downloads images and media again; quit Discord first.", ko: "Discord가 이미지와 미디어를 다시 받습니다. 먼저 Discord를 종료하세요."}
+    action: trash
+    references: ["https://chromium.googlesource.com/chromium/src/+/HEAD/docs/user_data_dir.md"]
+    added_in: "0.1.0"
+
+  - id: app.slack_cache
+    name: {en: "Slack cache", ko: "Slack 캐시"}
+    category: app
+    platforms: [windows]
+    risk: safe
+    default_selected: true
+    target: dir
+    requires_closed: [slack.exe]
+    match:
+      kind: path
+      paths:
+        - "${APPDATA}/Slack/Cache/Cache_Data"
+        - "${APPDATA}/Slack/Code Cache"
+        - "${APPDATA}/Slack/GPUCache"
+        - "${APPDATA}/Slack/Service Worker/CacheStorage"
+    regenerates: true
+    regeneration_note: {en: "Slack downloads data again; quit Slack first.", ko: "Slack이 데이터를 다시 받습니다. 먼저 Slack을 종료하세요."}
+    action: trash
+    references: ["https://chromium.googlesource.com/chromium/src/+/HEAD/docs/user_data_dir.md"]
+    added_in: "0.1.0"
+
+  - id: app.teams_cache
+    name: {en: "Microsoft Teams (new) cache", ko: "Microsoft Teams(새 버전) 캐시"}
+    category: app
+    platforms: [windows]
+    risk: safe
+    default_selected: false
+    target: dir
+    requires_closed: [ms-teams.exe]
+    match:
+      kind: path
+      paths: ["${LOCALAPPDATA}/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams"]
+    regenerates: true
+    regeneration_note: {en: "Teams rebuilds its cache; you may need to sign in again. Quit Teams first.", ko: "Teams가 캐시를 다시 만듭니다. 다시 로그인해야 할 수 있습니다. 먼저 Teams를 종료하세요."}
+    action: trash
+    references: ["https://learn.microsoft.com/troubleshoot/microsoftteams/teams-administration/clear-teams-cache"]
+    added_in: "0.1.0"
+
+  - id: container.docker_wsl
+    name: {en: "Docker Desktop virtual disk", ko: "Docker Desktop 가상 디스크"}
+    category: container
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    target: dir
+    match:
+      kind: path
+      paths: ["${LOCALAPPDATA}/Docker/wsl"]
+    regenerates: false
+    regeneration_note: {en: "Holds your images, containers and volumes. Prune inside Docker, then compact the virtual disk.", ko: "이미지, 컨테이너, 볼륨이 들어 있습니다. Docker 안에서 정리한 뒤 가상 디스크를 압축하세요."}
+    native_cleanup: docker_prune_compact
+    action: native_command
+    references: ["https://docs.docker.com/reference/cli/docker/system/prune/"]
+    added_in: "0.1.0"

@@ -1,0 +1,475 @@
+# Developer artifacts and tool caches (DESIGN §6.4).
+schema_version: 1
+rules:
+  - id: dev.pycache
+    name: {en: "Python bytecode cache (__pycache__)", ko: "파이썬 바이트코드 캐시(__pycache__)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: __pycache__
+      outermost_only: true
+    regenerates: true
+    regeneration_note: {en: "Python recreates it the next time the code is imported.", ko: "코드를 다시 import하면 파이썬이 다시 만듭니다."}
+    action: trash
+    llm_hint: "Compiled .pyc files; always regenerated."
+    references: ["https://peps.python.org/pep-3147/"]
+    added_in: "0.1.0"
+
+  - id: dev.pytest_cache
+    name: {en: "pytest cache (.pytest_cache)", ko: "pytest 캐시(.pytest_cache)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: .pytest_cache
+      outermost_only: true
+    regenerates: true
+    regeneration_note: {en: "pytest recreates it on the next run (last-failed state is lost).", ko: "다음 pytest 실행 때 다시 만들어집니다(마지막 실패 기록은 사라짐)."}
+    action: trash
+    references: ["https://docs.pytest.org/en/stable/how-to/cache.html"]
+    added_in: "0.1.0"
+
+  - id: dev.mypy_cache
+    name: {en: "mypy cache (.mypy_cache)", ko: "mypy 캐시(.mypy_cache)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: .mypy_cache
+      outermost_only: true
+    regenerates: true
+    regeneration_note: {en: "mypy rebuilds it on the next run (the first run is slower).", ko: "다음 mypy 실행 때 다시 만들어집니다(첫 실행이 느려짐)."}
+    action: trash
+    references: ["https://mypy.readthedocs.io/en/stable/config_file.html#confval-cache_dir"]
+    added_in: "0.1.0"
+
+  - id: dev.ruff_cache
+    name: {en: "Ruff cache (.ruff_cache)", ko: "Ruff 캐시(.ruff_cache)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: .ruff_cache
+      outermost_only: true
+    regenerates: true
+    regeneration_note: {en: "Ruff rebuilds it on the next run.", ko: "다음 Ruff 실행 때 다시 만들어집니다."}
+    action: trash
+    references: ["https://docs.astral.sh/ruff/settings/#cache-dir"]
+    added_in: "0.1.0"
+
+  - id: dev.node_modules
+    name: {en: "Node.js dependencies (node_modules)", ko: "Node.js 의존성 폴더(node_modules)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    hardlink_role: consumer
+    match:
+      kind: project_artifact
+      dir_name: node_modules
+      markers_any: [package.json]
+      confidence_boost_if: [package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lockb, bun.lock]
+      outermost_only: true
+      exclude_ancestors:
+        - "${APPDATA}/npm"
+        - "${PROGRAMFILES}"
+        - "${PROGRAMFILESX86}"
+        - "**/resources/app"
+        - "**/resources/app.asar.unpacked"
+        # Editor extensions ship their node_modules; deleting them breaks the extension.
+        - "${USERPROFILE}/.vscode/extensions"
+        - "${USERPROFILE}/.vscode-insiders/extensions"
+        - "${USERPROFILE}/.vscode-server/extensions"
+        - "${USERPROFILE}/.vscode-server-insiders/extensions"
+        - "${USERPROFILE}/.cursor/extensions"
+    conditions: {project_idle_days: 90, min_size_mb: 50}
+    regenerates: true
+    regeneration_note: {en: "Run npm/pnpm/yarn install in the project to restore it.", ko: "프로젝트에서 npm/pnpm/yarn install을 실행하면 복원됩니다."}
+    action: trash
+    llm_hint: "JS dependency tree; reproducible from the lockfile."
+    references: ["https://docs.npmjs.com/cli/commands/npm-install"]
+    added_in: "0.1.0"
+
+  - id: dev.venv
+    name: {en: "Python virtual environment (.venv)", ko: "파이썬 가상환경(.venv)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    hardlink_role: consumer
+    match:
+      kind: project_artifact
+      dir_name: [.venv, venv]
+      contains_any: [pyvenv.cfg]
+      confidence_boost_if: [uv.lock, poetry.lock, Pipfile.lock, pdm.lock, pylock.toml, requirements.txt, requirements.lock]
+      outermost_only: true
+    regenerates: true
+    regeneration_note: {en: "Recreate it from the lock or requirements file (uv sync, pip install -r ...). Without a lock file the exact versions may be lost, so it is marked REVIEW.", ko: "lock 또는 requirements 파일로 다시 만듭니다(uv sync, pip install -r ...). lock 파일이 없으면 정확한 버전을 잃을 수 있어 REVIEW로 표시합니다."}
+    action: trash
+    references: ["https://docs.python.org/3/library/venv.html"]
+    added_in: "0.1.0"
+
+  - id: dev.cargo_target
+    name: {en: "Rust build output (target)", ko: "Rust 빌드 산출물(target)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: cachedir_tag
+      dir_name: target
+      markers_any: [Cargo.toml]
+    regenerates: true
+    regeneration_note: {en: "cargo build recreates it (a full rebuild can take a while).", ko: "cargo build로 다시 만들어집니다(전체 빌드는 시간이 걸릴 수 있음)."}
+    native_cleanup: cargo_clean
+    action: trash
+    references: ["https://doc.rust-lang.org/cargo/reference/build-cache.html", "https://bford.info/cachedir/"]
+    added_in: "0.1.0"
+
+  - id: dev.dotnet_bin_obj
+    name: {en: ".NET build output (bin, obj)", ko: ".NET 빌드 산출물(bin, obj)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: [bin, obj]
+      markers_any: ["*.csproj", "*.fsproj", "*.vbproj"]
+      outermost_only: true
+      exclude_ancestors: ["${PROGRAMFILES}", "${PROGRAMFILESX86}"]
+    regenerates: true
+    regeneration_note: {en: "dotnet build recreates it.", ko: "dotnet build로 다시 만들어집니다."}
+    action: trash
+    references: ["https://learn.microsoft.com/dotnet/core/tools/dotnet-clean"]
+    added_in: "0.1.0"
+
+  - id: dev.vs_folder
+    name: {en: "Visual Studio solution cache (.vs)", ko: "Visual Studio 솔루션 캐시(.vs)"}
+    category: dev
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: .vs
+      markers_any: ["*.sln", "*.slnx"]
+    regenerates: true
+    regeneration_note: {en: "Visual Studio recreates it; window layout and breakpoints of the solution are reset.", ko: "Visual Studio가 다시 만듭니다. 솔루션의 창 배치와 중단점은 초기화됩니다."}
+    action: trash
+    references: ["https://learn.microsoft.com/visualstudio/ide/solutions-and-projects-in-visual-studio"]
+    added_in: "0.1.0"
+
+  - id: dev.gradle_build
+    name: {en: "Gradle build output (build, .gradle)", ko: "Gradle 빌드 산출물(build, .gradle)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: [build, .gradle]
+      markers_any: [build.gradle, build.gradle.kts, settings.gradle, settings.gradle.kts]
+      outermost_only: true
+    regenerates: true
+    regeneration_note: {en: "The next Gradle build recreates it.", ko: "다음 Gradle 빌드 때 다시 만들어집니다."}
+    action: trash
+    references: ["https://docs.gradle.org/current/userguide/directory_layout.html"]
+    added_in: "0.1.0"
+
+  - id: dev.maven_target
+    name: {en: "Maven build output (target)", ko: "Maven 빌드 산출물(target)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: target
+      markers_any: [pom.xml]
+      outermost_only: true
+    regenerates: true
+    regeneration_note: {en: "mvn package recreates it.", ko: "mvn package로 다시 만들어집니다."}
+    action: trash
+    references: ["https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html"]
+    added_in: "0.1.0"
+
+  - id: dev.unity_library
+    name: {en: "Unity import cache (Library)", ko: "Unity 임포트 캐시(Library)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: Library
+      markers_any: [ProjectSettings]
+      contains_any: [ArtifactDB, SourceAssetDB, PackageCache]
+    regenerates: true
+    regeneration_note: {en: "Unity reimports all assets when the project is opened (can take long).", ko: "프로젝트를 열면 Unity가 모든 에셋을 다시 임포트합니다(오래 걸릴 수 있음)."}
+    action: trash
+    references: ["https://docs.unity3d.com/Manual/AssetDatabase.html"]
+    added_in: "0.1.0"
+
+  - id: dev.unreal_intermediate
+    name: {en: "Unreal Engine intermediate files", ko: "Unreal Engine 중간 파일"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: [Intermediate, DerivedDataCache]
+      markers_any: ["*.uproject"]
+    regenerates: true
+    regeneration_note: {en: "The editor rebuilds them when the project is opened.", ko: "에디터에서 프로젝트를 열면 다시 만들어집니다."}
+    action: trash
+    references: ["https://dev.epicgames.com/documentation/en-us/unreal-engine/derived-data-cache"]
+    added_in: "0.1.0"
+
+  - id: dev.gradle_caches
+    name: {en: "Gradle user cache (~/.gradle/caches)", ko: "Gradle 사용자 캐시(~/.gradle/caches)"}
+    category: dev
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: path
+      paths: ["${USERPROFILE}/.gradle/caches"]
+    regenerates: true
+    regeneration_note: {en: "Gradle downloads dependencies again on the next build.", ko: "다음 빌드 때 Gradle이 의존성을 다시 받습니다."}
+    action: trash
+    references: ["https://docs.gradle.org/current/userguide/directory_layout.html"]
+    added_in: "0.1.0"
+
+  - id: dev.pip_cache
+    name: {en: "pip download cache", ko: "pip 다운로드 캐시"}
+    category: dev
+    platforms: [windows]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: path
+      paths: ["${env:PIP_CACHE_DIR|${LOCALAPPDATA}/pip/Cache}"]
+      contains_any: [http, http-v2, wheels, selfcheck]
+    regenerates: true
+    regeneration_note: {en: "pip downloads packages again when needed.", ko: "필요할 때 pip이 패키지를 다시 받습니다."}
+    native_cleanup: pip_cache_purge
+    action: trash
+    references: ["https://pip.pypa.io/en/stable/topics/caching/"]
+    added_in: "0.1.0"
+
+  - id: dev.npm_cache
+    name: {en: "npm cache", ko: "npm 캐시"}
+    category: dev
+    platforms: [windows]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: path
+      paths: ["${env:npm_config_cache|${LOCALAPPDATA}/npm-cache}"]
+      contains_any: [_cacache]
+    regenerates: true
+    regeneration_note: {en: "npm downloads packages again when needed.", ko: "필요할 때 npm이 패키지를 다시 받습니다."}
+    native_cleanup: npm_cache_clean
+    action: trash
+    references: ["https://docs.npmjs.com/cli/commands/npm-cache"]
+    added_in: "0.1.0"
+
+  - id: dev.cargo_registry_cache
+    name: {en: "Cargo registry cache", ko: "Cargo 레지스트리 캐시"}
+    category: dev
+    platforms: [windows]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: path
+      paths: ["${USERPROFILE}/.cargo/registry/cache"]
+    regenerates: true
+    regeneration_note: {en: "Cargo downloads crates again when a build needs them.", ko: "빌드에 필요하면 Cargo가 크레이트를 다시 받습니다."}
+    action: trash
+    references: ["https://doc.rust-lang.org/cargo/guide/cargo-home.html"]
+    added_in: "0.1.0"
+
+  - id: dev.go_build_cache
+    name: {en: "Go build cache", ko: "Go 빌드 캐시"}
+    category: dev
+    platforms: [windows]
+    risk: safe
+    default_selected: true
+    target: dir
+    match:
+      kind: path
+      paths: ["${env:GOCACHE|${LOCALAPPDATA}/go-build}"]
+      contains_any: [trim.txt, README]
+    regenerates: true
+    regeneration_note: {en: "Go rebuilds packages when needed.", ko: "필요할 때 Go가 패키지를 다시 빌드합니다."}
+    native_cleanup: go_clean_cache
+    action: trash
+    references: ["https://pkg.go.dev/cmd/go#hdr-Build_and_test_caching"]
+    added_in: "0.1.0"
+
+  - id: dev.uv_cache
+    name: {en: "uv cache", ko: "uv 캐시"}
+    category: dev
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    hardlink_role: store
+    match:
+      kind: path
+      paths: ["${env:UV_CACHE_DIR|${LOCALAPPDATA}/uv/cache}"]
+      contains_any: [CACHEDIR.TAG]
+    regenerates: true
+    regeneration_note: {en: "uv downloads again when needed; environments linked to the cache keep working, but space shared with them is only freed when they are removed too.", ko: "필요할 때 uv가 다시 받습니다. 캐시와 연결된 환경은 계속 동작하지만, 공유된 공간은 그 환경도 지워야 확보됩니다."}
+    native_cleanup: uv_cache_prune
+    action: trash
+    references: ["https://docs.astral.sh/uv/concepts/cache/"]
+    added_in: "0.1.0"
+
+  - id: dev.pnpm_store
+    name: {en: "pnpm content store", ko: "pnpm 콘텐츠 저장소"}
+    category: dev
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    hardlink_role: store
+    match:
+      kind: path
+      paths: ["${LOCALAPPDATA}/pnpm/store"]
+    regenerates: true
+    regeneration_note: {en: "Projects hard-link into the store; let pnpm prune it instead of deleting it.", ko: "프로젝트가 저장소에 하드링크되어 있으니 직접 지우지 말고 pnpm으로 정리하세요."}
+    native_cleanup: pnpm_store_prune
+    action: native_command
+    references: ["https://pnpm.io/cli/store"]
+    added_in: "0.1.0"
+
+  - id: dev.nuget_packages
+    name: {en: "NuGet global packages", ko: "NuGet 전역 패키지"}
+    category: dev
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: path
+      paths: ["${USERPROFILE}/.nuget/packages"]
+    regenerates: true
+    regeneration_note: {en: "Restored on the next build; clear it with the dotnet CLI.", ko: "다음 빌드 때 복원됩니다. dotnet CLI로 비우세요."}
+    native_cleanup: dotnet_nuget_clear
+    action: native_command
+    references: ["https://learn.microsoft.com/nuget/consume-packages/managing-the-global-packages-and-cache-folders"]
+    added_in: "0.1.0"
+
+  - id: dev.go_mod_cache
+    name: {en: "Go module cache", ko: "Go 모듈 캐시"}
+    category: dev
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: path
+      paths: ["${env:GOMODCACHE|${USERPROFILE}/go/pkg/mod}"]
+      contains_any: [cache]
+    regenerates: true
+    regeneration_note: {en: "Its files are read-only; let Go remove it.", ko: "파일이 읽기 전용이므로 Go 명령으로 지우세요."}
+    native_cleanup: go_clean_modcache
+    action: native_command
+    references: ["https://go.dev/ref/mod#module-cache"]
+    added_in: "0.1.0"
+
+  - id: dev.conda_pkgs
+    name: {en: "Conda package cache", ko: "Conda 패키지 캐시"}
+    category: dev
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    match:
+      kind: path
+      paths: ["${USERPROFILE}/miniconda3/pkgs", "${USERPROFILE}/anaconda3/pkgs", "${USERPROFILE}/miniforge3/pkgs"]
+    regenerates: true
+    regeneration_note: {en: "Environments may hard-link into it; let conda clean it.", ko: "환경이 하드링크로 연결되어 있을 수 있으니 conda로 정리하세요."}
+    native_cleanup: conda_clean_all
+    action: native_command
+    references: ["https://docs.conda.io/projects/conda/en/latest/commands/clean.html"]
+    added_in: "0.1.0"
+
+  - id: dev.yarn_berry_cache
+    name: {en: "Yarn Berry project cache (.yarn/cache)", ko: "Yarn Berry 프로젝트 캐시(.yarn/cache)"}
+    category: dev
+    platforms: [windows, macos, linux]
+    risk: review
+    default_selected: false
+    target: dir
+    match:
+      kind: project_artifact
+      dir_name: .yarn/cache
+      markers_any: [.yarnrc.yml]
+    regenerates: true
+    regeneration_note: {en: "In zero-install repositories this folder is committed; yarn install restores it otherwise.", ko: "zero-install 저장소에서는 커밋된 폴더입니다. 그 밖에는 yarn install로 복원됩니다."}
+    action: trash
+    references: ["https://yarnpkg.com/features/caching"]
+    added_in: "0.1.0"
+
+  - id: dev.maven_repository
+    name: {en: "Maven local repository (~/.m2)", ko: "Maven 로컬 저장소(~/.m2)"}
+    category: dev
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    target: dir
+    match:
+      kind: path
+      paths: ["${USERPROFILE}/.m2/repository"]
+    regenerates: true
+    regeneration_note: {en: "Maven downloads artifacts again, but locally installed (mvn install) artifacts are lost.", ko: "Maven이 다시 받지만, 로컬에 설치(mvn install)한 산출물은 사라집니다."}
+    action: trash
+    references: ["https://maven.apache.org/guides/introduction/introduction-to-repositories.html"]
+    added_in: "0.1.0"
+
+  - id: dev.android_avd
+    name: {en: "Android emulator (AVD)", ko: "Android 에뮬레이터(AVD)"}
+    category: dev
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    target: dir
+    unit: child_dirs
+    match:
+      kind: path
+      paths: ["${USERPROFILE}/.android/avd"]
+    regenerates: false
+    regeneration_note: {en: "An emulator and its data are gone; recreate it in the Device Manager. Remove its .ini file too.", ko: "에뮬레이터와 그 데이터가 사라집니다. Device Manager에서 다시 만드세요. .ini 파일도 함께 지우세요."}
+    action: trash
+    references: ["https://developer.android.com/studio/run/managing-avds"]
+    added_in: "0.1.0"

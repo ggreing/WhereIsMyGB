@@ -7,8 +7,10 @@ writes scan.db in the cache dir; ``Writer.finish_scan`` aggregates and applies r
 Output: a preflight block (volume, media, strategy, warnings) before the walk, Rich progress
 (disabled by ``--plain``, ``--json`` or a non-TTY stdout), then a summary (entries, dirs,
 files, logical vs. allocated size via ``core.sizes.format_size``, cloud-only bytes,
-errors/denied dirs, elapsed, entries/s, scan.db size, scan uid prefix). ``--gentle`` is
-accepted as a placeholder and does not change the scan yet.
+errors/denied dirs, elapsed, entries/s, scan.db size, scan uid prefix) and a "Findings"
+block from the rule judge (count and reclaimable size per risk, default-selected size,
+protected/structural counts, rule notices such as a TEMP template that was refused).
+``--gentle`` is accepted as a placeholder and does not change the scan yet.
 
 Exit status (DESIGN §3.3): 0 completed (also when only single entries could not be read);
 4 completed but some folders could not be listed (denied or partial folders); otherwise
@@ -36,10 +38,13 @@ from rich.table import Table
 from rich.text import Text
 
 from storage_advisor.cli._text import clean as _clean
+from storage_advisor.cli.findings_view import RISK_LABELS
 from storage_advisor.core import appdirs
 from storage_advisor.core.errors import ExitCode, StadvError
 from storage_advisor.core.models import Preflight, ProgressCallback, ScanPlan, ScanProgress
 from storage_advisor.core.sizes import format_size
+from storage_advisor.locales import detect_lang, tr
+from storage_advisor.rules.engine import Judgement
 from storage_advisor.scan.router import MAX_WORKERS
 from storage_advisor.scan.service import ScanOutcome, run_scan
 from storage_advisor.store.schema import SCAN_DB_FILES
@@ -90,6 +95,28 @@ def _rate(entries: int, elapsed_s: float) -> float:
     return entries / elapsed_s if elapsed_s > 0 else 0.0
 
 
+def findings_summary_json(j: Judgement | None) -> dict[str, Any] | None:
+    """The ``findings`` object of ``scan --json`` (None when nothing was judged)."""
+    if j is None:
+        return None
+    return {
+        "total": len(j.records),
+        "by_risk": {
+            risk: {
+                "count": t.count,
+                "reclaim_bytes": t.reclaim,
+                "selectable": t.selectable,
+                "default_selected_bytes": t.default_selected_reclaim,
+            }
+            for risk, t in j.totals.items()
+        },
+        "structural": j.structural,
+        "protected": j.protected,
+        "commands": j.advisory,
+        "notices": [{"code": n.code, "message": n.message} for n in j.notices],
+    }
+
+
 def _outcome_json(outcome: ScanOutcome, *, gentle: bool = False) -> dict[str, Any]:
     row, stats, pre, plan = outcome.scan, outcome.stats, outcome.preflight, outcome.plan
     return {
@@ -134,6 +161,7 @@ def _outcome_json(outcome: ScanOutcome, *, gentle: bool = False) -> dict[str, An
             "db_bytes": db_size(outcome),
         },
         "warnings": [{"code": n.code, "message": n.message} for n in pre.warnings],
+        "findings": findings_summary_json(outcome.judgement),
     }
 
 
@@ -179,11 +207,50 @@ def _print_summary(console: Console, outcome: ScanOutcome) -> None:
         table.add_row("scan.db", format_size(size))
     table.add_row("Scan", row.scan_uid[:6])
     console.print(table)
+    if outcome.judgement is not None:
+        _print_findings_summary(console, outcome.judgement)
     if exit_code_for(outcome) is ExitCode.PARTIAL:
         console.print("Some folders could not be listed; their size is not counted.")
     elif stats.errors:
         console.print(f"{stats.errors:,} entries could not be read; they are not counted.")
     console.print("Next: stadv report")
+
+
+def _print_findings_summary(console: Console, j: Judgement) -> None:
+    """The "Findings" block: count and reclaimable size per risk (text labels)."""
+    try:
+        lang = detect_lang()
+    except ValueError:
+        lang = "en"
+    table = Table(
+        title=tr(lang, "findings"),
+        show_header=False,
+        box=None,
+        pad_edge=False,
+        title_justify="left",
+    )
+    table.add_column("risk", style="bold")
+    table.add_column("value")
+    for risk in ("safe", "likely_safe", "review"):
+        t = j.totals.get(risk)
+        if t is None:
+            continue
+        text = f"{tr(lang, 'items', n=t.count)}, {format_size(t.reclaim)}"
+        if t.default_selected_reclaim:
+            size = format_size(t.default_selected_reclaim)
+            text += f" ({tr(lang, 'selected_by_default', size=size)})"
+        table.add_row(RISK_LABELS[risk], text)
+    table.add_row(
+        RISK_LABELS["never"],
+        f"{tr(lang, 'protected_count', n=j.protected)}, "
+        f"{tr(lang, 'structural_count', n=j.structural)}",
+    )
+    if j.advisory:
+        table.add_row("COMMANDS", tr(lang, "advisory_count", n=j.advisory))
+    console.print()
+    console.print(table)
+    for notice in j.notices:
+        console.print(Text(f"note: {_clean(notice.message)}"))
 
 
 def _progress_text(p: ScanProgress) -> Text:
@@ -283,6 +350,14 @@ def scan(
 
     cancel = threading.Event()
 
+    def _on_phase(phase: str) -> None:
+        if phase != "judging" or as_json:
+            return
+        if status is not None:
+            status.update(Text("Applying rules..."))
+        else:
+            console.print("Applying rules...")
+
     def _run() -> ScanOutcome:
         return run_scan(
             root,
@@ -291,6 +366,7 @@ def scan(
             cancel=cancel,
             on_plan=_on_plan,
             include_sync_roots=include_sync_roots,
+            on_phase=_on_phase,
         )
 
     out_err = console if as_json else err_console

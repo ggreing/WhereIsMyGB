@@ -34,6 +34,8 @@ dependencies = [
     "typer>=0.27,<0.28",
     "rich>=15",
     "platformdirs>=4.14",
+    # Rule catalog parsing (safe_load only, DESIGN §6.3).
+    "pyyaml>=6.0.2",
     # Pinned exactly: the recycle-bin executor depends on its COM behaviour (ADR-0004).
     "pywin32==312; sys_platform == 'win32'",
 ]
@@ -49,6 +51,7 @@ dev = [
     "ruff>=0.17.3,<0.18",
     "mypy>=2.4",
     "hypothesis>=6.170",
+    "types-PyYAML>=6.0.12",
 ]
 
 [tool.hatch.version]

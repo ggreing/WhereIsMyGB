@@ -336,10 +336,13 @@ CREATE TABLE finding (
   CHECK (source NOT IN ('structural','protected') OR (risk = 'never' AND selectable = 0 AND action = 'explain_only')),
   CHECK (source NOT IN ('unmatched','duplicate') OR (risk = 'review' AND default_selected = 0)),
   CHECK (sync_root = 0 OR (risk IN ('review','never') AND default_selected = 0)),
-  CHECK (bulk_ok = 0 OR source = 'rule')
+  CHECK (bulk_ok = 0 OR source = 'rule'),
+  CHECK (bulk_ok = 0 OR selectable = 1),
+  CHECK (risk <> 'never' OR selectable = 0)
 );
 CREATE INDEX finding_scan_risk ON finding(scan_id, risk, reclaim_alloc DESC);
-CREATE TRIGGER finding_immutable BEFORE UPDATE OF risk, selectable, default_selected, source, bulk_ok ON finding
+CREATE TRIGGER finding_immutable BEFORE UPDATE OF risk, selectable, default_selected, source, bulk_ok,
+  target_kind, target_id, action, sync_root, block_reason, scan_id, rule_ids ON finding
 BEGIN SELECT RAISE(ABORT, 'finding verdict is immutable'); END;
 
 CREATE TABLE llm_job (
@@ -361,6 +364,8 @@ CREATE INDEX llm_job_status ON llm_job(status, updated_at);
 --       dup_member(group_id, file_id, role CHECK(role IN ('keep','trash','undecided'))),
 --       hash_cache(file_key, size, mtime_ns, change_time, partial, full)
 ```
+
+> 〔M2 구현 결정〕 스키마 v4에서 `bulk_ok → selectable`, `never → 선택 불가` CHECK를 추가하고, 불변 트리거가 대상(`scan_id`, `target_kind`, `target_id`), `action`, `sync_root`, `block_reason`, `rule_ids`까지 막도록 넓혔다. 실행 시점 차단 사유(앱 실행 중 등)는 M3에서 finding을 고치지 않고 별도로 기록한다.
 
 **CHECK 제약의 역할**: CHECK는 **행 단위 일관성**을 강제한다. 예를 들어 보호 대상이면 반드시 선택 불가, sync root면 기본 선택 불가, LLM 관련 출처면 review 같은 조합 규칙이다. "LLM은 판정을 쓰지 않는다"는 원칙은 CHECK가 아니라 **쓰기 경로 분리**로 보장한다. LLM 러너는 `llm_job`과 `llm_result`에만 쓰고, 화면에 보여줄 때 조인한다. 이 분리는 불변 트리거와 속성 기반 테스트로 확인한다.
 
@@ -398,6 +403,8 @@ CREATE TABLE consent (                -- 엔드포인트별 동의
 
 ### 6.1 판정 모델과 불변식
 
+> M2 구현 결정은 §6.6에 정리했다.
+
 ```
 [0] Structural roots (코드)  드라이브 루트·마운트 포인트, C:\Users, 모든 프로필 루트,
                              known folder 루트(SHGetKnownFolderPath, KFM 리다이렉트 포함),
@@ -429,6 +436,8 @@ CREATE TABLE consent (                -- 엔드포인트별 동의
 
 ### 6.2 보호 목록 (발췌)
 
+> M2 구현 결정은 §6.6에 정리했다.
+
 | 분류 | 항목 |
 |---|---|
 | 시스템 | `%WINDIR%` 전체, `Program Files*`, `C:\ProgramData\Package Cache`, `System Volume Information`, `pagefile/hiberfil/swapfile.sys` |
@@ -440,6 +449,8 @@ CREATE TABLE consent (                -- 엔드포인트별 동의
 크기가 큰 보호 항목은 설명 전용으로 보여주고 공식 방법을 안내한다. 예: `powercfg /h off`, `Dism /StartComponentCleanup`, `docker system prune` 후 vhdx 압축.
 
 ### 6.3 YAML 규칙 형식
+
+> M2 구현 결정은 §6.6에 정리했다.
 
 ```yaml
 schema_version: 1
@@ -493,6 +504,8 @@ rules:
 
 ### 6.4 초기 카탈로그 v1 (요약)
 
+> M2 구현 결정은 §6.6에 정리했다.
+
 | 등급 | 항목 |
 |---|---|
 | **safe** | 사용자 `%TEMP%`(**contents**, 48시간 이내 수정분과 잠긴 파일 제외), `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, pip/npm 캐시, Cargo registry cache, Go build cache, Chromium 계열(Chrome·Edge·Whale) `Cache_Data`/`Code Cache`/`GPUCache`, Firefox `cache2`, Discord/Slack/새 Teams 캐시 하위 폴더(앱 종료 필요), CrashDumps |
@@ -514,11 +527,82 @@ rules:
   - **마커 파일**: Syncthing `.stfolder`, Nextcloud/ownCloud `.sync_*.db`/`.owncloudsync.log`, Synology `.SynologyDrive`, Resilio `.sync/ID`, Google Drive 미러 설정
 - 이 저장소 자체가 `OneDrive\바탕 화면` 아래에 있다. 이 정책이 그대로 적용되는 대표 사례다.
 
+### 6.6 M2 구현 결정 (2026-11-04) 〔구현이 강제한 결정〕
+
+§6.1–6.5를 구현하면서 문서에 없던 부분을 다음과 같이 정했다. 코드 위치는 `src/storage_advisor/rules/`이다.
+
+**판정 병합 (`engine.py`)**
+
+- **generic 양보**: `dir_name` 없는 `cachedir_tag` 규칙(`generic.cachedir_tag`)은 같은 폴더·조상·후손에 구체 규칙이 매칭되면 버린다. 예: HF hub 폴더의 CACHEDIR.TAG가 hub 전체를 likely_safe 한 항목으로 만들지 않고, 모델·데이터셋별 review 항목이 남는다. `.mypy_cache`처럼 태그를 쓰는 도구 캐시도 구체 규칙(safe)이 이긴다. 이것은 "가장 엄격한 것이 이긴다"의 예외가 아니라 *대체(fallback) 규칙*의 정의다.
+- **포섭(subsumption)**: `trash` 폴더 대상은 그 아래의 모든 대상을 삼킨다(대상당 finding 하나). 삼킨 매칭도 병합에 참여한다: risk는 가장 엄격한 값, 기본 선택은 안쪽까지 모두 기본 선택일 때만. `native_command`/`explain_only` 대상(권고 항목)은 아무것도 삼키지 않으며, `trash` 대상 안에 있으면 버린다.
+- **`risk: never` 규칙 대상**은 보호 목록처럼 동작한다: 후손은 내보내지 않고 조상은 선택 불가다.
+- **보호 영역 안의 규칙 매칭**: 보호 폴더(예: `%WINDIR%`) 안의 매칭은 내보내지 않는다. 단, 권고 규칙(`%WINDIR%\Temp`의 Disk Cleanup 안내 등)은 `source=protected` finding으로 남겨 안내문을 보여 준다.
+- **선택 불가 사유**(`block_reason`): `reparse_point`, `name_not_unicode`, `cloud_placeholder`(CLOUD/CLOUD_DESCENDANT), `incomplete_listing`(하위에 DENIED/PARTIAL/EXCLUDED/NAME_LOSSY), `contains_protected`, `requires_admin`. 스캔 루트 자체는 규칙 대상이 되지 않는다.
+- **`bulk_ok`**: 선택 가능한 `source=rule` finding 중 risk가 safe·likely_safe이고 sync root 밖일 때만.
+- **미분류 잔여([4])**: 할당 1 GiB(`UNMATCHED_MIN_ALLOC`) 이상이고, 자신과 하위 어디에도 구조·보호·규칙 대상이 없으며, 조건을 만족하는 자식이 없는 가장 깊은 폴더. 서로 겹치지 않고 다른 finding과도 겹치지 않는다. 규칙 대상이 섞인 큰 폴더(예: node_modules가 든 프로젝트)는 잔여로 보고하지 않는다(v0.2 LLM 단계에서 재검토).
+- **회수 용량**: `reclaim_alloc = agg_alloc - agg_shared_alloc`. M1 스캐너가 nlink를 재지 않으므로 공유분은 대개 0이다. `hardlink_role`이 store/consumer인 규칙은 보고서에 "실제 확보 용량은 더 적을 수 있음"을 표시한다(최선 노력).
+- **저장 시점**: 집계 → 판정 → `finding` 일괄 기록 → 완료 표시 순서다. 완료된 스캔은 항상 finding을 가진다. 판정이 실패하면 스캔은 aborted다. `SCHEMA_VERSION`을 3으로 올려 finding 없는 v2 DB를 재생성한다(DDL 변경 없음).
+
+**보호 목록 (`protected.py`) — §6.2보다 엄격하게만 추가**
+
+- 자격 증명: `%APPDATA%\Microsoft\SystemCertificates`, `%LOCALAPPDATA%\Microsoft\{Credentials,Vault}`, `~\.aws`, `~\.azure`, `~\.kube`, `%APPDATA%\gnupg`.
+- `NPKI`라는 이름의 폴더는 **위치와 무관하게** 보호한다(USB 백업, 문서 폴더 사본 포함).
+- 비밀번호 관리자: KeePass/KeePassXC/Bitwarden/1Password 폴더와 `*.kdbx`/`*.kdb`. 지갑: Bitcoin/Electrum/Ethereum/Exodus/atomic 폴더와 `wallet.dat`.
+- 드라이브 루트의 `Program Files*`, `System Volume Information`, `$Recycle.Bin`과 `pagefile.sys`/`swapfile.sys`/`hiberfil.sys`.
+
+**YAML 형식 (`schema.py`, `model.py`)**
+
+- `target`에 `file` 값을 추가했다(`file_pattern` 전용). `unit: child_dirs`는 `target: dir`에서만 쓴다.
+- `markers_any`·`confidence_boost_if`는 **프로젝트 폴더**(산출물을 담은 폴더)에서, 새 필드 `contains_any`는 **대상 폴더 안**에서 찾는다. `confidence_boost_if`가 있는데 하나도 없으면 risk를 review로 올린다(lock 없는 `.venv`, lock 없는 node_modules).
+- `dir_name`은 문자열이나 목록이며 각 항목은 1–2 세그먼트다(`.yarn/cache`). 마커는 리터럴 이름이나 `*.ext`만 허용한다(ASCII).
+- 조건: `project_idle_days`(프로젝트 폴더 mtime, 직속 파일의 최신 mtime, 대상 가지를 뺀 형제 하위 트리의 최신 mtime 중 최댓값 기준), `min_size_mb`, `min_age_hours`(폴더는 하위 트리 최신 mtime). mtime을 모르면 조건 불충족.
+- `enabled: false`로 비활성 상태로 배포할 수 있다(한국 규칙). 사용자 override로 켤 수 있다.
+- `native_cleanup`은 `rules/native.py` 허용 목록의 **id**다. YAML에 명령 텍스트가 들어가지 않는다.
+- override는 `risk`, `default_selected`, `enabled`만 바꾼다. `risk: never` 규칙과 사용자 규칙은 override 대상이 아니다.
+
+**템플릿 (`templates.py`, `matchers.py`)**
+
+- 문법: `${KNOWN:<이름>}`, 별칭 `${LOCALAPPDATA}` 등, `${TEMP}`/`${TMP}`(HKCU\Environment), `${SYSTEMDRIVE}`, `${env:NAME|기본값}`. 패턴은 템플릿 세그먼트로 시작하고 나머지는 리터럴이나 한 세그먼트 안의 `*`/`?` glob이다. `**`와 `**/` 접두는 `exclude_ancestors`에서만 허용한다.
+- known folder, sync root, 환경 변수 경로는 **문자열로만** 비교한다. `KF_FLAG_DONT_VERIFY`로 조회하므로 리다이렉트된 폴더(OneDrive 안의 바탕 화면 등)도 열지 않는다. 예외는 `~`가 든 TEMP 값의 8.3 확장(sync root 밖일 때만)이다.
+- `${env:...}` 경로는 `match.contains_any`(구조 마커)가 필수다(규칙 4). 기본 위치와 다르면 최대 likely_safe, 기본 선택 해제.
+- 규칙 2의 "DRIVE_FIXED, reparse 아님"은 스캔 결과로 확인한다: 루트가 스캔한 볼륨에 있으면 pre-flight의 드라이브 종류를, reparse 여부는 트리의 플래그를 본다. 스캔하지 않은 드라이브는 조회하지 않는다(그 규칙은 매칭할 대상이 없다).
+- 루트 검사: 드라이브 루트는 항상 거부. 루트 자체나 자식에 작용하는 규칙(`dir`/`self` glob 없음, `contents`, `child_dirs`)은 프로필·프로필 상위·known folder·sync root·AppData 계열·도구 폴더 및 그 조상을 루트로 쓸 수 없다. glob/파일 패턴 규칙은 프로필·프로필 상위·sync root·도구 폴더 및 그 조상을 쓸 수 없다. 이 결과로 **STADV_HOME이 %TEMP% 안에 있으면** TEMP가 도구 폴더의 조상이 되어 `windows.user_temp`가 비활성화된다(의도한 동작).
+
+**카탈로그 v1 (`rules/catalog/*.yaml`)**
+
+- Ollama는 모델끼리 blob을 공유하고 모델별 크기를 알려면 manifest를 읽어야 해서(메타데이터만 읽는 원칙 위배), `ml.ollama_models`는 모델 폴더 전체에 대한 `native_command`(`ollama rm`) 항목이다. 모델별 항목은 후속 과제다.
+- Windows.old, `%WINDIR%\Temp`, SoftwareDistribution, Delivery Optimization, WER 보관함은 `requires_admin` → explain_only + Disk Cleanup/저장소 설정 안내다.
+- pnpm store, NuGet 전역 패키지, Go 모듈 캐시, Conda pkgs, Docker WSL 디스크는 `native_command`다. pip/npm/uv/cargo 등은 `trash` 규칙에 대체 명령을 함께 표시한다.
+- 새 Teams 캐시는 safe이지만 재로그인이 필요할 수 있어 기본 선택하지 않는다.
+- 카카오톡 `chat_data`와 웨일 캐시는 review + `enabled: false`이며 참고 링크가 일반 페이지뿐이다. 실기기 검증 전까지 이 상태를 유지한다.
+- Downloads 설치 파일의 "이미 설치된 제품 우선 정렬"은 후속 과제다.
+
+**sync root (§6.5)**: 마커 감지(`.stfolder`, `.sync_*.db`, `.owncloudsync.log`, `.SynologyWorkingDirectory`, `.sync\ID`)와 레지스트리 등록(`OneDrive\Accounts\*\UserFolder`, `SyncRootManager\*\UserSyncRoots`)을 구현했다. 기본 스캔은 ADR-0009대로 Cloud Files 태그 폴더에 내려가지 않는다.
+
+**CLI (§10)**: `report --risk`의 기본값은 `safe,likely_safe,review`이고 `never`/`all`로 보호·구조 항목을 본다. 언어는 `--lang` → `STADV_LANG` → OS UI 언어 → 영어(설정 파일 단계는 config 구현 후). 템플릿 알림은 DB에 저장하지 않으므로 `report`는 현재 시스템 기준으로 다시 계산해 보여 준다.
+
+**후속 과제**: 스캔 중 서브트리 축약(§4.2, `target: dir` 매칭 폴더의 파일 행 생략)은 M2에서 하지 않았다. 판정은 스캔 후 트리에서 돈다.
+
+**안전성 검토 반영 (2026-11-04, M2 리뷰)**
+
+- **정규 경로 정렬**: known folder·프로필·환경 변수 경로는 문자열이지만 트리 키는 최종 경로(`canonical`)다. `C:\Users`가 `D:\Users`로 가는 junction이면 문자열 비교가 모두 빗나가 보호가 꺼진다. 그래서 기준 폴더(프로필, 프로필 상위, sync root 밖의 로컬 known folder, 도구 폴더)를 스캐너와 같은 `canonical()`로 정규화하고(속성만 열고 목록은 읽지 않음), 나머지 경로는 가장 긴 기준 접두사로 다시 매핑한다. 프로필을 정규화하지 못하면 **fail closed**: 구조·보호 finding만 내고 규칙·잔여 finding은 내지 않는다. 추가 방어로 `X\AppData\{Local,Roaming,LocalLow}` 구조를 가진 폴더(트리 안이나 스캔 루트 위)를 프로필로 보고 구조·보호 항목을 똑같이 적용한다.
+- **스캔 루트 위의 sync 마커**: 스캔 루트의 조상마다 고정된 마커 이름(`.stfolder`, `.dropbox`, `.dropbox.cache`, `.tmp.drivedownload`, `.SynologyWorkingDirectory`, `.owncloudsync.log`, `.sync\ID` 등)을 단일 이름 조회(`FindFirstFileExW`)로 확인한다. 조상 최대 32개, 아무것도 열거나 나열하지 않으며, 이미 알려진 sync root에 닿으면 멈춘다. 찾으면 그 조상을 sync root로 보고 루트 전체를 강등한다. `.sync_*.db`(glob)는 트리 안에서만 감지한다.
+- **사용자 규칙과 불변식 5**: generic CACHEDIR.TAG 양보는 **내장** 구체 규칙만 일으킨다. `trash` 대상 안의 권고 항목(`native_command`/`explain_only`)도 병합에 접혀 risk를 올리고, 바깥 항목의 기본 선택과 `bulk_ok`를 해제한다.
+- **스캔 루트 위의 `risk: never` 규칙**: never 규칙의 패턴(자식 대상이면 `패턴/*`)이 스캔 루트나 그 조상과 맞으면, 또는 never artifact 이름이 그 경로에 있으면 루트 전체가 보호된다(마커·조건은 보지 않음, 엄격한 쪽).
+- **TEMP**: 8.3 짧은 이름이 든 값, 사용자 known folder(문서·바탕 화면·다운로드 등) 안, 프로필 안이지만 `AppData` 밖인 값은 거부한다. `GetLongPathNameW`는 호출하지 않는다. 기본 위치가 아닌 TEMP는 최대 review이며 `bulk_ok=0`이다.
+- **도구 폴더**: `sys.prefix`, `sys.base_prefix`, 패키지 폴더도 보호한다(실행 중인 venv를 정리 후보로 내지 않는다).
+- **카탈로그**: INetCache는 `IE`, `Low\IE`, `Content.IE5`만 대상으로 하고 7일 경과 조건을 둔다. `Content.Outlook`·`Content.Word`·`Content.MSO`는 보호 목록(`protected:office_data`)이다. CrashDumps는 기본 선택하지 않고 7일 경과 조건을 둔다. VS Code·Insiders·Server·Cursor 확장 폴더 안의 node_modules는 제외한다. generic CACHEDIR.TAG 매칭은 `bulk_ok=0`이다.
+- **보호 목록 추가**: `*.avhd`, `*.qcow2`, `*.psafe3`, `*.enpassdb`, `*.opvault`(폴더 포함), `*.ppk`, `*.pem`, `*.key`(위치 무관), `GPKI`·`EPKI` 폴더. 
+- **패키지 트리 안의 키 파일 (결정 2026-11-04)**: `.pem`·`.key`·`.ppk` 파일은 어디서나 그 파일 자체가 보호된다. 다만 패키지·의존성 트리 안에 있으면 **조상을 선택 불가로 만들지 않는다**(패키지가 테스트 인증서를 흔히 포함하므로 재생성 가능한 산출물 규칙을 막지 않기 위해). 패키지 트리: 경로에 `node_modules`·`site-packages`·`dist-packages` 세그먼트가 있거나, `.cargo\registry`, Go `pkg\mod`, `.gradle\caches`, `.m2\repository` 아래이거나, `pyvenv.cfg`를 가진 venv 루트 아래이거나, 부모에 `go.mod` 또는 `composer.json`이 있는 `vendor` 아래인 경우. 그 밖의 위치에 있는 키 파일, `.ssh`·`.gnupg`·NPKI/GPKI/EPKI 폴더, `.kdbx`·지갑·`.opvault`·`.psafe3`·`.enpassdb`는 패키지 트리 안에서도 조상 보호를 그대로 적용한다.
+- **DB**: 스키마 v4(§5.3 참조).
+
 ---
 
 ## 7. 휴지통 실행기 (Trash Executor): 보안 핵심 모듈
 
 ### 7.1 항목별 실행 프로토콜
+
+> 〔M2 리뷰 반영〕 실행기는 대상 **안의** junction·심볼릭 링크·기타 reparse point를 절대 따라가지 않아야 한다. 이를 보장할 수 없는 대상(예: 휴지통 이동 API가 링크 대상을 건드릴 수 있는 경우)은 이동을 거부한다. M2 판정은 스캔이 링크를 따라가지 않았다는 사실에만 기대므로, 이 보장은 M3에서 구현·검증한다.
 
 전용 **STA 스레드**에서 **항목 1개당 IFileOperation 1회**를 수행한다(pywin32, 버전 고정).
 

@@ -6,6 +6,8 @@ methods, which any producer thread may call)::
     w = Writer(cache_dir / SCAN_DB_NAME)
     ctx = w.start(preflight, plan)          # thread started, 'running' scan row committed
     stats = scanner.scan(ctx, plan, w, w.cancel_event, progress_cb)
+    w.aggregate()                           # optional: aggregates committed, still running
+    w.put_findings(records)                 # optional: verdicts of the judge (M2)
     row = w.finish_scan(stats)              # or w.abort("reason") on failure/cancel
     w.close()
 
@@ -38,6 +40,7 @@ from storage_advisor.core.errors import StadvError, WriterError
 from storage_advisor.core.models import (
     DirRecord,
     FileRecord,
+    FindingRecord,
     Media,
     Preflight,
     ScanContext,
@@ -67,6 +70,10 @@ _DIR_INSERT: Final = (
 _FILE_INSERT: Final = (
     f"INSERT INTO file ({', '.join(FileRecord._fields)}) "  # noqa: S608 - fixed column names
     f"VALUES ({', '.join('?' * len(FileRecord._fields))})"
+)
+_FINDING_INSERT: Final = (
+    f"INSERT INTO finding ({', '.join(FindingRecord._fields)}) "  # noqa: S608 - fixed columns
+    f"VALUES ({', '.join('?' * len(FindingRecord._fields))})"
 )
 _by_id = itemgetter(0)
 
@@ -196,6 +203,9 @@ class Writer:
         self._strategy = ""
         self._err_lock = threading.Lock()
         self._err_count = 0
+        self._aggregated = False
+        self.findings_written = 0
+        """Finding rows committed by :meth:`put_findings` (informational)."""
         # Writer-thread-only batching state.
         self._pending_dirs: list[list[DirRecord]] = []
         self._pending_files: list[list[FileRecord]] = []
@@ -286,10 +296,45 @@ class Writer:
                 err.message,
             )
 
+    def aggregate(self) -> None:
+        """Drain the queue and commit ``queries.aggregate`` for the running scan.
+
+        The scan stays ``running`` (readers ignore it), so the judge can read the aggregated
+        tree before :meth:`finish_scan`, which then skips its own aggregation. Call it only
+        after the scanner has returned (no more rows may follow).
+
+        Raises:
+            WriterError: the writer failed or the scan was cancelled (``code="cancelled"``).
+            RuntimeError: the scan was not started or is no longer running.
+        """
+        self._check_running("aggregate")
+        self._call(_Command(self._aggregate_now))
+
+    def put_findings(self, records: list[FindingRecord]) -> int:
+        """Insert finding rows for the running scan in one transaction; return the count.
+
+        Findings are written once per scan and never updated: the ``finding_immutable``
+        trigger rejects any UPDATE of a verdict column, and the CHECK constraints reject
+        inconsistent rows (``sqlite3.IntegrityError``, which fails the scan). Every record
+        must carry this scan's id.
+
+        Raises:
+            WriterError: the writer failed, the scan was cancelled or a row was rejected.
+            RuntimeError: the scan was not started or is no longer running.
+            ValueError: a record names another scan.
+        """
+        ctx = self._check_running("put_findings")
+        if any(r.scan_id != ctx.scan_id for r in records):
+            raise ValueError("every finding must belong to the running scan")
+        if not records:
+            return 0
+        result = self._call(_Command(lambda conn: self._insert_findings(conn, records)))
+        return cast(int, result)
+
     def finish_scan(self, stats: ScanStats) -> ScanRow:
         """Drain the queue, then in the writer thread, in order:
 
-        1. ``queries.aggregate(conn, scan_id)``;
+        1. ``queries.aggregate(conn, scan_id)`` (skipped after :meth:`aggregate`);
         2. set ``status='completed'``, ``finished_at``, ``entries=stats.entries``,
            ``errors=max(stats.errors, counted put_errors)`` (1 and 2 in one transaction);
         3. ``queries.retention(conn, root_key, scan_id)``;
@@ -374,6 +419,17 @@ class Writer:
         if self._status is ScanStatus.RUNNING:
             self.abort("exception" if exc_type is not None else "closed")
         self.close()
+
+    def _check_running(self, what: str) -> ScanContext:
+        if self._ctx is None:
+            raise RuntimeError(f"Writer.{what}() called before start()")
+        if self._error is not None:
+            raise self._writer_error()
+        if self._status is not ScanStatus.RUNNING:
+            raise RuntimeError(f"scan is not running (status {self._status})")
+        if self._cancel_requested():
+            raise WriterError("the scan was cancelled", code="cancelled")
+        return self._ctx
 
     # --- producer side ------------------------------------------------------------------------
 
@@ -607,7 +663,8 @@ class Writer:
                 raise _Cancelled
             conn.execute("BEGIN")
             try:
-                queries.aggregate(conn, ctx.scan_id)
+                if not self._aggregated:
+                    queries.aggregate(conn, ctx.scan_id)
                 if self._cancel_requested():
                     raise _Cancelled
                 cur = conn.execute(
@@ -679,6 +736,51 @@ class Writer:
                 errors=errors,
             )
         return row
+
+    def _aggregate_now(self, conn: sqlite3.Connection | None) -> object:
+        ctx = self._ctx
+        if conn is None or ctx is None:
+            raise WriterError("the scan database is not open", code="writer_failed")
+        if self._cancel_requested():
+            raise WriterError("the scan was cancelled", code="cancelled")
+        try:
+            queries.aggregate(conn, ctx.scan_id)
+        except BaseException as exc:
+            self._fail(exc, conn)
+            raise self._writer_error() from exc
+        self._aggregated = True
+        return None
+
+    def _insert_findings(
+        self, conn: sqlite3.Connection | None, records: list[FindingRecord]
+    ) -> object:
+        ctx = self._ctx
+        if conn is None or ctx is None:
+            raise WriterError("the scan database is not open", code="writer_failed")
+        if self._cancel_requested():
+            raise WriterError("the scan was cancelled", code="cancelled")
+        try:
+            conn.execute("BEGIN")
+            try:
+                row = conn.execute(
+                    "SELECT status FROM scan WHERE id = ?", (ctx.scan_id,)
+                ).fetchone()
+                if row is None or row[0] != ScanStatus.RUNNING.value:
+                    raise WriterError(
+                        "the scan row is no longer running; findings not written",
+                        code="writer_failed",
+                    )
+                conn.executemany(_FINDING_INSERT, records)
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        except BaseException as exc:
+            self._fail(exc, conn)
+            raise sqlite_writer_error(exc, "writing findings failed") from exc
+        self.findings_written += len(records)
+        return len(records)
 
     def _cancel_requested(self) -> bool:
         return self._discard or self.cancel_event.is_set()

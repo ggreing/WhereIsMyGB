@@ -1,0 +1,38 @@
+# Machine-learning model caches (DESIGN §6.4).
+schema_version: 1
+rules:
+  - id: ml.hf_hub
+    name: {en: "Hugging Face model or dataset", ko: "Hugging Face 모델 또는 데이터셋"}
+    category: ml
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    target: dir
+    unit: child_dirs
+    match:
+      kind: path
+      paths: ["${USERPROFILE}/.cache/huggingface/hub"]
+    regenerates: true
+    regeneration_note: {en: "Downloaded again on next use (can be many GB). Private or removed repositories cannot be restored.", ko: "다음 사용 때 다시 받습니다(수 GB일 수 있음). 비공개이거나 삭제된 저장소는 복원되지 않습니다."}
+    native_cleanup: hf_cache_prune
+    action: trash
+    references: ["https://huggingface.co/docs/huggingface_hub/guides/manage-cache"]
+    added_in: "0.1.0"
+
+  - id: ml.ollama_models
+    name: {en: "Ollama models", ko: "Ollama 모델"}
+    category: ml
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    target: dir
+    match:
+      kind: path
+      paths: ["${env:OLLAMA_MODELS|${USERPROFILE}/.ollama/models}"]
+      contains_any: [manifests, blobs]
+    regenerates: true
+    regeneration_note: {en: "Models share layers, so remove them one by one with Ollama itself.", ko: "모델끼리 레이어를 공유하므로 Ollama 명령으로 하나씩 지우세요."}
+    native_cleanup: ollama_rm
+    action: native_command
+    references: ["https://github.com/ollama/ollama/blob/main/docs/faq.md"]
+    added_in: "0.1.0"

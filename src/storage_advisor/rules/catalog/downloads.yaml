@@ -1,0 +1,20 @@
+# Downloads (DESIGN §6.4). Sorting already-installed products first is a follow-up.
+schema_version: 1
+rules:
+  - id: downloads.installers
+    name: {en: "Old installers in Downloads", ko: "다운로드 폴더의 오래된 설치 파일"}
+    category: downloads
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    target: file
+    match:
+      kind: file_pattern
+      in: ["${DOWNLOADS}"]
+      names: ["*.exe", "*.msi", "*.msix", "*.msixbundle", "*.appx", "*.appxbundle"]
+    conditions: {min_age_hours: 720}
+    regenerates: false
+    regeneration_note: {en: "Older than 30 days. Usually downloadable again from the vendor; keep installers you cannot get again.", ko: "30일이 지난 파일입니다. 보통 제조사에서 다시 받을 수 있지만, 다시 구할 수 없는 설치 파일은 남겨 두세요."}
+    action: trash
+    references: ["https://support.microsoft.com/windows/free-up-drive-space-in-windows-85529ccb-c365-490d-b548-831022bc9b32"]
+    added_in: "0.1.0"

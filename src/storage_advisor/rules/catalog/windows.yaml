@@ -1,0 +1,151 @@
+# Windows system and per-user temporary data (DESIGN §6.4).
+schema_version: 1
+rules:
+  - id: windows.user_temp
+    name: {en: "Your temporary files (%TEMP%)", ko: "사용자 임시 파일(%TEMP%)"}
+    category: system
+    platforms: [windows]
+    risk: safe
+    default_selected: true
+    target: contents
+    match:
+      kind: path
+      paths: ["${TEMP}"]
+    conditions: {min_age_hours: 48}
+    regenerates: true
+    regeneration_note: {en: "Programs recreate what they still need. Items changed in the last 48 hours are left alone; files in use are skipped when cleaning.", ko: "프로그램이 필요한 것은 다시 만듭니다. 최근 48시간 안에 바뀐 항목은 제외하고, 사용 중인 파일은 정리할 때 건너뜁니다."}
+    native_cleanup: storage_sense
+    action: trash
+    references: ["https://support.microsoft.com/windows/free-up-drive-space-in-windows-85529ccb-c365-490d-b548-831022bc9b32"]
+    added_in: "0.1.0"
+
+  - id: windows.crash_dumps
+    name: {en: "Application crash dumps", ko: "앱 크래시 덤프"}
+    category: system
+    platforms: [windows]
+    risk: safe
+    default_selected: false
+    target: contents
+    match:
+      kind: path
+      paths: ["${LOCALAPPDATA}/CrashDumps"]
+    conditions: {min_age_hours: 168}
+    regenerates: false
+    regeneration_note: {en: "Only needed when reporting a crash to a developer. Dumps from the last 7 days are left alone.", ko: "개발자에게 크래시를 보고할 때만 필요합니다. 최근 7일 안의 덤프는 제외합니다."}
+    action: trash
+    references: ["https://learn.microsoft.com/windows/win32/wer/collecting-user-mode-dumps"]
+    added_in: "0.1.0"
+
+  - id: windows.inetcache
+    name: {en: "Internet cache (INetCache)", ko: "인터넷 캐시(INetCache)"}
+    category: system
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: contents
+    # Only the browser cache folders: INetCache also holds Content.Outlook (opened mail
+    # attachments, often the only edited copy), Content.Word and Content.MSO, which are
+    # on the protected list.
+    match:
+      kind: path
+      paths:
+        - "${LOCALAPPDATA}/Microsoft/Windows/INetCache/IE"
+        - "${LOCALAPPDATA}/Microsoft/Windows/INetCache/Low/IE"
+        - "${LOCALAPPDATA}/Microsoft/Windows/INetCache/Content.IE5"
+    conditions: {min_age_hours: 168}
+    regenerates: true
+    regeneration_note: {en: "Downloaded again when needed. Items from the last 7 days are left alone.", ko: "필요할 때 다시 받습니다. 최근 7일 안의 항목은 제외합니다."}
+    native_cleanup: disk_cleanup
+    action: trash
+    references: ["https://support.microsoft.com/windows/disk-cleanup-in-windows-8a96ff42-5751-39ad-23d6-434b4d5b9a68"]
+    added_in: "0.1.0"
+
+  - id: windows.windows_temp
+    name: {en: "Windows temporary files (%WINDIR%\\Temp)", ko: "Windows 임시 파일(%WINDIR%\\Temp)"}
+    category: system
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    requires_admin: true
+    match:
+      kind: path
+      paths: ["${WINDIR}/Temp"]
+    regenerates: true
+    regeneration_note: {en: "Needs administrator rights; use Disk Cleanup.", ko: "관리자 권한이 필요합니다. 디스크 정리를 사용하세요."}
+    native_cleanup: disk_cleanup
+    action: explain_only
+    references: ["https://support.microsoft.com/windows/disk-cleanup-in-windows-8a96ff42-5751-39ad-23d6-434b4d5b9a68"]
+    added_in: "0.1.0"
+
+  - id: windows.update_download_cache
+    name: {en: "Windows Update download cache", ko: "Windows 업데이트 다운로드 캐시"}
+    category: system
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    requires_admin: true
+    match:
+      kind: path
+      paths: ["${WINDIR}/SoftwareDistribution/Download"]
+    regenerates: true
+    regeneration_note: {en: "Needs administrator rights; Disk Cleanup removes it safely.", ko: "관리자 권한이 필요합니다. 디스크 정리로 안전하게 지울 수 있습니다."}
+    native_cleanup: disk_cleanup
+    action: explain_only
+    references: ["https://support.microsoft.com/windows/disk-cleanup-in-windows-8a96ff42-5751-39ad-23d6-434b4d5b9a68"]
+    added_in: "0.1.0"
+
+  - id: windows.delivery_optimization
+    name: {en: "Delivery Optimization cache", ko: "전송 최적화 캐시"}
+    category: system
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    requires_admin: true
+    match:
+      kind: path
+      paths: ["${WINDIR}/SoftwareDistribution/DeliveryOptimization", "${WINDIR}/ServiceProfiles/NetworkService/AppData/Local/Microsoft/Windows/DeliveryOptimization"]
+    regenerates: true
+    regeneration_note: {en: "Needs administrator rights; use Disk Cleanup (Delivery Optimization Files).", ko: "관리자 권한이 필요합니다. 디스크 정리(전송 최적화 파일)를 사용하세요."}
+    native_cleanup: disk_cleanup
+    action: explain_only
+    references: ["https://learn.microsoft.com/windows/deployment/do/waas-delivery-optimization-faq"]
+    added_in: "0.1.0"
+
+  - id: windows.wer_archive
+    name: {en: "Windows Error Reporting archive", ko: "Windows 오류 보고 보관함"}
+    category: system
+    platforms: [windows]
+    risk: likely_safe
+    default_selected: false
+    target: dir
+    requires_admin: true
+    match:
+      kind: path
+      paths: ["${PROGRAMDATA}/Microsoft/Windows/WER/ReportArchive", "${PROGRAMDATA}/Microsoft/Windows/WER/ReportQueue"]
+    regenerates: false
+    regeneration_note: {en: "Needs administrator rights; use Disk Cleanup (Windows error reports).", ko: "관리자 권한이 필요합니다. 디스크 정리(Windows 오류 보고서)를 사용하세요."}
+    native_cleanup: disk_cleanup
+    action: explain_only
+    references: ["https://learn.microsoft.com/windows/win32/wer/wer-settings"]
+    added_in: "0.1.0"
+
+  - id: windows.old
+    name: {en: "Previous Windows installation (Windows.old)", ko: "이전 Windows 설치(Windows.old)"}
+    category: system
+    platforms: [windows]
+    risk: review
+    default_selected: false
+    target: dir
+    requires_admin: true
+    match:
+      kind: path
+      paths: ["${SYSTEMDRIVE}/Windows.old"]
+    regenerates: false
+    regeneration_note: {en: "Removing it makes going back to the previous Windows version impossible; Windows removes it itself after about 10 days. Use Storage settings.", ko: "지우면 이전 Windows 버전으로 되돌릴 수 없습니다. Windows가 약 10일 뒤 스스로 지웁니다. 저장소 설정을 사용하세요."}
+    native_cleanup: storage_sense
+    action: explain_only
+    references: ["https://support.microsoft.com/windows/delete-your-previous-version-of-windows-f8b26680-e083-c710-b757-7567d69dbb74"]
+    added_in: "0.1.0"

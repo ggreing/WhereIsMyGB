@@ -46,3 +46,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself uses. File names are shown as plain text with control characters replaced.
 - Tests: a golden fixture tree (node_modules-like tree, `.venv`, Korean names, junction
   loop, path over 260 characters, hidden/system files, hard-link pair) scanned end to end.
+- M2 rule layer (DESIGN §6, decisions in §6.6): every scan now ends with a judging phase
+  that stores exactly one verdict per target in `scan.db` before the scan is marked
+  completed. Layers: structural roots (drive roots, `C:\Users`, every profile, known
+  folders via `SHGetKnownFolderPath` including Known Folder Move, sync-root tops, the
+  AppData folders and all their parents), the protected list (system folders,
+  credentials, NPKI certificates anywhere, password-manager and wallet data, virtual disks
+  and Outlook data files, which also make every parent folder non-selectable, stadv's own
+  folders), then declarative YAML rules where the strictest match wins, then large
+  folders no rule explains (1 GiB and up, `review`). Items in cloud sync folders are
+  demoted to `review`; cloud placeholders, links and folders that could not be listed
+  completely are never selectable.
+- Built-in rule catalog v1 (47 Windows rules, 45 enabled): user temp files (older than
+  48 hours), Python/pytest/mypy/Ruff caches, pip/npm/Cargo/Go caches, Chrome/Edge/Firefox,
+  Discord/Slack/Teams caches, crash dumps, node_modules (with lock file, idle 90 days,
+  50 MB+; never inside an app's `resources\app`), `.venv` (REVIEW without a lock file),
+  Rust/.NET/Gradle/Maven/Unity/Unreal build output, uv cache, any folder with a valid
+  `CACHEDIR.TAG`, Hugging Face models and datasets one by one, old installers in
+  Downloads, Maven repository, Android emulators, Yarn Berry cache. System areas that need
+  administrator rights (Windows Temp, Windows Update, Delivery Optimization, error reports,
+  Windows.old) and caches best cleaned by their own tool (pnpm, NuGet, Go modules, Conda,
+  Ollama, Docker) are shown as guidance with the command to run yourself; stadv never
+  runs commands. KakaoTalk and Naver Whale rules ship disabled until verified.
+- Rule files are YAML (`yaml.safe_load` only) with strict validation: unknown keys,
+  regular expressions, shell text and inconsistent risk/selection settings are rejected.
+  Your own rules go in `<data folder>\rules.d\*.yaml`; they can only make verdicts
+  stricter unless an explicit override names a built-in rule (rules marked `never`, the
+  structural roots and the protected list can never be loosened). Path templates resolve
+  known folders through the shell API and TEMP from your user environment; a template
+  that points somewhere unsafe (for example TEMP set to `C:\` or to your profile)
+  disables the rules using it for that run and is reported.
+- `stadv scan` prints a Findings block (items and reclaimable size per risk, size
+  selected by default, protected items, rule notices); `--json` includes it.
+- `stadv report` lists the findings grouped by rule with handles `<scan>:<id>`, text
+  labels SAFE / LIKELY SAFE / REVIEW / PROTECTED, rule names and restore notes in English
+  or Korean (`--lang en|ko`, `STADV_LANG`, or the Windows display language), commands to
+  run yourself as text, and rule notices. `--risk safe,likely_safe,review,never` (or
+  `all`) filters the list; protected and structural items are hidden by default.
+  `--json` includes everything.
+- Safety hardening of the rule layer (M2 review): a profile reached through a junction
+  (e.g. `C:\Users` linked to another drive) keeps every protection, and if the profile
+  cannot be matched with the scanned paths only protected items are shown; sync-client
+  markers in folders above the scanned folder (Syncthing, Dropbox, Google Drive, Synology,
+  Nextcloud, Resilio) mark the whole scan as synced; your own rules can no longer loosen a
+  built-in verdict through the generic cache-tag rule or by wrapping a folder the catalog
+  only explains; `never` rules also cover a scan started inside them; TEMP is refused when
+  it points into your documents or other user folders or uses a short (8.3) name, and a
+  TEMP outside its usual place is REVIEW only; the folders stadv runs from (its Python
+  environment and package) are protected. The Internet cache rule now only covers the
+  browser cache (Outlook attachments and Word recovery files in INetCache are
+  protected) and needs 7 days of age; crash dumps need 7 days and are not selected by
+  default; editor extension `node_modules` (VS Code, Cursor) are never offered; generic
+  CACHEDIR.TAG folders can only be selected one by one. More protected files and folders:
+  `.avhd`, `.qcow2`, `.opvault`, `.psafe3`, `.enpassdb`, `.ppk`, `.pem`, `.key`, GPKI and
+  EPKI. Key files (`.pem`, `.key`, `.ppk`) shipped inside package trees (node_modules,
+  site-packages, virtual environments, Cargo/Go/Gradle/Maven caches, vendor folders) stay
+  protected themselves but no longer block the folder around them.
+- Dependency: PyYAML. The scan database format version is now 4 (verdict rows are fully
+  immutable and two more consistency checks); older databases are rebuilt by the next
+  scan.

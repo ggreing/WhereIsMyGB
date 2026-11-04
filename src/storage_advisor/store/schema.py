@@ -31,8 +31,12 @@ __all__ = [
 #: ``PRAGMA user_version`` of scan.db. The tables are the DESIGN §5.3 v1 schema; the number
 #: also versions how stored values are derived: 2 = ``path_key`` uses the length-preserving
 #: simple fold of ``core.paths.key_from_canonical`` instead of ``str.casefold`` (databases
-#: written with casefolded keys are recreated, scan.db being a regenerable cache).
-SCHEMA_VERSION = 2
+#: written with casefolded keys are recreated, scan.db being a regenerable cache);
+#: 3 = every completed scan carries its ``finding`` rows (M2 judge; DDL unchanged);
+#: 4 = ``finding`` also checks ``bulk_ok -> selectable`` and ``never -> not
+#: selectable``, and the immutability trigger covers every verdict column (target,
+#: action, sync_root, block_reason, scan_id, rule_ids). Older databases are recreated.
+SCHEMA_VERSION = 4
 
 _log = logging.getLogger(__name__)
 
@@ -127,10 +131,13 @@ CREATE TABLE finding (
   CHECK (source NOT IN ('structural','protected') OR (risk = 'never' AND selectable = 0 AND action = 'explain_only')),
   CHECK (source NOT IN ('unmatched','duplicate') OR (risk = 'review' AND default_selected = 0)),
   CHECK (sync_root = 0 OR (risk IN ('review','never') AND default_selected = 0)),
-  CHECK (bulk_ok = 0 OR source = 'rule')
+  CHECK (bulk_ok = 0 OR source = 'rule'),
+  CHECK (bulk_ok = 0 OR selectable = 1),
+  CHECK (risk <> 'never' OR selectable = 0)
 );
 CREATE INDEX finding_scan_risk ON finding(scan_id, risk, reclaim_alloc DESC);
-CREATE TRIGGER finding_immutable BEFORE UPDATE OF risk, selectable, default_selected, source, bulk_ok ON finding
+CREATE TRIGGER finding_immutable BEFORE UPDATE OF risk, selectable, default_selected, source, bulk_ok,
+  target_kind, target_id, action, sync_root, block_reason, scan_id, rule_ids ON finding
 BEGIN SELECT RAISE(ABORT, 'finding verdict is immutable'); END;
 
 CREATE TABLE llm_job (

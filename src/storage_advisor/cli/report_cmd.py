@@ -1,6 +1,7 @@
-"""``stadv report [PATH] [--top N] [--scan UID] [--plain] [--json]``. Owner: store agent.
+"""``stadv report [PATH] [--top N] [--risk R,...] [--lang L] [--scan UID] [--plain] [--json]``.
 
-Size view only (M1). Opens scan.db read-only from ``core.appdirs.resolve_dirs().cache``
+Size view (M1) plus the findings of the rule judge (M2, DESIGN §6, §10). Opens scan.db
+read-only from ``core.appdirs.resolve_dirs().cache``
 (nothing is created) and selects the scan:
 
 1. ``--scan`` uid prefix (>= 6 hex chars; must be a completed scan); with PATH as well,
@@ -16,7 +17,14 @@ Prints a header (``scan_totals``: root, finished time, entries, errors, allocate
 logical size, cloud-only size "local 0", areas not scanned, stadv's own disk use), the
 largest folders up to ``MAX_DEPTH`` levels below the base as a non-overlapping list
 (``largest_dirs``), the top N files by allocated size and the folders that were not
-scanned (denied, partial, excluded), in 1024-based units (``core.sizes.format_size``).
+scanned (denied, partial, excluded), in 1024-based units (``core.sizes.format_size``),
+then the findings (``cli.findings_view``): a per-risk summary, groups by rule with handles
+``<scan_uid[:6]>:<finding id>``, text labels SAFE / LIKELY SAFE / REVIEW / PROTECTED,
+localized rule names and regeneration notes (``--lang`` / ``STADV_LANG`` / OS language),
+native cleanup commands as text, and the rule notices for this system (templates that
+cannot be used, refused user rules). ``--risk`` filters the listed findings (default
+``safe,likely_safe,review``; ``never`` or ``all`` adds protected and structural items).
+With PATH only findings inside PATH are listed.
 Flags are shown as text labels (no colour-only meaning); paths are rendered with
 ``rich.text.Text`` after control characters are replaced. ``--json`` emits the same data.
 No usable scan -> exit 1 with a hint to run ``stadv scan``.
@@ -43,14 +51,20 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from storage_advisor.cli import findings_view
 from storage_advisor.cli._text import clean as _clean
 from storage_advisor.core import paths
 from storage_advisor.core.appdirs import AppDirs, is_owned, resolve_dirs
 from storage_advisor.core.errors import StadvError
 from storage_advisor.core.models import DirFlags, FileFlags, ScanRow, ScanStatus
 from storage_advisor.core.sizes import format_size
+from storage_advisor.locales import detect_lang
+from storage_advisor.rules.context import gather_context
+from storage_advisor.rules.loader import RuleSet, load_rules
+from storage_advisor.rules.matchers import compile_rules, failure_notices
+from storage_advisor.rules.model import Rule
 from storage_advisor.store import queries
-from storage_advisor.store.queries import DirSummary, FileSummary, ScanTotals
+from storage_advisor.store.queries import DirSummary, FileSummary, FindingRow, ScanTotals
 from storage_advisor.store.schema import SCAN_DB_FILES, SCAN_DB_NAME, open_scan_db
 
 __all__ = [
@@ -149,6 +163,11 @@ class ReportData:
     """Denied, partial and excluded folders of the scan (first N by path)."""
     not_scanned_total: int = 0
     footprint: Footprint | None = None
+    findings: list[FindingRow] = field(default_factory=list)
+    """Findings inside ``base`` with the selected risks (largest reclaim first)."""
+    all_findings: list[FindingRow] = field(default_factory=list)
+    """Every finding inside ``base`` (for the summary)."""
+    risks: tuple[str, ...] = findings_view.DEFAULT_RISKS
 
 
 def largest_dirs(
@@ -315,6 +334,7 @@ def build_report(
     path: Path | None = None,
     scan_uid: str | None = None,
     top: int = 20,
+    risks: tuple[str, ...] = findings_view.DEFAULT_RISKS,
 ) -> ReportData:
     """Select the scan (see module docstring) and load the size view.
 
@@ -339,6 +359,14 @@ def build_report(
         base = found
     candidates = [d for _, d in queries.subtree_dirs(conn, base.id, max_depth=MAX_DEPTH)]
     not_scanned = queries.flagged_dirs(conn, row.id, _NOT_SCANNED_MASK, limit=top)
+    all_findings = queries.findings(conn, row.id)
+    if base.path != row.root:
+        base_key = paths.key_from_canonical(base.path)
+        all_findings = [
+            f
+            for f in all_findings
+            if paths.is_same_or_ancestor(base_key, paths.key_from_canonical(f.path))
+        ]
     return ReportData(
         scan=row,
         totals=totals,
@@ -348,6 +376,9 @@ def build_report(
         largest=largest_dirs(candidates, limit=top),
         not_scanned=not_scanned,
         not_scanned_total=queries.count_flagged_dirs(conn, row.id, _NOT_SCANNED_MASK),
+        findings=[f for f in all_findings if f.risk in risks],
+        all_findings=all_findings,
+        risks=risks,
     )
 
 
@@ -372,7 +403,13 @@ def _dir_json(d: DirSummary) -> dict[str, Any]:
     }
 
 
-def report_json(data: ReportData) -> dict[str, Any]:
+def report_json(
+    data: ReportData,
+    *,
+    rules: dict[str, Rule] | None = None,
+    lang: str = "en",
+    notices: Sequence[str] = (),
+) -> dict[str, Any]:
     """The ``--json`` document."""
     row, t = data.scan, data.totals
     return {
@@ -422,6 +459,15 @@ def report_json(data: ReportData) -> dict[str, Any]:
             }
             for f in data.files
         ],
+        "findings": findings_view.findings_json(
+            data.findings,
+            all_rows=data.all_findings,
+            rules=rules or {},
+            scan_uid=row.scan_uid,
+            lang=lang,
+            risks=data.risks,
+            notices=notices,
+        ),
     }
 
 
@@ -441,7 +487,16 @@ def _labels_text(labels: list[str]) -> str:
     return ", ".join(labels)
 
 
-def _print_report(console: Console, data: ReportData, *, plain: bool) -> None:
+def _print_report(
+    console: Console,
+    data: ReportData,
+    *,
+    plain: bool,
+    rules: dict[str, Rule] | None = None,
+    lang: str = "en",
+    notices: Sequence[str] = (),
+    top: int = 20,
+) -> None:
     row, t, base = data.scan, data.totals, data.base
     head = Table(show_header=False, box=None, pad_edge=False)
     head.add_column("item", style="" if plain else "bold")
@@ -525,6 +580,26 @@ def _print_report(console: Console, data: ReportData, *, plain: bool) -> None:
         if more > 0:
             console.print(f"... and {more:,} more (raise --top to list them)")
 
+    findings_view.print_findings(
+        console,
+        data.findings,
+        all_rows=data.all_findings,
+        rules=rules or {},
+        scan_uid=row.scan_uid,
+        root=base.path,
+        lang=lang,
+        top=top,
+        plain=plain,
+        notices=notices,
+        risks=data.risks,
+    )
+
+
+def rule_notices(ruleset: RuleSet, dirs: AppDirs) -> list[str]:
+    """Why rules cannot be used on this system now (templates, refused user rules)."""
+    _compiled, failures = compile_rules(ruleset.enabled, gather_context(dirs=dirs))
+    return [n.message for n in ruleset.notices] + [n.message for n in failure_notices(failures)]
+
 
 def _ensure_utf8_stdout() -> None:
     """Reconfigure a piped stdout to UTF-8 (§10.2); terminals keep their encoding."""
@@ -561,6 +636,21 @@ def report(
         ),
     ] = None,
     top: Annotated[int, typer.Option("--top", min=1, max=1000, help="Rows per table.")] = 20,
+    risk: Annotated[
+        str | None,
+        typer.Option(
+            "--risk",
+            help="Findings to list: comma-separated safe, likely_safe, review, never "
+            "(or all). Default: safe,likely_safe,review.",
+            show_default=False,
+        ),
+    ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option(
+            "--lang", help="Language of rule names and notes: en or ko.", show_default=False
+        ),
+    ] = None,
     scan_uid: Annotated[
         str | None,
         typer.Option("--scan", help="Scan id prefix (at least 6 characters).", show_default=False),
@@ -568,8 +658,13 @@ def report(
     plain: Annotated[bool, typer.Option("--plain", help="No table borders or styling.")] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
 ) -> None:
-    """Show what takes space in the last scan (size view)."""
+    """Show what takes space in the last scan and what can be cleaned."""
     _ensure_utf8_stdout()
+    try:
+        risks = findings_view.parse_risks(risk)
+        language = detect_lang(lang)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from None
     # highlight=False: Rich's repr highlighter would colour parts of untrusted names.
     console = Console(no_color=plain, highlight=False)
     err_console = Console(stderr=True, no_color=plain, highlight=False)
@@ -581,9 +676,16 @@ def report(
         raise _fail(out_err, exc, as_json) from None
     try:
         data = build_report(
-            conn, path=Path(path) if path is not None else None, scan_uid=scan_uid, top=top
+            conn,
+            path=Path(path) if path is not None else None,
+            scan_uid=scan_uid,
+            top=top,
+            risks=risks,
         )
-        data = dataclasses.replace(data, footprint=tool_footprint(resolve_dirs()))
+        dirs = resolve_dirs()
+        data = dataclasses.replace(data, footprint=tool_footprint(dirs))
+        ruleset = load_rules(dirs.data)
+        notices = rule_notices(ruleset, dirs)
     except StadvError as exc:
         raise _fail(out_err, exc, as_json) from None
     except sqlite3.Error as exc:
@@ -594,10 +696,14 @@ def report(
         raise _fail(out_err, err, as_json) from None
     finally:
         conn.close()
+    rules = ruleset.by_id
     if as_json:
-        typer.echo(json.dumps(report_json(data), ensure_ascii=False, indent=2))
+        doc = report_json(data, rules=rules, lang=language, notices=notices)
+        typer.echo(json.dumps(doc, ensure_ascii=False, indent=2))
     else:
-        _print_report(console, data, plain=plain)
+        _print_report(
+            console, data, plain=plain, rules=rules, lang=language, notices=notices, top=top
+        )
 
 
 def register(app: typer.Typer) -> None:

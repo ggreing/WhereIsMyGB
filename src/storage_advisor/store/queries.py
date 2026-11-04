@@ -9,11 +9,12 @@ connections.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from array import array
 from bisect import bisect_left
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from types import TracebackType
 
@@ -23,6 +24,7 @@ from storage_advisor.core.models import DirFlags, FileFlags, Media, ScanRow, Sca
 __all__ = [
     "DirSummary",
     "FileSummary",
+    "FindingRow",
     "ScanTotals",
     "aggregate",
     "child_dirs",
@@ -31,6 +33,8 @@ __all__ = [
     "current_scan",
     "delete_scan",
     "find_dir",
+    "finding_count",
+    "findings",
     "flagged_dirs",
     "get_scan",
     "latest_scan",
@@ -204,6 +208,99 @@ class ScanTotals:
     """Dirs with DENIED or PARTIAL ("areas not scanned")."""
     reparse_skipped: int
     excluded_dirs: int
+
+
+@dataclass(frozen=True, slots=True)
+class FindingRow:
+    """A ``finding`` row joined with the target's display path."""
+
+    id: int
+    target_kind: str
+    target_id: int
+    path: str
+    source: str
+    rule_ids: tuple[str, ...]
+    risk: str
+    action: str
+    selectable: bool
+    default_selected: bool
+    sync_root: bool
+    bulk_ok: bool
+    reclaim_alloc: int
+    shared_alloc: int
+    block_reason: str | None
+
+
+def _rule_ids(text: object) -> tuple[str, ...]:
+    if not isinstance(text, str):
+        return ()
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return ()
+    if not isinstance(value, list):
+        return ()
+    return tuple(str(v) for v in value)
+
+
+def findings(
+    conn: sqlite3.Connection, scan_id: int, *, risks: Iterable[str] | None = None
+) -> list[FindingRow]:
+    """Findings of ``scan_id`` (optionally only these risks), largest reclaim first."""
+    params: list[object] = [scan_id]
+    where = "f.scan_id = ?"
+    if risks is not None:
+        wanted = sorted(set(risks))
+        if not wanted:
+            return []
+        where += f" AND f.risk IN ({', '.join('?' * len(wanted))})"
+        params.extend(wanted)
+    rows = conn.execute(
+        f"""
+        SELECT f.id, f.target_kind, f.target_id, d.path, fd.path, fl.name, f.source,
+               f.rule_ids, f.risk, f.action, f.selectable, f.default_selected, f.sync_root,
+               f.bulk_ok, f.reclaim_alloc, f.shared_alloc, f.block_reason
+        FROM finding f
+        LEFT JOIN dir d ON f.target_kind = 'dir' AND d.id = f.target_id
+        LEFT JOIN file fl ON f.target_kind = 'file' AND fl.id = f.target_id
+        LEFT JOIN dir fd ON fd.id = fl.dir_id
+        WHERE {where}
+        ORDER BY f.reclaim_alloc DESC, f.id
+        """,  # noqa: S608 - placeholders only
+        params,
+    ).fetchall()
+    out: list[FindingRow] = []
+    for r in rows:
+        if r[1] == "dir":
+            path = str(r[3]) if r[3] is not None else "?"
+        else:
+            path = paths.join(str(r[4]), str(r[5])) if r[4] is not None else "?"
+        out.append(
+            FindingRow(
+                id=int(r[0]),
+                target_kind=str(r[1]),
+                target_id=int(r[2]),
+                path=path,
+                source=str(r[6]),
+                rule_ids=_rule_ids(r[7]),
+                risk=str(r[8]),
+                action=str(r[9]),
+                selectable=bool(r[10]),
+                default_selected=bool(r[11]),
+                sync_root=bool(r[12]),
+                bulk_ok=bool(r[13]),
+                reclaim_alloc=int(r[14]),
+                shared_alloc=int(r[15]),
+                block_reason=None if r[16] is None else str(r[16]),
+            )
+        )
+    return out
+
+
+def finding_count(conn: sqlite3.Connection, scan_id: int) -> int:
+    """Number of findings stored for ``scan_id``."""
+    row = conn.execute("SELECT COUNT(*) FROM finding WHERE scan_id = ?", (scan_id,)).fetchone()
+    return int(row[0])
 
 
 def get_scan(conn: sqlite3.Connection, scan_id: int) -> ScanRow | None:
