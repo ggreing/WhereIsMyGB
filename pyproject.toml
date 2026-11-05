@@ -40,6 +40,12 @@ dependencies = [
     "pywin32==312; sys_platform == 'win32'",
 ]
 
+[project.urls]
+Homepage = "https://github.com/ggreing/storage-advisor"
+Repository = "https://github.com/ggreing/storage-advisor"
+Issues = "https://github.com/ggreing/storage-advisor/issues"
+Changelog = "https://github.com/ggreing/storage-advisor/blob/main/CHANGELOG.md"
+
 [project.scripts]
 stadv = "storage_advisor.cli.app:main"
 
@@ -53,21 +59,41 @@ dev = [
     "hypothesis>=6.170",
     "types-PyYAML>=6.0.12",
 ]
+# Release tooling only (`uv sync --group build`); never installed by `uv sync` alone.
+# Pinned exactly so the Windows exe is reproducible (ADR-0008, DESIGN §12).
+build = [
+    "pyinstaller==6.22.3",
+]
 
 [tool.hatch.version]
 path = "src/storage_advisor/__about__.py"
 
 [tool.hatch.build.targets.wheel]
+# Ships every file under the package: the rule catalog (rules/catalog/*.yaml + README.md)
+# and py.typed. Byte-code caches never go in.
 packages = ["src/storage_advisor"]
+exclude = ["**/__pycache__", "**/*.py[cod]"]
 
 [tool.hatch.build.targets.sdist]
 include = [
     "src/storage_advisor",
     "tests",
     "docs",
+    "packaging",
     "README*.md",
     "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md",
     "LICENSE",
+]
+# M0 spikes, tool caches and build outputs stay out of the sdist.
+exclude = [
+    "**/__pycache__",
+    "**/*.py[cod]",
+    ".hypothesis",
+    "**/.hypothesis",
+    "spikes",
+    "build",
+    "dist",
 ]
 
 # --- ruff -------------------------------------------------------------------------------------

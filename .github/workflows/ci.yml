@@ -55,3 +55,44 @@ jobs:
 
       - name: Test
         run: uv run pytest --cov --cov-report=term
+
+  package:
+    # Cheap packaging check on every push: the wheel and sdist build, pass twine's metadata
+    # check, ship the rule catalog, and the wheel runs from a clean venv. The Windows exe
+    # is built only by release.yml.
+    name: Package (wheel + sdist)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.6"
+          python-version: "3.13"
+          enable-cache: true
+
+      - name: Build
+        run: uv build --no-sources
+
+      - name: Check metadata (twine)
+        run: uvx twine@7.0.0 check --strict dist/*
+
+      - name: Check contents and run the wheel
+        run: |
+          set -euo pipefail
+          unzip -l dist/*.whl | grep -q "storage_advisor/rules/catalog/windows.yaml"
+          unzip -l dist/*.whl | grep -q "storage_advisor/py.typed"
+          if tar -tzf dist/*.tar.gz | grep -E "/(spikes|\.hypothesis|__pycache__)/"; then
+            echo "::error::sdist contains spikes/, .hypothesis/ or __pycache__/"; exit 1
+          fi
+          uv venv "$RUNNER_TEMP/wheel-venv"
+          VIRTUAL_ENV="$RUNNER_TEMP/wheel-venv" uv pip install dist/*.whl
+          "$RUNNER_TEMP/wheel-venv/bin/stadv" --version
+          "$RUNNER_TEMP/wheel-venv/bin/stadv" --help

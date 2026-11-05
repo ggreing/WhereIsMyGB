@@ -340,6 +340,19 @@ def test_install_folders_are_tool_folders() -> None:
     assert pkg in ctx.tool_dir_keys
 
 
+def test_frozen_exe_folder_is_a_tool_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # PyInstaller onedir: stadv.exe sits one level above sys.prefix (<app>\_internal).
+    app = tmp_path / "stadv"
+    (app / "_internal").mkdir(parents=True)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(app / "stadv.exe"))
+    ctx = gather_context(now_ns=NOW_NS)
+    canon = paths.canonical(str(app))
+    assert keys.string_key(canon) in ctx.tool_dir_keys
+
+
 def test_scan_of_dev_does_not_offer_the_running_venv() -> None:
     b = TreeBuilder(r"C:\dev")
     b.f("computer_tracker/uv.lock")

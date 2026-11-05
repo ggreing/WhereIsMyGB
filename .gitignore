@@ -9,9 +9,12 @@ venv/
 env/
 .uv-cache/
 
-# Build and packaging
+# Build and packaging (uv build -> dist/; PyInstaller -> dist/pyinstaller, build/pyinstaller;
+# release files dist/*.zip and dist/SHA256SUMS)
 build/
 dist/
+packaging/pyinstaller/build/
+packaging/pyinstaller/dist/
 *.egg-info/
 *.egg
 .eggs/

@@ -8,7 +8,8 @@ r"""Everything the judge needs from the system, gathered once per run (DESIGN §
   registry registrations (``platform.win_env.registered_sync_roots``) and sync-client
   marker entries in the folders *above* the scan root,
 * stadv's own data/cache/log folders and the folders it runs from (``sys.prefix``,
-  ``sys.base_prefix``, the package folder): all protected as tool folders.
+  ``sys.base_prefix``, the package folder and, in the frozen exe, the folder holding
+  ``stadv.exe``): all protected as tool folders.
 
 **Canonical alignment.** Tree keys come from ``core.paths.canonical`` (final path, so an
 intermediate junction such as ``C:\Users -> D:\Users`` is resolved), but known folders
@@ -103,7 +104,12 @@ def _entry_exists(path: str) -> bool:
 
 def _install_dirs() -> list[str]:
     package = os.path.dirname(os.path.abspath(storage_advisor.__file__))  # noqa: PTH100, PTH120
-    return [sys.prefix, sys.base_prefix, package]
+    dirs = [sys.prefix, sys.base_prefix, package]
+    if getattr(sys, "frozen", False):
+        # PyInstaller onedir: sys.prefix is ``<app>\_internal``; protect the folder that
+        # holds stadv.exe too, so a scan of e.g. Downloads never offers stadv itself.
+        dirs.append(os.path.dirname(os.path.abspath(sys.executable)))  # noqa: PTH100, PTH120
+    return dirs
 
 
 known_folders_provider: Callable[[], dict[str, str]] = known_folders.all_known_folders

@@ -1,10 +1,11 @@
 [English](README.md) | **한국어** | [日本語](README.ja.md)
 
-# Storage Advisor (가칭)
+# Storage Advisor
 
-> **상태: 프리릴리스 (v0.1 개발 중).** Windows에서 스캔, 규칙 판정, 실행 계획, 휴지통 전용
-> 정리, 기록, `doctor`가 동작한다. 아직 PyPI 패키지나 서명된 실행 파일은 없다. 아래처럼
-> 소스에서 설치하고, `--execute`를 붙이기 전에 `clean` 미리보기를 꼭 확인할 것.
+> **상태: v0.0.1 프리뷰 (서명 없음).** Windows에서 스캔, 규칙 판정, 실행 계획, 휴지통 전용
+> 정리, 기록, `doctor`가 동작한다. 프리뷰는 Python 패키지와 **서명되지 않은** Windows exe로
+> 배포한다([설치](#설치), [FAQ](#faq) 참고). 서명된 빌드는 v0.1.0을 목표로 한다.
+> `--execute`를 붙이기 전에 `clean` 미리보기를 꼭 확인할 것.
 
 Storage Advisor는 Windows 우선 오픈소스 CLI 도구다. 로컬 디스크를 스캔해서 "무엇이 큰가"를 넘어
 "**이걸 지워도 되는가, 왜 그런가**"를 설명한다.
@@ -47,11 +48,47 @@ Storage Advisor는 Windows 우선 오픈소스 CLI 도구다. 로컬 디스크�
 - [설계 문서](docs/DESIGN.md)
 - [아키텍처 결정 기록(ADR)](docs/adr/README.md)
 
-## 사용법 (프리릴리스, 소스 설치)
+## 설치
 
-요구 사항: Windows 10 22H2 이상(정리는 Windows 전용, 스캔과 보고서는 Linux·macOS에서도 동작),
-Python 3.12 이상, [uv](https://docs.astral.sh/uv/). 아직 PyPI 릴리스는 없다. 이 저장소의
-사본에서:
+요구 사항: Windows 10 22H2 이상, x64(정리는 Windows 전용, 스캔과 보고서는 Linux·macOS에서도
+동작).
+
+**Python 패키지** (Python 3.12 이상, *릴리스 후*):
+
+```console
+uv tool install storage-advisor        # 또는: pipx install storage-advisor
+stadv --version
+```
+
+v0.0.x 프리뷰는 PyPI가 아니라 TestPyPI에 먼저 올린다. PyPI에 올라가기 전까지는 해당
+[GitHub 릴리스](https://github.com/ggreing/storage-advisor/releases)에 첨부된 wheel을 설치한다
+(의존성은 그대로 PyPI에서 받는다):
+
+```console
+uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.0.1/storage_advisor-0.0.1-py3-none-any.whl
+```
+
+**Windows exe** (Python 불필요, *릴리스 후*): [릴리스 페이지](https://github.com/ggreing/storage-advisor/releases)에서
+`stadv-0.0.1-win-x64.zip`과 `SHA256SUMS`를 내려받아 아래처럼 검증한 뒤, 원하는 폴더에 압축을
+풀고 그 폴더의 터미널에서 `.\stadv.exe`를 실행한다. `stadv.exe`는 `_internal` 폴더와 같은
+위치에 둬야 한다. v0.0.x 프리뷰의 exe는 **코드 서명이 없다**. [FAQ](#faq)를 참고한다.
+
+**내려받은 파일 검증.** 모든 릴리스에는 `SHA256SUMS` 파일과 GitHub 빌드 출처 증명(이 저장소의
+릴리스 워크플로가 빌드했다는 attestation)이 있다:
+
+```console
+# PowerShell: SHA256SUMS에서 해당 파일의 줄과 비교
+Get-FileHash .\stadv-0.0.1-win-x64.zip -Algorithm SHA256
+# Linux / macOS / Git Bash
+sha256sum -c SHA256SUMS --ignore-missing
+# GitHub CLI: 서명과, 이 저장소에서 빌드됐는지 확인
+gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
+```
+
+## 사용법
+
+이 저장소의 사본에서 `uv run stadv`로 실행하는 예다(Python 3.12 이상과
+[uv](https://docs.astral.sh/uv/) 필요). 패키지나 exe를 설치했다면 `uv run`을 빼면 된다.
 
 ```console
 py -3.13 -m uv sync                 # .venv에 stadv 설치 (그 외 OS: uv sync)
@@ -71,6 +108,21 @@ uv run stadv doctor                 # 읽기 전용 진단, 버그 보고용은 
 - 모든 명령에 `--plain`이 있다. `report`, `clean`, `history`, `doctor`는 `--lang en|ko`
   (또는 `STADV_LANG`)를, `scan`, `report`, `doctor`는 `--json`을 지원한다. `STADV_HOME`으로
   stadv 자신의 데이터(스캔 DB, 감사 기록)를 다른 로컬 폴더로 옮길 수 있다.
+
+## FAQ
+
+**SmartScreen이 "Windows의 PC 보호" 경고를 띄운다.** v0.0.x exe는 아직 코드 서명이 없어서
+SmartScreen이 알아보지 못한다. 위처럼 내려받은 파일을 검증했다면 **추가 정보**를 누른 뒤
+**실행**을 누르면 된다. 서명된 빌드는 v0.1.0을 목표로 한다.
+
+**스마트 앱 컨트롤(Smart App Control)이 exe를 막는다.** 강제 모드에서는 서명되지 않은
+프로그램을 막으며 예외로 허용할 방법이 없다. 대신 Python 패키지를 쓴다(`uv tool install
+storage-advisor` 또는 `pipx install storage-advisor`, 프리뷰가 TestPyPI에만 있는 동안은 릴리스
+wheel). 사용자의 Python에서 실행되며 기능은 같다.
+
+**exe가 파일 하나가 아니라 폴더인 이유는?** 단일 파일 exe는 실행할 때마다 `%TEMP%`에 압축을
+풀어서 느리고 백신 오탐이 잦다. onedir zip은 빨리 시작하고, 포함한 모든 구성 요소의 라이선스
+전문을 담고 있다([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 참고).
 
 ## 개발 빠른 시작
 

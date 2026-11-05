@@ -1,4 +1,4 @@
-# 설계 문서: Context-Aware Intelligent Storage Advisor (가칭)
+# 설계 문서: Context-Aware Intelligent Storage Advisor
 
 > 상태: **v0.3 (핵심 결정 승인)** · 2026-11-01
 > 원안: [`../초기_기획.md`](../초기_기획.md) · 결정 기록: [`adr/`](adr/README.md) · 검토 반영 내역: 부록 B

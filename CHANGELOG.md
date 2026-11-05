@@ -8,8 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-11-06
+
+First public **preview** (unsigned; DESIGN §12). It contains the whole v0.1 feature set for
+Windows x64: metadata-only scanning, the rule layer with catalog v1, the size report and
+the execution plan (`report --plan`), recycle-bin-only cleaning (`clean`), `history` and
+a read-only `doctor`. There is no local AI yet (planned for v0.2). Scanning and reports
+also run on Linux and macOS; `clean` is Windows only.
+
+Distribution: a Python package (`storage-advisor`, command `stadv`; this preview goes to
+TestPyPI first) and an unsigned Windows exe (`stadv-0.0.1-win-x64.zip`, PyInstaller
+onedir) with `SHA256SUMS` and GitHub build provenance. SmartScreen may warn about the
+exe, and Smart App Control in enforced mode blocks it; see the README FAQ.
+
 ### Added
 
+- Release packaging: project URLs in the package metadata; a PyInstaller onedir build
+  (`packaging/pyinstaller/stadv.spec`, no UPX, console, version resource, default
+  manifest with `longPathAware`, which `packaging/check_exe.py` verifies on the built exe
+  together with `asInvoker`, the bundled rule catalog and the licence texts); smoke-test,
+  zip, `SHA256SUMS` and release-notes helpers in `packaging/`; a tag-triggered release
+  workflow (wheel + sdist, exe, checksums, build provenance, Trusted Publishing to
+  TestPyPI/PyPI, draft GitHub Release); `THIRD_PARTY_NOTICES.md`; `docs/RELEASING.md`.
+- In the frozen exe, the folder that holds `stadv.exe` is protected like stadv's other
+  install folders, so a scan of e.g. Downloads never offers stadv itself.
 - Project skeleton: `src/storage_advisor` package layout (DESIGN §3.2), `stadv` CLI with
   `--version` and a placeholder `doctor` command (Python, platform, elevation, LongPathsEnabled).
 - Tooling: uv + hatchling, ruff, mypy (strict), pytest; CI on Windows, Linux and macOS
@@ -169,3 +191,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<USERPROFILE>`, `<SID>` and `<HOST>`. It refuses to write directly into your profile,
   a well-known folder (Desktop, Documents, ...) or a drive root, and anywhere on a network
   path or inside a cloud sync folder.
+
+[Unreleased]: https://github.com/ggreing/storage-advisor/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/ggreing/storage-advisor/releases/tag/v0.0.1

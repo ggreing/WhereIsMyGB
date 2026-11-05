@@ -1,11 +1,12 @@
 **English** | [한국어](README.ko.md) | [日本語](README.ja.md)
 
-# Storage Advisor (working title)
+# Storage Advisor
 
-> **Status: pre-release (v0.1 in development).** Scanning, rule-based findings, the
-> execution plan, recycle-bin-only cleaning, history and `doctor` work on Windows. There
-> is no PyPI package or signed executable yet: install from source as shown below, and
-> read the preview of every `clean` before you add `--execute`.
+> **Status: v0.0.1 preview (unsigned).** Scanning, rule-based findings, the execution
+> plan, recycle-bin-only cleaning, history and `doctor` work on Windows. The preview ships
+> as a Python package and as an **unsigned** Windows exe (see [Install](#install) and the
+> [FAQ](#faq)); signed builds are planned for v0.1.0. Read the preview of every `clean`
+> before you add `--execute`.
 
 Storage Advisor is a Windows-first, open-source command-line tool that scans your local disk and
 goes beyond "what is big" to explain **"can I remove this, and why?"**
@@ -52,11 +53,48 @@ goes beyond "what is big" to explain **"can I remove this, and why?"**
 - [Design document (Korean)](docs/DESIGN.md)
 - [Architecture Decision Records](docs/adr/README.md)
 
-## Usage (pre-release, from source)
+## Install
 
-Requirements: Windows 10 22H2 or later (cleaning is Windows only; scanning and reports also
-run on Linux and macOS), Python 3.12+ and [uv](https://docs.astral.sh/uv/). There is no
-PyPI release yet. In a copy of this repository:
+Requirements: Windows 10 22H2 or later, x64 (cleaning is Windows only; scanning and
+reports also run on Linux and macOS).
+
+**Python package** (Python 3.12+; *after release*):
+
+```console
+uv tool install storage-advisor        # or: pipx install storage-advisor
+stadv --version
+```
+
+The v0.0.x previews go to TestPyPI first, not to PyPI. Until a version is on PyPI, install
+the wheel attached to its [GitHub release](https://github.com/ggreing/storage-advisor/releases)
+(dependencies still come from PyPI):
+
+```console
+uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.0.1/storage_advisor-0.0.1-py3-none-any.whl
+```
+
+**Windows exe** (no Python needed; *after release*): download `stadv-0.0.1-win-x64.zip`
+and `SHA256SUMS` from the [releases page](https://github.com/ggreing/storage-advisor/releases),
+verify them (below), unzip to a folder of your choice and run `.\stadv.exe` from a
+terminal in that folder. Keep `stadv.exe` next to its `_internal` folder. The exe is
+**not code-signed** in the v0.0.x previews; see the [FAQ](#faq).
+
+**Verify a download.** Every release has a `SHA256SUMS` file and GitHub build provenance
+(an attestation that the file was built by this repository's release workflow):
+
+```console
+# PowerShell: compare with the line for the file in SHA256SUMS
+Get-FileHash .\stadv-0.0.1-win-x64.zip -Algorithm SHA256
+# Linux / macOS / Git Bash
+sha256sum -c SHA256SUMS --ignore-missing
+# GitHub CLI: checks the signature and that the file was built from this repository
+gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
+```
+
+## Usage
+
+Shown with `uv run stadv` in a copy of this repository (requires Python 3.12+ and
+[uv](https://docs.astral.sh/uv/)); with the package or the exe installed, drop `uv run`.
 
 ```console
 py -3.13 -m uv sync                 # installs stadv into .venv (elsewhere: uv sync)
@@ -77,6 +115,22 @@ uv run stadv doctor                 # read-only check-up; --export diag.zip for 
 - Every command takes `--plain`; `report`, `clean`, `history` and `doctor` take
   `--lang en|ko` (or set `STADV_LANG`); `scan`, `report` and `doctor` can print `--json`.
   `STADV_HOME` moves stadv's own data (scan database, audit log) to another local folder.
+
+## FAQ
+
+**Windows SmartScreen says "Windows protected your PC".** The v0.0.x exe is not
+code-signed yet, so SmartScreen does not know it. If you verified the download (above),
+click **More info** and then **Run anyway**. Signed builds are planned for v0.1.0.
+
+**The exe is blocked by Smart App Control.** In enforced mode, Smart App Control blocks
+unsigned programs and there is no way to allow one. Use the Python package instead
+(`uv tool install storage-advisor` or `pipx install storage-advisor`, or the release wheel
+while a preview is on TestPyPI only); it runs on your own Python and works the same way.
+
+**Why is the exe a folder and not a single file?** A one-file exe unpacks itself to
+`%TEMP%` on every start, which is slow and often trips antivirus heuristics. The onedir
+zip starts quickly and contains the licence texts of everything it bundles (see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
 
 ## Development quickstart
 

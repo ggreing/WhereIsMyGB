@@ -1,0 +1,396 @@
+name: Release
+
+# Builds, checks and publishes a tagged release (DESIGN §12, ADR-0008; docs/RELEASING.md).
+#
+#   tag vX.Y.Z (push)  ->  test -> wheel/sdist + exe -> SHA256SUMS -> provenance
+#                          -> publish (TestPyPI or PyPI, see "plan") -> draft GitHub Release
+#
+# Where the Python package goes ("plan" job):
+#   * v0.0.* previews and pre-release tags (anything but X.Y.Z, e.g. v0.1.0rc1): TestPyPI.
+#   * final tags from v0.1.0 on: PyPI.
+#   * workflow_dispatch (run it from the tag, "Use workflow from: Tags / vX.Y.Z") can force
+#     testpypi, pypi or none. That is the only way a v0.0.* preview reaches PyPI.
+# Publishing uses PyPI Trusted Publishing (OIDC, no API token). The GitHub Release is only
+# a DRAFT: a maintainer reviews it and presses "Publish release" by hand.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Where to publish the Python package (auto: v0.0.* and pre-releases -> TestPyPI, final -> PyPI)"
+        type: choice
+        options: [auto, testpypi, pypi, none]
+        default: auto
+
+# Every job states its own permissions; nothing is granted by default.
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"
+  UV_VERSION: "0.13.6"
+
+jobs:
+  plan:
+    name: Plan (version, publish target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      target: ${{ steps.plan.outputs.target }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the tag and choose the publish target
+        id: plan
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          PUBLISH: ${{ inputs.publish || 'auto' }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "::error::Run this workflow from a tag (vX.Y.Z), not from '$REF_NAME'."
+            exit 1
+          fi
+          if ! [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+((a|b|rc)[0-9]+)?$ ]]; then
+            echo "::error::Tag '$REF_NAME' is not vX.Y.Z or vX.Y.Z{a,b,rc}N (PEP 440)."
+            exit 1
+          fi
+          version="${REF_NAME#v}"
+          source="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/storage_advisor/__about__.py)"
+          if [ "$version" != "$source" ]; then
+            echo "::error::Tag $REF_NAME does not match __version__ = \"$source\"."
+            exit 1
+          fi
+          if ! grep -Eq "^## \[$version\] - [0-9]{4}-[0-9]{2}-[0-9]{2}" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## [$version] - YYYY-MM-DD' section."
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$version" == 0.0.* || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            prerelease=true
+          fi
+          case "$PUBLISH" in
+            auto) if [ "$prerelease" = true ]; then target=testpypi; else target=pypi; fi ;;
+            testpypi|pypi|none) target="$PUBLISH" ;;
+            *) echo "::error::Unknown publish target '$PUBLISH'."; exit 1 ;;
+          esac
+          {
+            echo "version=$version"
+            echo "target=$target"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "Release $version: prerelease=$prerelease, Python package -> $target" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Test (windows / Python 3.13)
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash # fail on the first failing command (pwsh does not for native tools)
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: false # no caches in release builds
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Lint, type check, test
+        run: |
+          set -euo pipefail
+          uv run ruff check
+          uv run ruff format --check
+          uv run mypy
+          uv run pytest -q
+
+  dist:
+    name: Build wheel and sdist
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.13"
+          enable-cache: false
+
+      - name: Build
+        run: uv build --no-sources
+
+      - name: Check metadata (twine)
+        run: uvx twine@7.0.0 check --strict dist/*
+
+      - name: Check contents
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          wheel="dist/storage_advisor-${VERSION}-py3-none-any.whl"
+          sdist="dist/storage_advisor-${VERSION}.tar.gz"
+          test -f "$wheel" && test -f "$sdist"
+          unzip -l "$wheel" | grep -q "storage_advisor/rules/catalog/windows.yaml"
+          unzip -l "$wheel" | grep -q "storage_advisor/py.typed"
+          if tar -tzf "$sdist" | grep -E "/(spikes|\.hypothesis|__pycache__)/"; then
+            echo "::error::sdist contains spikes/, .hypothesis/ or __pycache__/"; exit 1
+          fi
+
+      - name: Install the wheel in a clean venv and run it
+        run: |
+          set -euo pipefail
+          uv venv "$RUNNER_TEMP/wheel-venv"
+          VIRTUAL_ENV="$RUNNER_TEMP/wheel-venv" uv pip install dist/*.whl
+          "$RUNNER_TEMP/wheel-venv/bin/stadv" --version
+          "$RUNNER_TEMP/wheel-venv/bin/stadv" --help
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  exe:
+    name: Build Windows exe (PyInstaller onedir)
+    needs: [plan, test]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The python.org build (not a uv-managed one): it ships LICENSE.txt with the
+      # runtime licences that the bundle must carry (packaging/check_exe.py checks it).
+      - name: Set up Python 3.13 (python.org build)
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+
+      - name: Install build dependencies (locked)
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
+          UV_PYTHON_DOWNLOADS: never
+        run: uv sync --locked --no-dev --group build
+
+      - name: Build exe (no UPX)
+        run: >-
+          uv run --no-sync pyinstaller packaging/pyinstaller/stadv.spec
+          --noconfirm --clean --distpath dist/pyinstaller --workpath build/pyinstaller
+
+      - name: Check manifest, version resource, bundle contents
+        run: uv run --no-sync python packaging/check_exe.py dist/pyinstaller/stadv --version "$VERSION"
+
+      - name: Smoke test (read-only commands, temporary STADV_HOME)
+        run: >-
+          uv run --no-sync python packaging/smoke_exe.py dist/pyinstaller/stadv/stadv.exe
+          --scan-root . --version "$VERSION"
+
+      - name: Zip
+        run: |
+          set -euo pipefail
+          # Archive timestamps from the tagged commit, not from the runner clock.
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          uv run --no-sync python packaging/make_zip.py dist/pyinstaller/stadv --out dist --version "$VERSION"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: exe-zip
+          path: dist/stadv-${{ needs.plan.outputs.version }}-win-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  checksums:
+    name: SHA256SUMS and build provenance
+    needs: [plan, dist, exe]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Sigstore certificate for the attestation
+      attestations: write # store the attestation
+    steps:
+      - name: Download wheel and sdist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: release
+
+      - name: Download exe zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: exe-zip
+          path: release
+
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: |
+          set -euo pipefail
+          sha256sum -- *.whl *.tar.gz *.zip | LC_ALL=C sort -k 2 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+          create-storage-record: false
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    needs: [plan, checksums]
+    if: needs.plan.outputs.target == 'testpypi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/storage-advisor/${{ needs.plan.outputs.version }}/
+    permissions:
+      id-token: write # Trusted Publishing
+    steps:
+      - name: Download wheel and sdist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          print-hash: true
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [plan, checksums]
+    if: needs.plan.outputs.target == 'pypi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/storage-advisor/${{ needs.plan.outputs.version }}/
+    permissions:
+      id-token: write # Trusted Publishing
+    steps:
+      - name: Download wheel and sdist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: python-dist
+          path: dist
+
+      - name: Publish
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          print-hash: true
+
+  github-release:
+    name: Draft GitHub Release (unsigned preview)
+    needs: [plan, checksums, publish-testpypi, publish-pypi]
+    # Runs when the publish job that applies succeeded or was skipped (target none).
+    if: >-
+      always() && needs.checksums.result == 'success' &&
+      needs.publish-testpypi.result != 'failure' && needs.publish-pypi.result != 'failure' &&
+      needs.publish-testpypi.result != 'cancelled' && needs.publish-pypi.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the draft release and upload its files
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: release
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TARGET: ${{ needs.plan.outputs.target }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          python3 packaging/release_notes.py "$VERSION" --target "$TARGET" > notes.md
+          title="Storage Advisor $VERSION"
+          extra=()
+          if [ "$PRERELEASE" = true ]; then
+            title="$title (unsigned preview)"
+            extra+=(--prerelease)
+          fi
+          files=(release/*.whl release/*.tar.gz release/*.zip release/SHA256SUMS)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG exists: updating its notes and files (it stays as it is)."
+            gh release edit "$TAG" --notes-file notes.md
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" --draft --verify-tag --title "$title" \
+              --notes-file notes.md "${extra[@]}" "${files[@]}"
+          fi
