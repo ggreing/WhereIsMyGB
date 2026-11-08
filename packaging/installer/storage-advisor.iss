@@ -114,11 +114,11 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 [Code]
 const
   EnvironmentKey = 'Environment';
-  HWND_BROADCAST = $FFFF;
-  WM_SETTINGCHANGE = $001A;
-  SMTO_ABORTIFHUNG = $0002;
+  STADV_HWND_BROADCAST = $FFFF;
+  STADV_WM_SETTINGCHANGE = $001A;
+  STADV_SMTO_ABORTIFHUNG = $0002;
 
-function SendMessageTimeout(hWnd: HWND; Msg: Cardinal; wParam: LongInt; lParam: String;
+function StadvSendMessageTimeout(hWnd: HWND; Msg: Cardinal; wParam: LongInt; lParam: String;
   fuFlags, uTimeout: Cardinal; var lpdwResult: Cardinal): LongInt;
   external 'SendMessageTimeoutW@user32.dll stdcall';
 
@@ -131,8 +131,8 @@ procedure BroadcastEnvironmentChange();
 var
   Ignored: Cardinal;
 begin
-  SendMessageTimeout(HWND_BROADCAST, WM_SETTINGCHANGE, 0, 'Environment',
-    SMTO_ABORTIFHUNG, 5000, Ignored);
+  StadvSendMessageTimeout(STADV_HWND_BROADCAST, STADV_WM_SETTINGCHANGE, 0, 'Environment',
+    STADV_SMTO_ABORTIFHUNG, 5000, Ignored);
 end;
 
 function SameDir(const A, B: String): Boolean;

@@ -18,8 +18,9 @@ Steps:
 5. prints the size of the onedir folder and of the setup, and the setup's SHA-256.
 
 The installer is compiled, never run. ISCC is looked up in this order: ``--iscc``, the
-``ISCC`` environment variable, ``build/tools/innosetup/app/ISCC.exe`` (an
-``innoextract``-ed copy), ``PATH``, and the default Inno Setup 6 folders. Without it the
+``ISCC`` environment variable, ``build/tools/innosetup/ISCC.exe`` (a portable copy:
+``innosetup-6.7.4.exe /PORTABLE=1 /CURRENTUSER /VERYSILENT /NOICONS /DIR=build\tools\innosetup``,
+see docs/RELEASING.md), ``PATH``, and the default Inno Setup 6 folders. Without it the
 script stops after step 3 with exit code 2 (``--no-installer`` makes that a success).
 
 Release CI installs exactly :data:`INNO_SETUP_VERSION`, checking :data:`INNO_SETUP_SHA256`
@@ -56,7 +57,7 @@ INNO_SETUP_PUBLISHER = "Pyrsys B.V."
 # installer. It verified (GPG key ADE9653703D4ADE0E997758128555A66D7E1DEC9, SHA-256 below,
 # equal to constexpr.org/innoextract/files/innoextract-1.9/SHA256SUMS) but cannot read
 # Inno Setup 6.7.x installers ("Could not determine setup data version"; it supports up to
-# 6.2.x), so local builds need an Inno Setup 6 that is already installed.
+# 6.2.x). Local builds use Inno Setup's own portable mode instead (docs/RELEASING.md).
 INNOEXTRACT_URL = (
     "https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip"
 )
@@ -104,7 +105,7 @@ def find_iscc(explicit: str | None, env: dict[str, str] | None = None) -> Path |
         candidates.append(Path(explicit))
     if env.get("ISCC"):
         candidates.append(Path(env["ISCC"]))
-    candidates.append(ROOT / "build" / "tools" / "innosetup" / "app" / "ISCC.exe")
+    candidates.append(ROOT / "build" / "tools" / "innosetup" / "ISCC.exe")
     on_path = shutil.which("ISCC", path=env.get("PATH"))
     if on_path:
         candidates.append(Path(on_path))

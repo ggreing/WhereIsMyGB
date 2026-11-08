@@ -152,7 +152,7 @@ git push origin v0.0.1
    → `dist/StorageAdvisor-<버전>-setup-x64.exe`
 5. onedir과 setup.exe 크기, setup.exe의 SHA-256 출력
 
-ISCC는 `--iscc`, 환경 변수 `ISCC`, `build/tools/innosetup/app/ISCC.exe`, `PATH`, 기본 Inno Setup 6
+ISCC는 `--iscc`, 환경 변수 `ISCC`, `build/tools/innosetup/ISCC.exe`, `PATH`, 기본 Inno Setup 6
 설치 폴더 순서로 찾는다. 없으면 3단계까지 하고 종료 코드 2로 끝난다(`--no-installer`면 0).
 
 **ISCC 구하기.** 릴리스는 CI가 고정한 Inno Setup으로 만든다(값은 `build_installer.py`의
@@ -165,8 +165,18 @@ ISCC는 `--iscc`, 환경 변수 `ISCC`, `build/tools/innosetup/app/ISCC.exe`, `P
 
 개발 PC에서 설치 프로그램을 실행하지 않고 ISCC를 꺼내려고 innoextract 1.9(최신 릴리스)를
 시험했지만 Inno Setup 6.7.x 설치 파일을 읽지 못한다("Could not determine setup data version",
-6.2.x까지 지원). 그래서 로컬 컴파일에는 이미 설치된 Inno Setup 6이 필요하다. 그렇지 않으면
-CI(`ci.yml`의 `installer` job, 매 push)가 만든 `installer-ci` 아티팩트를 쓴다.
+6.2.x까지 지원). 대신 Inno Setup 자체의 **포터블 모드**로 저장소 안에 설치한다(관리자 불필요).
+위 해시와 Authenticode 서명을 확인한 뒤:
+
+```powershell
+build\tools\innosetup-download\innosetup-6.7.4.exe /PORTABLE=1 /CURRENTUSER /VERYSILENT `
+  /SUPPRESSMSGBOXES /NORESTART /NOICONS /DIR="build\tools\innosetup"
+py -3.13 -m uv run --no-sync python packaging/build_installer.py --iscc build\tools\innosetup\ISCC.exe
+```
+
+2026-11-08 실측: 설치 전후로 `HKCU\...\Uninstall`, `HKCU\Software\Classes`, `HKCU\Environment`,
+`App Paths`, `HKCU\Software\Jordan Russell`을 비교했고 바뀐 것이 없었다(제거 항목·파일 연결 없음).
+그렇지 않으면 CI(`ci.yml`의 `installer` job, 매 push)가 만든 `installer-ci` 아티팩트를 쓴다.
 
 **설치 프로그램 수동 점검** (버릴 수 있는 Windows VM에서, 실제 사용자 폴더를 스캔하지 말 것):
 
