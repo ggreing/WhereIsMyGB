@@ -30,7 +30,11 @@ App Control in enforced mode blocks them; see the README FAQ.
   `%LOCALAPPDATA%\Programs\Storage Advisor` without administrator rights, adds a Start
   menu entry (a desktop icon and adding the `stadv` command to the user PATH are optional
   tasks), and opens the window when it finishes. English, Korean and Japanese setup
-  languages. Uninstalling (Settings > Apps) removes the program files only and keeps your
+  languages. Before installing, the wizard shows a welcome page, the licence (MIT text
+  plus a summary of the bundled third-party components and their licences) and an
+  information page: what the app does and never does, privacy (no network, telemetry or
+  auto-update), permissions, what is installed where, registry use, the data folder,
+  uninstalling and requirements. Uninstalling (Settings > Apps) removes the program files only and keeps your
   data in `%LOCALAPPDATA%\stadv`. Upgrades close a running Storage Advisor first. The
   install folder holds the windowed `StorageAdvisor.exe` and the console `stadv.exe`
   side by side (`stadv.exe` never loads Qt); Qt is trimmed to QtCore, QtGui and QtWidgets

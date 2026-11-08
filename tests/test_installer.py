@@ -164,10 +164,56 @@ def test_iss_languages_and_messages() -> None:
 
 def test_iss_referenced_files_exist() -> None:
     setup = iss_setup()
-    for key in ("SetupIconFile", "LicenseFile"):
-        rel = setup[key].replace("{#RepoRoot}\\", "").replace("\\", "/")
-        assert (ROOT / rel).is_file(), key
-    assert setup["LicenseFile"].endswith("\\LICENSE")
+    rel = setup["SetupIconFile"].replace("{#RepoRoot}\\", "").replace("\\", "/")
+    assert (ROOT / rel).is_file()
+    assert "LicenseFile" not in setup  # per language, in [Languages]
+
+
+INSTALLER_DOCS = ROOT / "packaging" / "installer" / "docs"
+
+
+def test_iss_wizard_pages_per_language() -> None:
+    text = ISS_PATH.read_text(encoding="utf-8-sig")
+    # Welcome, licence, information and folder pages are all shown.
+    setup = iss_setup()
+    assert setup["DisableWelcomePage"] == "no"
+    assert setup["DisableReadyPage"] == "no"
+    assert setup["DisableDirPage"] == "auto"
+    for lang in ("en", "ko", "ja"):
+        line = next(ln for ln in text.splitlines() if ln.startswith(f'Name: "{lang}";'))
+        assert f'LicenseFile: "docs\\license-{lang}.txt"' in line
+        assert f'InfoBeforeFile: "docs\\info-before-{lang}.txt"' in line
+        assert f"{lang}.WelcomeLabel2=" in text
+
+
+@pytest.mark.parametrize("lang", ["en", "ko", "ja"])
+def test_installer_licence_page_carries_mit_and_third_party(lang: str) -> None:
+    raw = (INSTALLER_DOCS / f"license-{lang}.txt").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")  # Inno reads UTF-8 only with a BOM
+    text = raw.decode("utf-8-sig").replace("\r\n", "\n")
+    mit = (ROOT / "LICENSE").read_text(encoding="utf-8").replace("\r\n", "\n").strip()
+    assert mit in text  # the legal text verbatim, in sync with LICENSE
+    for needle in ("LGPL-3.0", "6.12.0", "PSF-2.0", "Inno Setup", "THIRD_PARTY_NOTICES.md"):
+        assert needle in text
+
+
+@pytest.mark.parametrize("lang", ["en", "ko", "ja"])
+def test_installer_info_page_covers_required_topics(lang: str) -> None:
+    raw = (INSTALLER_DOCS / f"info-before-{lang}.txt").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    text = raw.decode("utf-8-sig")
+    # Where it installs, where data lives, registry scope, and the project page.
+    for needle in (
+        "%LOCALAPPDATA%\\Programs\\Storage Advisor",
+        "%LOCALAPPDATA%\\stadv",
+        "HKCU",
+        "HKLM",
+        "SmartScreen",
+        "https://github.com/ggreing/storage-advisor",
+    ):
+        assert needle in text
+    # does / never does / privacy / permissions / installed / uninstall / notes
+    assert text.count("■") == 7
 
 
 def test_installer_tool_pins_agree() -> None:

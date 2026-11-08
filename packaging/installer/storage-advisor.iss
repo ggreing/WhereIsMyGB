@@ -18,8 +18,8 @@
 ; * Upgrades: CloseApplications closes a running Storage Advisor (Restart Manager), and an
 ;   existing {app}\_internal is removed first (only when {app}\StorageAdvisor.exe already
 ;   exists), so files dropped from a newer bundle do not linger.
-; * Licences: the wizard shows LICENSE (MIT). The Qt/PySide6 LGPL-3.0 notice, the LGPL and
-;   GPL texts and THIRD_PARTY_NOTICES.md are part of the bundle (_internal\), where the
+; * Licences: the wizard shows docs\license-<lang>.txt (MIT text + third-party summary). The
+;   Qt/PySide6 LGPL-3.0 notice, the LGPL and GPL texts and THIRD_PARTY_NOTICES.md are part of the bundle (_internal\), where the
 ;   app's "Diagnostics and about" page opens them.
 ; * This file is UTF-8 with a BOM (Korean and Japanese messages below).
 
@@ -67,7 +67,13 @@ WizardStyle=modern
 SetupIconFile={#RepoRoot}\src\storage_advisor\gui\storage-advisor.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
-LicenseFile={#RepoRoot}\LICENSE
+; Wizard pages: Welcome -> Licence (MIT + third-party summary) -> Information (what the app
+; does and never does, privacy, permissions, what is installed where, registry, data,
+; uninstall, requirements) -> Folder (shows required disk space) -> Tasks -> Ready -> Finish.
+; LicenseFile and InfoBeforeFile are per language in [Languages] (UTF-8 with BOM).
+DisableWelcomePage=no
+DisableDirPage=auto
+DisableReadyPage=no
 CloseApplications=yes
 CloseApplicationsFilter=*.exe,*.dll,*.pyd
 RestartApplications=no
@@ -78,9 +84,14 @@ Compression=lzma2/max
 SolidCompression=yes
 
 [Languages]
-Name: "en"; MessagesFile: "compiler:Default.isl"
-Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
-Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
+Name: "en"; MessagesFile: "compiler:Default.isl"; LicenseFile: "docs\license-en.txt"; InfoBeforeFile: "docs\info-before-en.txt"
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"; LicenseFile: "docs\license-ko.txt"; InfoBeforeFile: "docs\info-before-ko.txt"
+Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"; LicenseFile: "docs\license-ja.txt"; InfoBeforeFile: "docs\info-before-ja.txt"
+
+[Messages]
+en.WelcomeLabel2=This will install [name/ver] for the current user only (no administrator rights needed).%n%nStorage Advisor explains what takes up space on your disk and moves only the items you confirm to the Recycle Bin. It never deletes anything permanently and sends nothing over the internet.%n%nThe next pages show the licence and what will be installed.
+ko.WelcomeLabel2=[name/ver]을(를) 현재 사용자 계정에만 설치합니다 (관리자 권한 불필요).%n%nStorage Advisor는 디스크 공간을 무엇이 차지하는지 설명하고, 확인한 항목만 휴지통으로 옮깁니다. 영구 삭제하지 않으며 인터넷으로 아무것도 보내지 않습니다.%n%n다음 화면에서 라이선스와 설치 내용을 확인할 수 있습니다.
+ja.WelcomeLabel2=[name/ver] を現在のユーザーだけにインストールします (管理者権限は不要)。%n%nStorage Advisor はディスクの容量を何が使っているかを説明し、確認した項目だけをごみ箱へ移動します。完全に削除することはなく、インターネットへ何も送信しません。%n%n次の画面でライセンスとインストール内容を確認できます。
 
 [CustomMessages]
 en.CommandLine=Command line:

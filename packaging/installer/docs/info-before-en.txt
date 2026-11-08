@@ -1,0 +1,37 @@
+﻿Storage Advisor - before you install
+
+■ What it does
+· Looks at a folder you choose and explains, by fixed rules, what takes up space and whether it is safe to clean.
+· Moves only the items you select and confirm to the Windows Recycle Bin. You can restore them from there.
+
+■ What it never does
+· It never deletes files permanently. Items in places without a Recycle Bin (network drives, USB drives, ...) are not moved.
+· It never empties the Recycle Bin. Commands such as docker cleanup are shown as text only, never run.
+· It does not look inside cloud sync folders such as OneDrive, and never moves anything in them.
+· It never scans or cleans on its own. No startup entry, background service or scheduled task is registered.
+
+■ Privacy
+· All analysis happens on this PC. File lists and history are never sent over the internet.
+· No telemetry, no ads, no automatic updates.
+· File contents are not read; only names, sizes, dates and attributes. The one exception: the first few bytes of cache marker files (CACHEDIR.TAG).
+
+■ Permissions
+· No administrator rights needed; it installs for the current user only.
+· When run as administrator, it refuses to move anything, for safety.
+
+■ What is installed, and where
+· Program folder: %LOCALAPPDATA%\Programs\Storage Advisor (you can change it on the next pages)
+  - StorageAdvisor.exe (desktop app), stadv.exe (command-line tool)
+  - the Python and Qt files it needs, and the licence documents (about 76 MB)
+· A Start menu shortcut. A desktop icon and the PATH entry only if you choose them.
+· Registry: only the current user's (HKCU) "uninstall" entry and, if you choose it, your user PATH. Nothing is written machine-wide (HKLM).
+· Your data: %LOCALAPPDATA%\stadv (scan results, cleaning history), created when you first use the app.
+
+■ Uninstalling
+· Use Settings > Apps. Only the program files are removed; your data folder is kept. Delete it yourself if you no longer need it.
+
+■ Requirements and notes
+· Windows 10 or 11 (64-bit).
+· If Windows Storage Sense empties the Recycle Bin automatically, items cannot be restored after that period. The app checks this setting and tells you.
+· This is an unsigned preview. If SmartScreen warns you, choose "More info > Run anyway".
+· Open source (MIT licence): https://github.com/ggreing/storage-advisor
