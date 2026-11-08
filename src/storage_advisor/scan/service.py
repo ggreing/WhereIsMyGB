@@ -7,6 +7,7 @@ findings (and a judging failure aborts the scan instead of leaving it half done)
 
 from __future__ import annotations
 
+import dataclasses
 import sqlite3
 import threading
 from collections.abc import Callable
@@ -92,7 +93,7 @@ def run_scan(
     ``load_rules(dirs.data)``; ``judge_context`` default: ``gather_context``) ->
     ``writer.put_findings`` -> ``writer.put_file_ids`` (identity of every selectable
     ``trash`` finding, DESIGN §7.1 step 2) -> ``finish_scan``. A cancelled walk skips
-    judging.
+    judging; a cancel during judging skips the remaining stages and aborts the scan.
 
     Raises:
         PreflightError, ScanRefusedError, LockBusyError, UnsafeLocationError, WriterError
@@ -139,8 +140,15 @@ def run_scan(
                 if on_phase is not None:
                     on_phase("judging")
                 judgement = _judge(db_path, ctx.scan_id, ruleset, jctx)
-                writer.put_findings(judgement.records)
-                writer.put_file_ids(_candidate_identities(db_path, ctx.scan_id))
+                # Judging and the identity probes can take a while on a large tree: honour
+                # a cancel between the stages through the ordinary cancelled path
+                # (``finish_scan`` aborts the scan and raises ``code="cancelled"``).
+                if not _stopped(cancel):
+                    writer.put_findings(judgement.records)
+                if not _stopped(cancel):
+                    writer.put_file_ids(_candidate_identities(db_path, ctx.scan_id))
+                if _stopped(cancel):
+                    stats = dataclasses.replace(stats, cancelled=True)
             row = writer.finish_scan(stats)
         except KeyboardInterrupt:
             writer.abort("interrupted")
@@ -158,6 +166,10 @@ def run_scan(
         db_path=db_path,
         judgement=judgement,
     )
+
+
+def _stopped(cancel: threading.Event | None) -> bool:
+    return cancel is not None and cancel.is_set()
 
 
 def _candidate_identities(db_path: Path, scan_id: int) -> list[tuple[str, int, str]]:

@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import sqlite3
 import sys
 import threading
@@ -47,15 +46,10 @@ from storage_advisor.locales import detect_lang, tr
 from storage_advisor.rules.engine import Judgement
 from storage_advisor.scan.router import MAX_WORKERS
 from storage_advisor.scan.service import ScanOutcome, run_scan
+from storage_advisor.session.scan import default_scan_root, exit_code_for
 from storage_advisor.store.schema import SCAN_DB_FILES
 
 __all__ = ["db_size", "default_scan_root", "exit_code_for", "register"]
-
-
-def default_scan_root() -> Path:
-    """``%USERPROFILE%`` on Windows, ``Path.home()`` elsewhere (DESIGN §4.1)."""
-    profile = os.environ.get("USERPROFILE", "").strip() if sys.platform == "win32" else ""
-    return Path(profile) if profile else Path.home()
 
 
 def _ensure_utf8_stdout() -> None:
@@ -82,13 +76,6 @@ def db_size(outcome: ScanOutcome) -> int | None:
         except OSError:
             continue
     return total
-
-
-def exit_code_for(outcome: ScanOutcome) -> ExitCode:
-    """``PARTIAL`` when some folders could not be listed (denied or partial), else ``OK``
-    (DESIGN §3.3). Errors on single entries (e.g. a file deleted mid-scan) do not count."""
-    stats = outcome.stats
-    return ExitCode.PARTIAL if stats.denied_dirs or stats.partial_dirs else ExitCode.OK
 
 
 def _rate(entries: int, elapsed_s: float) -> float:

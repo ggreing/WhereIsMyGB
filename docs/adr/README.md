@@ -14,3 +14,4 @@
 | [0007](0007-no-elevation-telemetry-autoupdate.md) | 권한 상승·텔레메트리·자동 업데이트·원격 규칙 없음 | 제안 |
 | [0008](0008-python-toolchain-packaging.md) | Python 3.12+, Typer/Rich, uv/hatchling, PyInstaller onedir | 승인 (Python + exe: 사용자 결정) |
 | [0009](0009-sync-roots-not-descended-by-default.md) | sync root는 기본적으로 내려가지 않음 (`--include-sync-roots` opt-in) | 승인 (사용자 결정) |
+| [0010](0010-gui-pyside6-installer.md) | 설치 프로그램과 데스크톱 GUI: Qt(PySide6-Essentials, 선택 extra `gui`), LGPL 동적 링크, Inno Setup 사용자별 설치 | 승인 (2026-11-08 사용자 결정: 설치 프로그램 + 설치 후 GUI, Qt(PySide6)) |

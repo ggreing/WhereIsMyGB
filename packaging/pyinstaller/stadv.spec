@@ -105,7 +105,13 @@ if _python_license.is_file():
     datas.append((str(_python_license), "python"))
 datas.append((str(ROOT / "packaging" / "licenses" / "cpython-3.13-license.rst"), "python"))
 
-hiddenimports = collect_submodules("storage_advisor") + [
+# The console exe is CLI-only: the desktop window (storage_advisor.gui, PySide6/Qt) gets its
+# own windowed build (ADR-0010). The dev environment has PySide6 installed, so keep both
+# the package and Qt out explicitly; `stadv gui` in this exe then says to use the app.
+GUI_EXCLUDES = ["storage_advisor.gui", "PySide6", "shiboken6"]
+hiddenimports = [
+    m for m in collect_submodules("storage_advisor") if not m.startswith("storage_advisor.gui")
+] + [
     "pythoncom",
     "pywintypes",
     "win32com.shell.shell",
@@ -123,7 +129,8 @@ a = Analysis(  # noqa: F821
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "_tkinter"],  # nothing imports Tk; never exclude more than that
+    # nothing imports Tk; the GUI and Qt belong to the windowed build (see GUI_EXCLUDES)
+    excludes=["tkinter", "_tkinter", *GUI_EXCLUDES],
     noarchive=False,
     optimize=0,
 )

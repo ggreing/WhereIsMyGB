@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Annotated
 
 import typer
 
 from storage_advisor import __version__
 from storage_advisor.cli import clean_cmd, doctor_cmd, history_cmd, report_cmd, scan_cmd
+from storage_advisor.locales import detect_lang, tr
 
 app = typer.Typer(
     name="stadv",
@@ -45,6 +47,32 @@ report_cmd.register(app)
 clean_cmd.register(app)
 history_cmd.register(app)
 doctor_cmd.register(app)
+
+
+@app.command("gui")
+def _gui(
+    lang: Annotated[
+        str | None, typer.Option("--lang", help="en or ko.", show_default=False)
+    ] = None,
+) -> None:
+    """Open the desktop window (needs the gui extra: pip install "storage-advisor[gui]")."""
+    # Imported here: the CLI itself never imports Qt (gui.app imports it only when run).
+    # The console exe does not bundle the GUI at all: say which program to use instead.
+    try:
+        from storage_advisor.gui.app import main as gui_main
+    except ImportError:
+        try:
+            language = detect_lang(lang)
+        except ValueError:
+            language = detect_lang()
+        frozen = bool(getattr(sys, "frozen", False))
+        key = "gui_unavailable.frozen" if frozen else "gui_unavailable.install"
+        typer.echo(tr(language, key), err=True)
+        raise typer.Exit(1) from None
+
+    code = gui_main(["--lang", lang] if lang is not None else [])
+    if code:
+        raise typer.Exit(code)
 
 
 def main() -> None:

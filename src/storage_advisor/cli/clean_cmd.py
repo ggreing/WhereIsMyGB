@@ -26,7 +26,6 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -38,18 +37,22 @@ from rich.text import Text
 from storage_advisor.cli import findings_view
 from storage_advisor.cli._text import clean as _clean
 from storage_advisor.cli.report_cmd import _ensure_utf8_stdout
-from storage_advisor.core.appdirs import ensure_dirs, resolve_dirs
 from storage_advisor.core.errors import ExitCode, StadvError
-from storage_advisor.core.lock import DataDirLock
 from storage_advisor.core.sizes import format_size
 from storage_advisor.locales import detect_lang, tr
 from storage_advisor.platform import recycle
 from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.rules.context import JudgeContext, gather_context
-from storage_advisor.rules.loader import load_rules
 from storage_advisor.rules.model import Rule
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
-from storage_advisor.trash.audit import AuditLog
+from storage_advisor.session.clean import (
+    CleanSession,
+    clean_session,
+    exceeds,
+    is_alarm,
+    is_big_batch,
+    is_unfinished,
+    total_size,
+)
+from storage_advisor.session.plan import recoverable_days
 from storage_advisor.trash.guard import Verdict
 from storage_advisor.trash.model import (
     BIG_BATCH_BYTES,
@@ -65,10 +68,7 @@ from storage_advisor.trash.service import (
     CleanRuntime,
     Plan,
     VolumePlan,
-    build_plan,
     capacity_plan,
-    execute,
-    scan_gate_for,
 )
 
 __all__ = ["parse_size", "register", "runtime_factory", "storage_sense_provider"]
@@ -206,10 +206,7 @@ def _print_plan(
 
 def _recoverable_note(lang: str) -> str | None:
     """ "items stay recoverable for about N day(s)" when Storage Sense empties the bin."""
-    try:
-        days = storage_sense_provider().recoverable_days
-    except OSError:
-        return None
+    days = recoverable_days(storage_sense_provider)
     return None if days is None else tr(lang, "clean_recoverable", days=days)
 
 
@@ -309,7 +306,7 @@ def _confirm(
     if note is not None:
         console.print(Text(f"  {note}"))
     try:
-        if total > BIG_BATCH_BYTES or len(items) > BIG_BATCH_ITEMS:
+        if is_big_batch(items, max_bytes=BIG_BATCH_BYTES, max_items=BIG_BATCH_ITEMS):
             answer = Prompt.ask(tr(lang, "clean_type_yes", count=count, size=size), console=console)
             return answer.strip().casefold() == "yes"
         return Confirm.ask(
@@ -331,20 +328,10 @@ def _print_result(console: Console, r: ItemResult, lang: str) -> None:
     if r.recycle_path:
         line += f"  -> {_clean(r.recycle_path)}"
     console.print(Text(line))
-    unfinished = r.outcome in (Outcome.INTERRUPTED, Outcome.TIMEOUT)
-    if unfinished and r.target_present is not True:
+    if is_unfinished(r):
         console.print(Text(tr(lang, "clean_unfinished"), style="bold"))
-    elif r.alarm or r.reason is Reason.PERMANENT_DELETE:
+    elif is_alarm(r):
         console.print(Text(tr(lang, "clean_alarm"), style="bold"))
-
-
-def _exit_code(results: Sequence[ItemResult]) -> ExitCode:
-    failed = (Outcome.PERMANENT, Outcome.TIMEOUT, Outcome.INTERRUPTED)
-    if any(r.outcome in failed for r in results):
-        return ExitCode.ERROR
-    if all(r.outcome is Outcome.RECYCLED for r in results):
-        return ExitCode.OK
-    return ExitCode.PARTIAL
 
 
 def clean(
@@ -423,14 +410,10 @@ def clean(
         allow_sync_root=allow_sync_root,
     )
     try:
-        dirs = ensure_dirs(resolve_dirs())
-        with DataDirLock(dirs.data):
+        with clean_session(request, runtime) as session:
             code = _run(
                 console,
-                request,
-                dirs.data,
-                dirs.cache / SCAN_DB_NAME,
-                runtime,
+                session,
                 language=language,
                 top=top,
                 plain=plain,
@@ -438,7 +421,6 @@ def clean(
                 yes=yes,
                 limit_bytes=limit_bytes,
                 limit_items=max_items,
-                gather=lambda: gather_context(dirs=dirs),
             )
     except KeyboardInterrupt:
         # The executor has already written the item's "after" record (outcome
@@ -455,10 +437,7 @@ def clean(
 
 def _run(
     console: Console,
-    request: CleanRequest,
-    data_dir: Path,
-    db_path: Path,
-    runtime: CleanRuntime,
+    session: CleanSession,
     *,
     language: str,
     top: int,
@@ -467,43 +446,33 @@ def _run(
     yes: bool,
     limit_bytes: int | None,
     limit_items: int | None,
-    gather: Callable[[], JudgeContext],
 ) -> ExitCode:
-    ruleset = load_rules(data_dir)
-    rules = ruleset.by_id
-    conn = open_scan_db(db_path, readonly=True)
-    try:
-        plan = build_plan(conn, request, rules=rules, processes=runtime.processes)
-    finally:
-        conn.close()
+    plan = session.open()
+    rules = session.rules
     selected = plan.initial
     note = _recoverable_note(language)
     _print_plan(console, plan, selected, rules, language, top, plain)
-    items = _print_selection(console, plan, selected, language, runtime, note)
+    items = _print_selection(console, plan, selected, language, session.runtime, note)
     if not execute_flag:
         console.print(tr(language, "clean_preview_hint"))
         return ExitCode.OK
     # Explicitly requested handles that cannot be used make the run partial.
-    requested = set(request.select)
-    floor = ExitCode.PARTIAL if any(e.handle in requested for e in plan.excluded) else ExitCode.OK
+    floor = session.floor
     if not yes:
-        selected = _interactive_select(console, plan, selected, language, runtime, note)
-        items = plan.items_for(selected)
+        selected = _interactive_select(console, plan, selected, language, session.runtime, note)
+        items = session.items_for(selected)
     if not items:
         console.print(tr(language, "clean_cancelled"))
         return floor
-    total = sum(i.size for i in items)
     max_items = limit_items if limit_items is not None else (BIG_BATCH_ITEMS if yes else None)
     max_size = limit_bytes if limit_bytes is not None else (BIG_BATCH_BYTES if yes else None)
-    if (max_items is not None and len(items) > max_items) or (
-        max_size is not None and total > max_size
-    ):
+    if exceeds(items, max_items=max_items, max_bytes=max_size):
         console.print(
             tr(
                 language,
                 "clean_over_limit",
                 count=_count(language, len(items)),
-                size=format_size(total),
+                size=format_size(total_size(items)),
                 max_items=max_items if max_items is not None else "-",
                 max_size=format_size(max_size) if max_size is not None else "-",
             )
@@ -529,38 +498,30 @@ def _run(
 
     if yes and note is not None:
         console.print(Text(note))
-    ctx = gather()
+    ctx = session.context()
     console.print()
-    results = execute(
+    summary = session.execute(
         items,
         ctx=ctx,
-        rules=rules,
-        audit=AuditLog(data_dir),
-        scan_gate=scan_gate_for(db_path, request.max_scan_age_s),
-        runtime=runtime,
         confirm_changed=confirm_changed,
-        allow_sync_root=request.allow_sync_root,
         on_result=lambda r: _print_result(console, r, language),
     )
-    counts = {o: sum(1 for r in results if r.outcome is o) for o in Outcome}
-    moved = sum(r.item.size for r in results if r.outcome is Outcome.RECYCLED)
     console.print()
     console.print(
         tr(
             language,
             "clean_summary",
-            ok=counts[Outcome.RECYCLED],
-            total=len(results),
-            size=format_size(moved),
-            refused=counts[Outcome.REFUSED],
-            skipped=counts[Outcome.SKIPPED],
-            errors=counts[Outcome.ERROR] + counts[Outcome.PERMANENT] + counts[Outcome.TIMEOUT],
+            ok=summary.recycled,
+            total=len(summary.results),
+            size=format_size(summary.moved_bytes),
+            refused=summary.count(Outcome.REFUSED),
+            skipped=summary.count(Outcome.SKIPPED),
+            errors=summary.errors,
         )
     )
-    if counts[Outcome.RECYCLED]:
+    if summary.recycled:
         console.print(tr(language, "clean_space_note"))
-    code = _exit_code(results)
-    return floor if code is ExitCode.OK else code
+    return summary.exit_code
 
 
 def register(app: typer.Typer) -> None:

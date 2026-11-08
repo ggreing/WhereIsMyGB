@@ -74,6 +74,39 @@ The full text is in PyInstaller's
 [COPYING.txt](https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt).
 Storage Advisor does not modify PyInstaller or its bootloader.
 
+## Optional desktop GUI (extra `gui`, ADR-0010)
+
+The window (`stadv-gui`) uses Qt through PySide6. These components are installed only with
+`pip install "storage-advisor[gui]"` (and by the planned Windows installer); the plain
+`storage-advisor` package and the console exe do not contain or load them.
+
+| Component | Version | Licence (as used by Storage Advisor) | Project / source |
+|---|---|---|---|
+| PySide6-Essentials (Qt for Python bindings) | 6.12.0 | LGPL-3.0-only (offered as LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only) | https://doc.qt.io/qtforpython-6/ , source: https://code.qt.io/cgit/pyside/pyside-setup.git/ (tag `v6.12.0`) |
+| shiboken6 (binding runtime) | 6.12.0 | LGPL-3.0-only (same choice as PySide6) | same repository as PySide6 |
+| Qt 6 libraries shipped inside the PySide6-Essentials wheel (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, platform and style plugins, ...) | 6.12.0 | LGPL-3.0-only | https://www.qt.io , source: https://download.qt.io/official_releases/qt/6.12/ |
+| Third-party code inside Qt (e.g. zlib, libpng, libjpeg, FreeType, HarfBuzz, PCRE2, double-conversion, md4c) | as shipped in Qt 6.12.0 | their own permissive licences (zlib, MIT, BSD, FTL, ...) | listed in "Licenses Used in Qt": https://doc.qt.io/qt-6/licenses-used-in-qt.html |
+| Microsoft Visual C++ runtime DLLs shipped inside the PySide6 wheel (`msvcp140*.dll`, `concrt140.dll`) | as shipped | Microsoft Distributable Code | redistributed as part of the PySide6 wheel |
+
+How the LGPL-3.0 is met:
+
+- Storage Advisor only **links dynamically** to unmodified Qt, PySide6 and shiboken6. In
+  the Python package they are separate distributions that pip installs and that you can
+  replace with any compatible build.
+- The Windows installer will ship them as **separate files** in a PyInstaller onedir
+  layout (never onefile, never statically linked). You can therefore replace the Qt DLLs
+  and the PySide6/shiboken6 modules in the install folder with your own builds of the same
+  version.
+- The full texts of the GNU LGPL v3 and of the GNU GPL v3 it refers to are kept in
+  [`packaging/licenses/LGPL-3.0.txt`](packaging/licenses/LGPL-3.0.txt) and
+  [`packaging/licenses/GPL-3.0.txt`](packaging/licenses/GPL-3.0.txt) and go into the
+  installer together with this file. (The PySide6 wheels themselves only carry a
+  commercial licence file in `licenses/`.) The window's "Diagnostics and about" page names
+  the Qt and PySide6 versions in use and links here.
+- The corresponding source code of these exact versions is available from the links
+  above. Storage Advisor's own licence (MIT) does not restrict modification or reverse
+  engineering for debugging such modifications.
+
 ## Development-only tools (not distributed)
 
 pytest, pytest-cov, pyfakefs, ruff, mypy, hypothesis, types-PyYAML, PyInstaller (build

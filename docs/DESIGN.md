@@ -120,6 +120,8 @@ src/<pkg>/
   analyze/    # 클러스터 선택, feature builder, 마스커, 작업 러너, 비용 가드
   llm/        # LLMBackend, 어댑터, llama-server 수명주기, 모델 매니저
   trash/      # 실행기, pre-flight, IFileOperation(pywin32), audit
+  session/    # UI 중립 오케스트레이션: clean 실행(락·계획·한도·실행·요약), 실행 계획 (CLI와 GUI 공용, §10.5)
+  gui/        # 데스크톱 GUI (PySide6, 선택 extra `gui`): Qt 없는 backend·presenter + 얇은 Qt 위젯 (§10.5)
   locales/    # gettext ko/en
 ```
 
@@ -987,6 +989,84 @@ sha256(canonical_json(bucketed payload as sent)
 - 〔v0.1 구현 결정〕 잠금 검사는 잠금 파일이 없으면 만들지 않고 "사용 가능"으로 본다. 있으면 잡았다가 바로 놓아 본다.
 - 〔v0.1 구현 결정〕 `--export`: `.json`이면 JSON 하나, `.zip`이면 `doctor.json`과 `scan_summary.json`. 스캔 요약에는 루트, 시각, 개수, 크기, 위험도별 finding 합계만 있고 파일·폴더 이름은 없다. 모든 문자열을 쓰기 전에 가린다: SID → `<SID>`, 프로필 경로(USERPROFILE, Profile known folder와 그 canonical 형태, 대소문자·구분자 무관, 세그먼트 경계까지만) → `<USERPROFILE>`, 사용자 이름(USERNAME과 프로필 마지막 세그먼트)과 컴퓨터 이름은 **단어 단위**로 `<USER>`/`<HOST>`. 사용자 이름이 흔한 단어("user")면 안내 문장 속 같은 단어도 가려진다(과잉 마스킹을 택함). 검사 제목·라벨 같은 도구 고정 텍스트는 가리지 않는다. 저장 폴더는 `STADV_HOME`과 같은 검증(`validate_override_root`)을 통과해야 하고, 동기화 폴더(OneDrive 환경 변수, 레지스트리 등록, 상위 폴더의 동기화 마커) 안이면 거부한다. 같은 이름의 파일은 일반 파일일 때만 덮어쓴다.
 
+### 10.5 데스크톱 GUI (v0.0.x 프리뷰, 2026-11-08) 〔GUI 구현 결정〕
+
+> ADR-0010(설치 프로그램 + 설치 후 GUI, Qt/PySide6)을 구현하며 정한 내용이다. 코드 위치는 `session/`, `gui/`, `cli/clean_cmd.py`, `cli/plan_view.py`이다. 설치 프로그램(PyInstaller 창 모드 exe, Inno Setup, CI)은 별도 작업이다.
+
+**계층**
+- 〔GUI 구현 결정〕 `session/`은 UI 중립 패키지다. 출력, 프롬프트, UI 툴킷 import가 없다. CLI와 GUI가 같은 코드를 탄다.
+  - `session.clean`: `clean_session()`은 데이터 폴더 생성과 잠금을 맡는다. `CleanSession`은 규칙 로드, `build_plan`, `items_for`, `capacity`, `context`, `execute`를 제공하고, `execute`는 `scan_gate_for`·`AuditLog`·`allow_sync_root`를 묶어 `trash.service.execute`를 부른다. 그 밖에 `CleanSummary`(개수, 이동 크기, 경보, 종료 코드), `exit_code_for`, `exceeds`, `is_big_batch`가 있다.
+  - `session.plan`: `report --plan`의 실행 계획 빌더다(`cli/plan_view.py`에서 옮김). 시스템 탐침은 인자로 받는다. `clean` 풀(`clean_plan`)도 함께 돌려준다.
+  - `session.findings`, `session.history`, `session.scan`: 위험도 라벨, 핸들, 네이티브 명령 단계, 위험도별 합계, 저장소 센스 문구, 기본 스캔 루트, 스캔 종료 코드다. `core.text.clean`은 `cli/_text.py`에서 옮겼고 옛 경로는 별칭으로 남겼다.
+- 〔GUI 구현 결정〕 `stadv clean`, `report --plan`, `scan`, `history`, `doctor`의 출력과 종료 코드는 바뀌지 않는다. CLI 모듈은 테스트가 바꿔 끼우는 탐침 속성(`clean_cmd.runtime_factory`, `storage_sense_provider`, `BIG_BATCH_*`, `plan_view.*_provider`, `scan_cmd.run_scan`)을 그대로 갖고, 그 값을 `session`에 넘긴다. 리팩터링 전후로 CLI 호출 24가지의 출력을 비교해 같음을 확인했다(경로·시각·스캔 id 정규화).
+- 〔GUI 구현 결정〕 `gui/`는 두 층으로 나눈다.
+  - Qt 없는 층: `backend.py`(시스템 접근은 이 파일에만 있다. `Backend` 프로토콜과 `SystemBackend`)와 `presenter.py`(뷰 모델, 체크 규칙, 모든 문구).
+  - 얇은 Qt 층: `tasks.py`(`QThread` 실행기)와 `window.py`(위젯).
+  - CLI와 `storage_advisor` 패키지는 Qt를 import하지 않는다. `gui/app.py`도 실행될 때만 Qt를 불러온다.
+
+**안전 규칙** (`gui/presenter.ResultsModel`)
+- 〔GUI 구현 결정〕 GUI는 판정을 바꾸지 않는다. 위험도, `bulk_ok`, 사유는 `scan.db`와 `build_plan`이 준 그대로 보여 준다.
+- 〔GUI 구현 결정〕 체크할 수 있는 것은 `clean` 풀의 항목뿐이다(필터 없는 `build_plan`).
+  - 제외된 항목(앱 실행 중, 경로가 너무 김, 동기화 폴더, 관리자 권한 필요)과 보호·구조·선택 불가 finding은 사유와 함께 회색으로 보여 주되 체크 상자를 만들지 않는다.
+  - 보호/선택 불가 목록은 300개까지 보여 주고 나머지는 개수만 표시한다.
+  - 네이티브 명령 finding은 "직접 실행할 명령" 표에 복사 버튼과 함께 텍스트로만 나온다.
+- 〔GUI 구현 결정〕 체크 동작은 다음과 같다.
+  - 초기 선택은 계획의 초기 선택(`default_selected`이고 `bulk_ok`인 항목)이다. REVIEW 항목은 처음에 체크되어 있지 않다.
+  - 그룹 체크 상자는 `g<n>`처럼 그 그룹의 `bulk_ok` 항목만 더한다. `bulk_ok` 항목이 이미 모두 체크된 상태에서 누르면 REVIEW 항목까지 그룹 전체를 해제한다. `bulk_ok` 항목이 없는 그룹에는 체크 상자가 없다.
+  - REVIEW 항목은 행을 직접 클릭해야만 체크된다. CLI의 `--select <핸들>`에 해당한다.
+- 〔GUI 구현 결정〕 이동은 실행 시점에 데이터 폴더 잠금을 잡고 `CleanRequest(select=<체크한 핸들>)`로 계획을 **다시 만든 뒤** 실행한다. `stadv clean --select ... --execute`와 같다.
+  - 그사이 스캔이 바뀌었거나, 앱이 실행됐거나, 핸들을 쓸 수 없게 된 항목은 "제외됨"과 사유로 결과에 나온다.
+  - 스캔 이후 바뀐 항목은 `--yes`처럼 건너뛴다(항목별 재확인 창 없음).
+  - `allow_sync_root`/`include_sync_roots`는 GUI에서 켤 수 없다.
+  - 결과 화면을 보는 동안에는 잠금을 잡지 않는다. `report --plan`과 같은 방식이다.
+  - 다시 만든 계획의 항목은 사용자가 확인한 항목과 하나씩 대조한다(전체 scan uid와 path key). 다르면 실행하지 않고 "제외됨"으로 보고한다. 확인한 스캔이 없어졌으면 `build_plan`이 최신 스캔으로 넘어가지 않도록 실행 전에 `scan_not_found` 오류로 멈춘다.
+  - 결과 화면에서는 중단·시간 초과 항목 중 대상이 제자리에 있다고 확인되지 않은 것을 "휴지통을 확인하세요"로 표시한다. 영구 삭제 경보는 실제로 감지된 영구 삭제에만 띄운다. CLI와 같은 판정 순서(`session.clean.is_unfinished` → `is_alarm`)다.
+  - 실행 전체가 거부되거나(관리자, 오래된 스캔 등) 도중에 예외로 멈추면 제목은 "완료되지 않음"이 되고, 진행 막대는 처리한 항목 수에 머문다. 그때까지 받은 결과로 경보와 "휴지통 확인" 상태도 보여 준다.
+- 〔GUI 구현 결정〕 확인 창 내용과 동작은 다음과 같다.
+  - 개수, 휴지통에 들어갈 크기(CLI처럼 항목의 max(논리, 할당) 크기), 규칙별 내역(rule id와 레이블만), 볼륨별 휴지통 용량 줄, "휴지통에서 복원할 수 있음", 직접 고른 REVIEW 개수, 저장소 센스 자동 비움 경고(이 PC는 1일), "공간은 휴지통을 비워야 확보됨"을 보여 준다.
+  - 기본 버튼은 **취소**다. 10 GB 또는 1,000개를 넘으면 "목록을 확인했습니다"를 체크해야 이동 버튼이 켜진다. CLI의 `yes` 입력에 해당한다.
+- 〔GUI 구현 결정〕 다음 경우에는 배너를 보여 주고 이동 버튼을 끈다(실행기도 어차피 거부한다).
+  - 관리자 권한으로 실행 중이다(조회에 실패해도 관리자로 본다).
+  - Windows가 아니다.
+  - 스캔이 24시간을 넘었다.
+
+**폴더 추천**
+- 〔GUI 구현 결정〕 홈 화면의 추천 후보는 다운로드(known folder), `%SystemDrive%\dev`, `%USERPROFILE%\source\repos`, `%USERPROFILE%\dev`, `%USERPROFILE%\projects`, "내 프로필 전체(OneDrive 제외)"다.
+  - 화면을 열 때 계산한다. 먼저 OneDrive 환경 변수와 레지스트리 sync root를 **문자열로만** 비교해 그 안의 후보를 버린다(Known Folder Move로 OneDrive 안에 있는 다운로드 포함). 남은 후보만 `os.path.isdir`로 존재를 확인하고, 아무것도 열거하지 않는다.
+  - OneDrive known folder도 sync root로 본다. 로컬 고정 디스크가 아닌 드라이브(`GetDriveTypeW`, 네트워크에 접속하지 않음)의 후보는 존재 확인 전에 버린다. 다운로드를 매핑된 네트워크 드라이브로 옮긴 경우 GUI 스레드가 멈추지 않게 하기 위해서다.
+  - 직접 고른 폴더는 스캔 전에 문자열로만 검사한다. 네트워크·장치·매핑된 네트워크 드라이브 경로는 "네트워크 위치는 스캔하지 않음", sync root 안이면 동기화 폴더 안내로 거부한다. 프리플라이트도 이를 거부한다(ADR-0009).
+
+**스레드와 진행 표시**
+- 〔GUI 구현 결정〕 스캔, 결과 계산, 이동, 기록, 진단은 모두 작업마다 `QThread` 하나에서 돈다.
+  - 진행 상황(스캐너 스레드에서 와도 됨), 결과, 예외는 GUI 스레드에 사는 relay `QObject`의 슬롯으로 queued 전달되므로 위젯은 GUI 스레드에서만 만진다.
+  - COM/IFileOperation은 지금처럼 실행기 자체의 STA 스레드에서 돈다.
+  - 스캔 진행 화면은 폴더·파일 수, 할당 크기, 초당 항목 수, 현재 폴더, "규칙 적용 중"을 보여 준다. 취소는 `run_scan`의 cancel 이벤트로 한다.
+  - 이동 중에는 창을 닫을 수 없다.
+  - 작업은 한 번에 하나만 돈다. 기록과 진단도 마찬가지다(doctor의 잠금 검사가 스캔이나 이동과 겹치면 "다른 프로세스 실행 중"으로 실패시킬 수 있기 때문).
+  - 창을 닫으면 스캔을 취소하고 잠깐(3초) 기다린다. 작업이 아직 돌고 있으면(예: 규칙 적용 중) 실행 중인 `QThread`를 파괴하지 않는다. 창만 숨기고, 작업이 끝난 뒤 실제로 닫는다. 그 사이 도착한 결과나 오류는 화면을 바꾸거나 메시지 창을 띄우지 않는다.
+  - `run_scan`은 규칙 적용 단계 사이에도 취소를 확인한다(판정 뒤, file ID 측정 전). 취소되면 기존 취소 경로(`code="cancelled"`, 아무것도 남기지 않음)를 탄다.
+
+**표시**
+- 〔GUI 구현 결정〕 Fusion 스타일을 쓴다. Qt 6.5+의 Windows 다크/라이트 모드를 따르고, 고DPI 배율은 반올림하지 않는다(PassThrough). 창 제목은 "Storage Advisor"다. 아이콘은 코드로 그린 임시 아이콘이다.
+- 〔GUI 구현 결정〕 위험도 라벨은 모든 언어에서 SAFE / LIKELY SAFE / REVIEW / PROTECTED 텍스트로 쓰고, 색은 보조로만 쓴다(§10.2).
+- 〔GUI 구현 결정〕 파일 시스템에서 온 이름은 `core.text.clean`을 거쳐 Qt **일반 텍스트**로만 표시한다. 리치 텍스트는 쓰지 않는다. 레이블과 메시지 창은 `PlainText` 형식으로 만들고, 리치 텍스트를 자동 감지하는 툴팁은 HTML 이스케이프한 뒤 `<qt>`로 감싼다.
+- 〔GUI 구현 결정〕 선택 합계는 행에 보이는 크기와 같은 배타 할당 크기로 계산하고 "확보 예상"이라고 표시한다. 확인 창, 큰 작업 판정, 휴지통 용량 줄은 CLI처럼 휴지통에 들어갈 크기를 쓴다.
+- 〔GUI 구현 결정〕 언어는 `locales`(`gui.*` 키, ko/en, 기본은 OS UI 언어)로 정하고 `--lang`, `STADV_LANG`으로 바꿀 수 있다.
+- 〔GUI 구현 결정〕 "탐색기에서 열기"는 `ILCreateFromPathW` + `SHOpenFolderAndSelectItems`(ctypes, 필요하면 `CoInitializeEx`)로 연다. 명령줄을 만들지 않으므로 쉼표·공백이 든 이름이 다른 대상을 고르게 할 수 없다(`explorer /select,`는 쉼표에서 나눈다). 셸 호출이 실패하면 경로 전체를 따옴표로 감싼 `"<explorer.exe>" /select,"<경로>"` 원문 명령으로 대신한다(NTFS 이름에는 `"`가 없다). 읽기 전용이며, 동기화 폴더 항목과 보호 항목에는 제공하지 않는다.
+- 〔GUI 구현 결정〕 진단·정보 화면은 타사 고지, LGPL-3.0 전문, 라이선스를 연다. 설치본(frozen)에서는 앱 폴더에 실린 파일을, 그 밖에는 현재 버전 태그(`v<버전>`)로 고정한 저장소 URL을 쓴다(`main`은 쓰지 않는다).
+- 〔GUI 구현 결정〕 콘솔 exe(`packaging/pyinstaller/stadv.spec`)는 `storage_advisor.gui`, PySide6, shiboken6을 넣지 않는다. 그 exe에서 `stadv gui`를 실행하면 시작 메뉴의 Storage Advisor(`stadv-gui.exe`)를 쓰라고 안내한다. GUI exe는 별도 빌드다.
+- 〔GUI 구현 결정〕 화면 구성은 다음과 같다.
+  - 홈
+  - 스캔 진행
+  - 결과: 요약 "정리 가능 X — 안전 N개, 검토 필요 M개", 그룹 트리, 명령 표, 실시간 선택 합계
+  - 이동 진행·결과: 이동함/거부됨/건너뜀/제외됨과 사유, 기록 바로 가기
+  - 정리 기록
+  - 진단·정보: doctor 요약, 버전, Qt/PySide6 LGPL 고지와 라이선스 링크
+
+**테스트**
+- 〔GUI 구현 결정〕 presenter/backend 단위 테스트(Qt 없음)와 `QT_QPA_PLATFORM=offscreen` Qt 스모크 테스트를 둔다. 스모크 테스트는 가짜 backend와 인라인 실행기를 쓰며, 실제 `QThread` 실행기 테스트는 하나다. PySide6를 불러올 수 없으면 Qt 테스트만 건너뛴다.
+- 〔GUI 구현 결정〕 실제 `SystemBackend` 테스트는 `tmp_path`의 작은 트리를 실제로 스캔하고, 가짜 실행 환경(휴지통 대신 `tmp_path` 안으로 rename)에서 이동한다. `session/` 분기 커버리지 목표는 95% 이상, `trash/`는 100%를 유지한다.
+
 ---
 
 ## 11. 비기능 요구사항
@@ -1074,6 +1154,7 @@ sha256(canonical_json(bucketed payload as sent)
 | 4 | 네이티브 정리 명령 | **텍스트 안내 전용** (ADR-0004 승인) |
 | 5 | 문서 언어 | 설계 문서와 ADR은 한국어. README는 언어별 파일(`README.md` 영문 기본, `README.ko.md`, `README.ja.md` …). 코드 주석, 커밋 메시지, CONTRIBUTING은 영문 |
 | 6 | 프로젝트 이름 | 미정. v0.0.x 프리뷰 전까지 정하고 PyPI 이름 선점 여부를 확인한다 |
+| 7 | 배포 형태와 GUI | **설치 프로그램 + 설치 후 GUI, Qt(PySide6-Essentials)** (2026-11-08 사용자 결정, ADR-0010). CLI는 고급 사용자용으로 유지 |
 
 ## 부록 A. 원안 대비 변경
 

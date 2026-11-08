@@ -48,8 +48,6 @@ from pathlib import Path
 from typing import Any
 
 from storage_advisor import __version__
-from storage_advisor.cli.history_cmd import storage_sense_state
-from storage_advisor.cli.plan_view import reason_text
 from storage_advisor.core.appdirs import (
     MARKER_NAME,
     AppDirs,
@@ -69,6 +67,8 @@ from storage_advisor.rules import context
 from storage_advisor.rules.loader import RuleSet, load_rules
 from storage_advisor.rules.matchers import compile_rules
 from storage_advisor.scan.router import SYNC_ROOT_ENVS
+from storage_advisor.session.history import storage_sense_state
+from storage_advisor.session.plan import reason_text
 from storage_advisor.store import queries
 from storage_advisor.store.schema import SCAN_DB_FILES, SCAN_DB_NAME, SCHEMA_VERSION, open_scan_db
 from storage_advisor.trash.model import Reason

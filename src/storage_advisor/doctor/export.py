@@ -37,7 +37,6 @@ from pathlib import Path
 from typing import Any
 
 from storage_advisor import __version__
-from storage_advisor.cli.findings_view import risk_totals
 from storage_advisor.core import paths
 from storage_advisor.core.appdirs import (
     HOME_ENV,
@@ -49,6 +48,7 @@ from storage_advisor.core.errors import ExitCode, StadvError, UnsafeLocationErro
 from storage_advisor.core.models import FindingSource
 from storage_advisor.rules import context, keys
 from storage_advisor.scan.router import sync_root_keys
+from storage_advisor.session.findings import risk_totals
 from storage_advisor.store import queries
 from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
 

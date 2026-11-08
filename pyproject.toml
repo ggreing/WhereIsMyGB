@@ -40,6 +40,14 @@ dependencies = [
     "pywin32==312; sys_platform == 'win32'",
 ]
 
+[project.optional-dependencies]
+# Desktop GUI (ADR-0010): `pip install "storage-advisor[gui]"`, command `stadv-gui`.
+# PySide6-Essentials only (no Addons); pinned exactly because the installer ships this Qt
+# build (LGPL-3.0, dynamically linked). Plain `pip install storage-advisor` stays CLI-only.
+gui = [
+    "PySide6-Essentials==6.12.0",
+]
+
 [project.urls]
 Homepage = "https://github.com/ggreing/storage-advisor"
 Repository = "https://github.com/ggreing/storage-advisor"
@@ -49,8 +57,14 @@ Changelog = "https://github.com/ggreing/storage-advisor/blob/main/CHANGELOG.md"
 [project.scripts]
 stadv = "storage_advisor.cli.app:main"
 
+[project.gui-scripts]
+stadv-gui = "storage_advisor.gui.app:main"
+
 [dependency-groups]
 dev = [
+    # The dev environment always has the GUI extra, so mypy checks gui/ and the Qt smoke
+    # tests run (they skip cleanly where PySide6 cannot be imported).
+    "storage-advisor[gui]",
     "pytest>=9.2",
     "pytest-cov>=7.1",
     "pyfakefs>=6.2",
