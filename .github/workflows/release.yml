@@ -2,8 +2,9 @@ name: Release
 
 # Builds, checks and publishes a tagged release (DESIGN §12, ADR-0008; docs/RELEASING.md).
 #
-#   tag vX.Y.Z (push)  ->  test -> wheel/sdist + exe -> SHA256SUMS -> provenance
-#                          -> publish (TestPyPI or PyPI, see "plan") -> draft GitHub Release
+#   tag vX.Y.Z (push)  ->  test -> wheel/sdist + exe zip + installer -> SHA256SUMS
+#                          -> provenance -> publish (TestPyPI or PyPI, see "plan")
+#                          -> draft GitHub Release
 #
 # Where the Python package goes ("plan" job):
 #   * v0.0.* previews and pre-release tags (anything but X.Y.Z, e.g. v0.1.0rc1): TestPyPI.
@@ -253,9 +254,86 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  installer:
+    name: Build Windows installer (GUI onedir + Inno Setup)
+    needs: [plan, test]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      # Pinned Inno Setup (packaging/build_installer.py: INNO_SETUP_*). The runner image also
+      # ships an Inno Setup 6, but its version moves with image updates; release installers
+      # are compiled with this exact, hash-checked build instead.
+      INNO_VERSION: "6.7.4"
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # python.org build: its LICENSE.txt must go into the bundle (check_exe.py).
+      - name: Set up Python 3.13 (python.org build)
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+
+      - name: Install build dependencies and the GUI extra (locked)
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
+          UV_PYTHON_DOWNLOADS: never
+        run: uv sync --locked --no-dev --group build --extra gui
+
+      - name: Install Inno Setup (pinned, SHA-256 and Authenticode checked)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Join-Path $env:RUNNER_TEMP "innosetup-$env:INNO_VERSION.exe"
+          Invoke-WebRequest -Uri $env:INNO_URL -OutFile $setup
+          $hash = (Get-FileHash -Algorithm SHA256 $setup).Hash.ToLowerInvariant()
+          if ($hash -ne $env:INNO_SHA256) { throw "SHA-256 mismatch: $hash" }
+          $sig = Get-AuthenticodeSignature $setup
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Pyrsys B\.V\.') {
+            throw "bad Authenticode signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          # Throw-away runner: a silent per-user install into the temp folder.
+          $dir = Join-Path $env:RUNNER_TEMP 'inno'
+          $installArgs = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=`"$dir`""
+          $p = Start-Process -FilePath $setup -ArgumentList $installArgs -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed with exit code $($p.ExitCode)" }
+          $iscc = Join-Path $dir 'ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found in $dir" }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build GUI bundle, check, smoke test (offscreen), compile the installer
+        run: >-
+          uv run --no-sync python packaging/build_installer.py
+          --iscc "$ISCC" --version "$VERSION"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: dist/StorageAdvisor-${{ needs.plan.outputs.version }}-setup-x64.exe
+          if-no-files-found: error
+          retention-days: 30
+
   checksums:
     name: SHA256SUMS and build provenance
-    needs: [plan, dist, exe]
+    needs: [plan, dist, exe, installer]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -275,11 +353,17 @@ jobs:
           name: exe-zip
           path: release
 
+      - name: Download installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: release
+
       - name: Write SHA256SUMS
         working-directory: release
         run: |
           set -euo pipefail
-          sha256sum -- *.whl *.tar.gz *.zip | LC_ALL=C sort -k 2 > SHA256SUMS
+          sha256sum -- *.whl *.tar.gz *.zip *.exe | LC_ALL=C sort -k 2 > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
 
@@ -385,7 +469,7 @@ jobs:
             title="$title (unsigned preview)"
             extra+=(--prerelease)
           fi
-          files=(release/*.whl release/*.tar.gz release/*.zip release/SHA256SUMS)
+          files=(release/*.exe release/*.whl release/*.tar.gz release/*.zip release/SHA256SUMS)
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG exists: updating its notes and files (it stays as it is)."
             gh release edit "$TAG" --notes-file notes.md

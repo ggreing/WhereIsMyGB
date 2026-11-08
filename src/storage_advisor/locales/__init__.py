@@ -771,7 +771,7 @@ MESSAGES["en"].update(
         'with:\n    pip install "storage-advisor[gui]"\nThe command-line tool (stadv) works '
         "without it.",
         "gui_unavailable.frozen": "This stadv.exe is the command-line tool and has no window. "
-        "Open Storage Advisor from the Start menu (stadv-gui.exe) instead.",
+        "Open Storage Advisor from the Start menu (StorageAdvisor.exe) instead.",
     }
 )
 MESSAGES["ko"].update(
@@ -953,7 +953,7 @@ MESSAGES["ko"].update(
         '설치하세요:\n    pip install "storage-advisor[gui]"\n명령줄 도구(stadv)는 없이도 '
         "동작합니다.",
         "gui_unavailable.frozen": "이 stadv.exe는 창이 없는 명령줄 도구입니다. 시작 메뉴에서 "
-        "Storage Advisor(stadv-gui.exe)를 여세요.",
+        "Storage Advisor(StorageAdvisor.exe)를 여세요.",
     }
 )
 

@@ -1,8 +1,9 @@
-r"""Check a built PyInstaller onedir bundle before it is zipped (DESIGN §12, ADR-0008).
+r"""Check a built PyInstaller onedir bundle before it is shipped (DESIGN §12, ADR-0008/0010).
 
 Usage::
 
     uv run --group build python packaging/check_exe.py dist/pyinstaller/stadv
+    uv run --group build python packaging/check_exe.py dist/pyinstaller/StorageAdvisor
 
 Checks (any failure exits 1):
 
@@ -16,6 +17,22 @@ Checks (any failure exits 1):
   ``win32com/shell/shell.pyd``) and the licence texts (CPython's ``LICENSE.txt``, the
   ``.dist-info`` of every bundled distribution, Typer's vendored Click licence) are in
   the bundle.
+
+When the folder also holds ``StorageAdvisor.exe`` (the installer bundle built from
+``storage-advisor.spec``), the window is checked as well:
+
+* ``StorageAdvisor.exe`` is a windowed (GUI subsystem) exe with an icon, the same manifest
+  rules and version resource; ``stadv.exe`` stays a console exe;
+* ``stadv.exe``'s embedded module archive contains no ``PySide6``, ``shiboken6`` or
+  ``storage_advisor.gui`` module (the console program never imports Qt), while
+  ``StorageAdvisor.exe``'s has ``storage_advisor.gui.app``;
+* Qt is present as separate, replaceable files (LGPL-3.0): ``Qt6Core/Gui/Widgets.dll``,
+  the ``QtCore/QtGui/QtWidgets.pyd`` bindings, ``shiboken6/Shiboken.pyd``, the
+  ``qwindows``, ``qoffscreen`` and ``qico`` plugins; and trimmed: no other ``Qt6*.dll``,
+  plugin or translation, no ``opengl32sw.dll``, no Qt tools (``*.exe`` under PySide6);
+* the documents the About page opens (``_internal/LICENSE``,
+  ``_internal/THIRD_PARTY_NOTICES.md``, ``_internal/licenses/LGPL-3.0.txt`` and
+  ``GPL-3.0.txt``), the PySide6/shiboken6 ``.dist-info`` and the window icon are present.
 
 Needs ``pefile`` (installed with PyInstaller, i.e. the ``build`` dependency group) for the
 bundle checks; :func:`check_manifest` is pure and covered by ``tests/test_packaging.py``.
@@ -35,6 +52,36 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 RT_MANIFEST = 24
+RT_GROUP_ICON = 14
+SUBSYSTEM_GUI = 2  # IMAGE_SUBSYSTEM_WINDOWS_GUI
+SUBSYSTEM_CONSOLE = 3  # IMAGE_SUBSYSTEM_WINDOWS_CUI
+GUI_EXE = "StorageAdvisor.exe"
+# Modules the console exe must not contain (ADR-0010: the CLI never imports Qt).
+CONSOLE_FORBIDDEN = ("PySide6", "shiboken6", "storage_advisor.gui")
+# Qt as separate files in the installer bundle (relative to _internal/).
+QT_REQUIRED = (
+    "PySide6/Qt6Core.dll",
+    "PySide6/Qt6Gui.dll",
+    "PySide6/Qt6Widgets.dll",
+    "PySide6/QtCore.pyd",
+    "PySide6/QtGui.pyd",
+    "PySide6/QtWidgets.pyd",
+    "PySide6/pyside6.abi3.dll",
+    "shiboken6/Shiboken.pyd",
+    "shiboken6/shiboken6.abi3.dll",
+    "PySide6/plugins/platforms/qwindows.dll",
+    "PySide6/plugins/platforms/qoffscreen.dll",
+    "PySide6/plugins/imageformats/qico.dll",
+)
+GUI_DOCUMENTS = (
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "licenses/LGPL-3.0.txt",
+    "licenses/GPL-3.0.txt",
+    "pyside6_essentials-*.dist-info",
+    "shiboken6-*.dist-info",
+    "storage_advisor/gui/storage-advisor.ico",
+)
 NS_WINDOWS_SETTINGS_2016 = "http://schemas.microsoft.com/SMI/2016/WindowsSettings"
 NS_ASM_V3 = "urn:schemas-microsoft-com:asm.v3"
 # Runtime distributions whose .dist-info (licence files) the spec copies.
@@ -112,15 +159,14 @@ def upx_sections(path: Path) -> list[str]:
     return [n for n in names if n.upper().startswith("UPX")]
 
 
-def check_bundle(bundle: Path, version: str) -> list[str]:
+def check_exe_file(exe: Path, version: str, *, gui: bool = False) -> list[str]:
+    """Manifest, version resource and subsystem (console, or windowed when ``gui``) of one
+    exe; a windowed exe must also carry an icon (RT_GROUP_ICON)."""
     import pefile  # imported here so the pure checks above work without it (tests)
 
-    problems: list[str] = []
-    exe = bundle / "stadv.exe"
-    internal = bundle / "_internal"
     if not exe.is_file():
         return [f"{exe} not found"]
-
+    problems: list[str] = []
     pe = pefile.PE(str(exe), fast_load=True)
     try:
         pe.parse_data_directories(
@@ -128,22 +174,47 @@ def check_bundle(bundle: Path, version: str) -> list[str]:
         )
         manifest = read_manifest(pe)
         strings = read_version_strings(pe)
+        subsystem = pe.OPTIONAL_HEADER.Subsystem
+        resources = getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None)
+        types = {r.id for r in resources.entries} if resources is not None else set()
     finally:
         pe.close()
 
     if manifest is None:
-        problems.append("stadv.exe has no embedded RT_MANIFEST resource")
+        problems.append(f"{exe.name} has no embedded RT_MANIFEST resource")
     else:
-        manifest_problems = check_manifest(manifest)
+        manifest_problems = [f"{exe.name}: {m}" for m in check_manifest(manifest)]
         problems.extend(manifest_problems)
         if not manifest_problems:
-            print("manifest: longPathAware=true, requestedExecutionLevel=asInvoker, uiAccess=false")
+            print(
+                f"{exe.name} manifest: longPathAware=true, requestedExecutionLevel=asInvoker,"
+                " uiAccess=false"
+            )
 
     for key in ("FileVersion", "ProductVersion"):
         if strings.get(key) != version:
-            problems.append(f"version resource {key}={strings.get(key)!r}, expected {version!r}")
-    if strings.get("OriginalFilename") != "stadv.exe":
-        problems.append(f"OriginalFilename={strings.get('OriginalFilename')!r}")
+            problems.append(
+                f"{exe.name}: version resource {key}={strings.get(key)!r}, expected {version!r}"
+            )
+    if strings.get("OriginalFilename") != exe.name:
+        problems.append(f"{exe.name}: OriginalFilename={strings.get('OriginalFilename')!r}")
+    if strings.get("ProductName") != "Storage Advisor":
+        problems.append(f"{exe.name}: ProductName={strings.get('ProductName')!r}")
+    want = SUBSYSTEM_GUI if gui else SUBSYSTEM_CONSOLE
+    if subsystem != want:
+        problems.append(f"{exe.name}: PE subsystem {subsystem}, expected {want}")
+    if gui and RT_GROUP_ICON not in types:
+        problems.append(f"{exe.name} has no icon (RT_GROUP_ICON)")
+    print(f"{exe.name}: version {strings.get('FileVersion')} ({strings.get('ProductName')})")
+    return problems
+
+
+def check_bundle(bundle: Path, version: str) -> list[str]:
+    exe = bundle / "stadv.exe"
+    internal = bundle / "_internal"
+    if not exe.is_file():
+        return [f"{exe} not found"]
+    problems = check_exe_file(exe, version)
 
     packed = []
     for path in [exe, *internal.rglob("*.dll"), *internal.rglob("*.pyd")]:
@@ -172,8 +243,84 @@ def check_bundle(bundle: Path, version: str) -> list[str]:
         if not list(internal.glob(pattern)):
             problems.append(f"missing from bundle: _internal/{pattern}")
 
-    print(f"version resource: {strings.get('FileVersion')} ({strings.get('ProductName')})")
+    console = archive_modules(exe)
+    bad = forbidden_modules(console)
+    if bad:
+        problems.append(f"stadv.exe contains GUI/Qt modules: {bad[:10]}")
+    if not (bundle / GUI_EXE).is_file():
+        # the standalone console zip carries no Qt at all
+        qt_dirs = [d for d in ("PySide6", "shiboken6") if (internal / d).exists()]
+        if qt_dirs:
+            problems.append(f"console bundle contains {qt_dirs}")
+
     print(f"catalog files: {len(got)}; PE files without UPX: checked")
+    print(f"archive: stadv.exe {len(console)} modules, none from {', '.join(CONSOLE_FORBIDDEN)}")
+    return problems
+
+
+def archive_modules(exe: Path) -> set[str]:
+    """Module names in the PYZ archive embedded in a PyInstaller exe."""
+    from PyInstaller.archive.readers import CArchiveReader
+
+    archive = CArchiveReader(str(exe))
+    names = [n for n in archive.toc if n.endswith(".pyz")]
+    if len(names) != 1:
+        raise ValueError(f"{exe.name}: expected one PYZ archive, found {names}")
+    return set(archive.open_embedded_archive(names[0]).toc)
+
+
+def forbidden_modules(
+    modules: set[str], prefixes: tuple[str, ...] = CONSOLE_FORBIDDEN
+) -> list[str]:
+    """Modules that are, or are inside, one of ``prefixes``."""
+    return sorted(m for m in modules if any(m == p or m.startswith(p + ".") for p in prefixes))
+
+
+def qt_extras(internal: Path) -> list[str]:
+    """Qt files that the trimmed bundle must not contain (relative to ``_internal``)."""
+    allowed = set(QT_REQUIRED)
+    extras: list[str] = []
+    for path in sorted(internal.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(internal).as_posix()
+        name = path.name
+        if rel in allowed:
+            continue
+        if (
+            (name.startswith("Qt6") and name.endswith(".dll"))
+            or rel.startswith(("PySide6/plugins/", "PySide6/translations/", "PySide6/qml/"))
+            or name.lower() == "opengl32sw.dll"
+            or (rel.startswith("PySide6/") and name.lower().endswith(".exe"))
+            or (rel.startswith("PySide6/Qt") and name.endswith(".pyd"))
+        ):
+            extras.append(rel)
+    return sorted(extras)
+
+
+def check_gui_bundle(bundle: Path, version: str) -> list[str]:
+    """The installer bundle: :func:`check_bundle` (stadv.exe) plus the window checks."""
+    internal = bundle / "_internal"
+    problems = check_bundle(bundle, version)
+    problems += check_exe_file(bundle / GUI_EXE, version, gui=True)
+    if problems and not (bundle / GUI_EXE).is_file():
+        return problems
+
+    window = archive_modules(bundle / GUI_EXE)
+    if "storage_advisor.gui.app" not in window or "PySide6" not in window:
+        problems.append(f"{GUI_EXE} lacks storage_advisor.gui.app or PySide6")
+    print(f"archive: {GUI_EXE} {len(window)} modules")
+
+    for rel in QT_REQUIRED:
+        if not (internal / rel).is_file():
+            problems.append(f"missing Qt file: _internal/{rel}")
+    extras = qt_extras(internal)
+    if extras:
+        problems.append(f"Qt files that should have been trimmed: {extras[:20]}")
+    for pattern in GUI_DOCUMENTS:
+        if not list(internal.glob(pattern)):
+            problems.append(f"missing from bundle: _internal/{pattern}")
+    print(f"Qt files: {len(QT_REQUIRED)} required present, {len(extras)} extra")
     return problems
 
 
@@ -183,11 +330,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", default=None, help="expected version (default: source)")
     args = parser.parse_args(argv)
     version = args.version or source_version()
-    problems = check_bundle(args.bundle, version)
+    gui = (args.bundle / GUI_EXE).is_file()
+    problems = (check_gui_bundle if gui else check_bundle)(args.bundle, version)
     for p in problems:
         print(f"FAIL: {p}", file=sys.stderr)
     if not problems:
-        print(f"OK: {args.bundle / 'stadv.exe'} passes all checks for {version}")
+        what = f"{GUI_EXE} and stadv.exe" if gui else "stadv.exe"
+        print(f"OK: {what} in {args.bundle} pass all checks for {version}")
     return 1 if problems else 0
 
 

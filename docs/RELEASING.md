@@ -78,6 +78,13 @@ Settings → Environments에서 두 개를 만든다.
   py -3.13 -m uv run python packaging/sha256sums.py dist/*.whl dist/*.tar.gz dist/*.zip --out dist/SHA256SUMS
   ```
 
+- [ ] 설치 프로그램 로컬 점검(선택, 아래 "Windows 설치 프로그램 빌드" 참고):
+
+  ```console
+  py -3.13 -m uv sync --locked --group build --extra gui
+  py -3.13 -m uv run --no-sync python packaging/build_installer.py --iscc "<Inno Setup 6 폴더>\ISCC.exe"
+  ```
+
   공개하는 파일은 **반드시 워크플로가 만든 것**이다. 로컬 결과물은 올리지 않는다(빌드 출처 증명은
   워크플로가 만든 파일에만 붙는다).
 - [ ] 아래 6절의 수동 거부 매트릭스를 이번 버전으로 VM에서 돌렸다(아직 한 번도 수행하지 않음).
@@ -97,11 +104,17 @@ git push origin v0.0.1
 4. `exe`(windows): python.org Python 3.13으로 PyInstaller onedir 빌드(UPX 없음) →
    `check_exe.py`(longPathAware, asInvoker, 버전 리소스, UPX 없음, 카탈로그·pywin32·라이선스
    포함) → `smoke_exe.py`(읽기 전용 명령, 임시 `STADV_HOME`) → zip.
-5. `checksums`: `SHA256SUMS` 생성과 `sha256sum -c`, `actions/attest-build-provenance`로 빌드
-   출처 증명.
-6. `publish-testpypi` 또는 `publish-pypi`: 환경 승인 대기 → Trusted Publishing으로 업로드
+5. `installer`(windows): Inno Setup 6.7.4를 내려받아 SHA-256과 Authenticode 서명(Pyrsys B.V.)을
+   확인한 뒤 러너에 설치한다 → `build_installer.py`가 GUI onedir 빌드(`storage-advisor.spec`) →
+   `check_exe.py`(창 모드 exe·아이콘, `stadv.exe`에 Qt 없음, 줄인 Qt가 별도 파일, 라이선스 문서) →
+   `smoke_gui_exe.py`(`StorageAdvisor.exe --smoke`, offscreen, 아무것도 스캔하지 않음) → ISCC로
+   `StorageAdvisor-<버전>-setup-x64.exe`를 만든다. 설치 프로그램은 실행하지 않는다.
+6. `checksums`: zip, setup.exe, wheel, sdist의 `SHA256SUMS` 생성과 `sha256sum -c`,
+   `actions/attest-build-provenance`로 빌드 출처 증명.
+7. `publish-testpypi` 또는 `publish-pypi`: 환경 승인 대기 → Trusted Publishing으로 업로드
    (PEP 740 attestation 포함).
-7. `github-release`: **초안(draft)** 릴리스를 만들고 zip, wheel, sdist, `SHA256SUMS`를 붙인다.
+8. `github-release`: **초안(draft)** 릴리스를 만들고 setup.exe, zip, wheel, sdist, `SHA256SUMS`를
+   붙인다.
    본문은 "Unsigned preview" 경고 + 검증 방법 + CHANGELOG 절이다. `v0.0.x`는 pre-release로 표시된다.
 
 확인할 것:
@@ -111,6 +124,7 @@ git push origin v0.0.1
 
   ```console
   sha256sum -c SHA256SUMS
+  gh attestation verify StorageAdvisor-0.0.1-setup-x64.exe --repo ggreing/storage-advisor
   gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
   gh attestation verify storage_advisor-0.0.1-py3-none-any.whl --repo ggreing/storage-advisor
   gh attestation verify storage_advisor-0.0.1.tar.gz --repo ggreing/storage-advisor
@@ -118,12 +132,54 @@ git push origin v0.0.1
 
 - [ ] 깨끗한 Windows(VM 권장)에서 zip을 풀고 `stadv.exe --version`, `doctor`를 실행한다.
       SmartScreen 경고가 README FAQ대로 나오는지 본다.
+- [ ] 같은 VM에서 아래 "설치 프로그램 수동 점검"을 한다.
 - [ ] wheel 설치 확인: `uv tool install <릴리스의 wheel URL>` 후 `stadv --version`.
       TestPyPI에서 직접 설치해 보려면 의존성은 PyPI에서 받도록 한다(TestPyPI에는 같은 이름의
       엉뚱한 패키지가 있을 수 있다):
       `uv pip install --no-deps --index-url https://test.pypi.org/simple/ storage-advisor==0.0.1`
       후 `uv pip install typer rich platformdirs pyyaml "pywin32==312; sys_platform == 'win32'"`.
 - [ ] 초안을 검토하고 **Publish release**를 누른다.
+
+## Windows 설치 프로그램 빌드 (ADR-0010, DESIGN §12)
+
+`packaging/build_installer.py`가 다음을 차례로 한다. 결과물은 `dist/`·`build/`에만 생긴다.
+
+1. PyInstaller `packaging/pyinstaller/storage-advisor.spec` → `dist/pyinstaller/StorageAdvisor/`
+   (`StorageAdvisor.exe` + `stadv.exe` + `_internal/`, onedir, UPX 없음)
+2. `packaging/check_exe.py dist/pyinstaller/StorageAdvisor`
+3. `packaging/smoke_gui_exe.py dist/pyinstaller/StorageAdvisor/StorageAdvisor.exe`
+4. `ISCC.exe /DAppVersion=<버전> /DAppVersionNumeric=<X.Y.Z.0> ... packaging/installer/storage-advisor.iss`
+   → `dist/StorageAdvisor-<버전>-setup-x64.exe`
+5. onedir과 setup.exe 크기, setup.exe의 SHA-256 출력
+
+ISCC는 `--iscc`, 환경 변수 `ISCC`, `build/tools/innosetup/app/ISCC.exe`, `PATH`, 기본 Inno Setup 6
+설치 폴더 순서로 찾는다. 없으면 3단계까지 하고 종료 코드 2로 끝난다(`--no-installer`면 0).
+
+**ISCC 구하기.** 릴리스는 CI가 고정한 Inno Setup으로 만든다(값은 `build_installer.py`의
+`INNO_SETUP_*`와 `release.yml`이 같아야 하며 테스트가 확인한다).
+
+| 도구 | 버전 | 출처 | SHA-256 |
+|---|---|---|---|
+| Inno Setup | 6.7.4 | `https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe` (Authenticode: Pyrsys B.V.) | `a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c` (GitHub 자산 digest = `.issig`의 file-hash) |
+| innoextract | 1.9 | `https://github.com/dscharrer/innoextract/releases/download/1.9/innoextract-1.9-windows.zip` (GPG `ADE9 6537 03D4 ADE0 E997 7581 2855 5A66 D7E1 DEC9`) | `6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec993065` (constexpr.org SHA256SUMS와 같음) |
+
+개발 PC에서 설치 프로그램을 실행하지 않고 ISCC를 꺼내려고 innoextract 1.9(최신 릴리스)를
+시험했지만 Inno Setup 6.7.x 설치 파일을 읽지 못한다("Could not determine setup data version",
+6.2.x까지 지원). 그래서 로컬 컴파일에는 이미 설치된 Inno Setup 6이 필요하다. 그렇지 않으면
+CI(`ci.yml`의 `installer` job, 매 push)가 만든 `installer-ci` 아티팩트를 쓴다.
+
+**설치 프로그램 수동 점검** (버릴 수 있는 Windows VM에서, 실제 사용자 폴더를 스캔하지 말 것):
+
+- [ ] 일반 사용자 계정에서 setup.exe 실행: UAC 창이 뜨지 않는다. SmartScreen은 "추가 정보 → 실행".
+- [ ] 설치 언어 선택(영어·한국어·일본어), MIT 라이선스 페이지, 설치 위치
+      `%LOCALAPPDATA%\Programs\Storage Advisor`, 작업(바탕 화면 아이콘, PATH 추가: 기본 해제).
+- [ ] 마지막 페이지의 "Storage Advisor 실행"(기본 체크)으로 창이 열린다. 작업 표시줄 아이콘이 새
+      아이콘이다. 진단·정보 화면의 세 문서 버튼이 설치 폴더의 파일을 연다.
+- [ ] 시작 메뉴에 Storage Advisor가 있다. PATH 작업을 골랐다면 새 터미널에서 `stadv --version`.
+- [ ] `HKLM`에 아무것도 생기지 않았다. 제거 항목은 `HKCU\...\Uninstall\{C133E468-...}_is1`.
+- [ ] 앱을 켠 채로 같은 setup.exe를 다시 실행(업그레이드): 앱을 닫겠다고 묻고 정상 설치된다.
+- [ ] 설정 > 앱에서 제거: 설치 폴더가 사라지고, PATH에서 그 항목만 빠지며(다른 항목은 그대로),
+      `%LOCALAPPDATA%\stadv`는 남는다는 안내가 나오고 실제로 남아 있다.
 
 ## 6. 수동 거부 매트릭스 (DESIGN §7.5) — 아직 수행하지 않음
 

@@ -991,7 +991,7 @@ sha256(canonical_json(bucketed payload as sent)
 
 ### 10.5 데스크톱 GUI (v0.0.x 프리뷰, 2026-11-08) 〔GUI 구현 결정〕
 
-> ADR-0010(설치 프로그램 + 설치 후 GUI, Qt/PySide6)을 구현하며 정한 내용이다. 코드 위치는 `session/`, `gui/`, `cli/clean_cmd.py`, `cli/plan_view.py`이다. 설치 프로그램(PyInstaller 창 모드 exe, Inno Setup, CI)은 별도 작업이다.
+> ADR-0010(설치 프로그램 + 설치 후 GUI, Qt/PySide6)을 구현하며 정한 내용이다. 코드 위치는 `session/`, `gui/`, `cli/clean_cmd.py`, `cli/plan_view.py`이다. 설치 프로그램(PyInstaller 창 모드 exe, Inno Setup, CI)은 §12의 "Windows 설치 프로그램"에 정리했다.
 
 **계층**
 - 〔GUI 구현 결정〕 `session/`은 UI 중립 패키지다. 출력, 프롬프트, UI 툴킷 import가 없다. CLI와 GUI가 같은 코드를 탄다.
@@ -1047,14 +1047,14 @@ sha256(canonical_json(bucketed payload as sent)
   - `run_scan`은 규칙 적용 단계 사이에도 취소를 확인한다(판정 뒤, file ID 측정 전). 취소되면 기존 취소 경로(`code="cancelled"`, 아무것도 남기지 않음)를 탄다.
 
 **표시**
-- 〔GUI 구현 결정〕 Fusion 스타일을 쓴다. Qt 6.5+의 Windows 다크/라이트 모드를 따르고, 고DPI 배율은 반올림하지 않는다(PassThrough). 창 제목은 "Storage Advisor"다. 아이콘은 코드로 그린 임시 아이콘이다.
+- 〔GUI 구현 결정〕 Fusion 스타일을 쓴다. Qt 6.5+의 Windows 다크/라이트 모드를 따르고, 고DPI 배율은 반올림하지 않는다(PassThrough). 창 제목은 "Storage Advisor"다. 창 아이콘은 `gui/storage-advisor.ico`(exe·설치 프로그램과 같은 파일)이고, 파일이 없거나 읽을 수 없으면(예: `qico` 플러그인 없음) 코드로 그린 대체 아이콘을 쓴다.
 - 〔GUI 구현 결정〕 위험도 라벨은 모든 언어에서 SAFE / LIKELY SAFE / REVIEW / PROTECTED 텍스트로 쓰고, 색은 보조로만 쓴다(§10.2).
 - 〔GUI 구현 결정〕 파일 시스템에서 온 이름은 `core.text.clean`을 거쳐 Qt **일반 텍스트**로만 표시한다. 리치 텍스트는 쓰지 않는다. 레이블과 메시지 창은 `PlainText` 형식으로 만들고, 리치 텍스트를 자동 감지하는 툴팁은 HTML 이스케이프한 뒤 `<qt>`로 감싼다.
 - 〔GUI 구현 결정〕 선택 합계는 행에 보이는 크기와 같은 배타 할당 크기로 계산하고 "확보 예상"이라고 표시한다. 확인 창, 큰 작업 판정, 휴지통 용량 줄은 CLI처럼 휴지통에 들어갈 크기를 쓴다.
 - 〔GUI 구현 결정〕 언어는 `locales`(`gui.*` 키, ko/en, 기본은 OS UI 언어)로 정하고 `--lang`, `STADV_LANG`으로 바꿀 수 있다.
 - 〔GUI 구현 결정〕 "탐색기에서 열기"는 `ILCreateFromPathW` + `SHOpenFolderAndSelectItems`(ctypes, 필요하면 `CoInitializeEx`)로 연다. 명령줄을 만들지 않으므로 쉼표·공백이 든 이름이 다른 대상을 고르게 할 수 없다(`explorer /select,`는 쉼표에서 나눈다). 셸 호출이 실패하면 경로 전체를 따옴표로 감싼 `"<explorer.exe>" /select,"<경로>"` 원문 명령으로 대신한다(NTFS 이름에는 `"`가 없다). 읽기 전용이며, 동기화 폴더 항목과 보호 항목에는 제공하지 않는다.
 - 〔GUI 구현 결정〕 진단·정보 화면은 타사 고지, LGPL-3.0 전문, 라이선스를 연다. 설치본(frozen)에서는 앱 폴더에 실린 파일을, 그 밖에는 현재 버전 태그(`v<버전>`)로 고정한 저장소 URL을 쓴다(`main`은 쓰지 않는다).
-- 〔GUI 구현 결정〕 콘솔 exe(`packaging/pyinstaller/stadv.spec`)는 `storage_advisor.gui`, PySide6, shiboken6을 넣지 않는다. 그 exe에서 `stadv gui`를 실행하면 시작 메뉴의 Storage Advisor(`stadv-gui.exe`)를 쓰라고 안내한다. GUI exe는 별도 빌드다.
+- 〔GUI 구현 결정〕 콘솔 exe(`packaging/pyinstaller/stadv.spec`)는 `storage_advisor.gui`, PySide6, shiboken6을 넣지 않는다. 그 exe에서 `stadv gui`를 실행하면 시작 메뉴의 Storage Advisor(`StorageAdvisor.exe`)를 쓰라고 안내한다. GUI exe는 별도 빌드다(`storage-advisor.spec`, §12).
 - 〔GUI 구현 결정〕 화면 구성은 다음과 같다.
   - 홈
   - 스캔 진행
@@ -1100,6 +1100,17 @@ sha256(canonical_json(bucketed payload as sent)
   - README FAQ:
     - SmartScreen: "추가 정보 → 실행"으로 진행 가능.
     - **Smart App Control**: 강제 모드에서는 우회 방법이 없다. 서명되지 않은 exe는 실행되지 않는다. 이 경우 PyPI 설치를 쓰고, 엔진은 Ollama 연동으로 대체한다.
+- **Windows 설치 프로그램** (ADR-0010, 2026-11-08) 〔설치 프로그램 구현 결정〕
+  - 〔설치 프로그램 구현 결정〕 `packaging/pyinstaller/storage-advisor.spec`이 onedir 폴더 하나(`dist/pyinstaller/StorageAdvisor/`)에 exe 두 개를 만든다. 창 모드 `StorageAdvisor.exe`(console=False, 앱 아이콘, 버전 리소스)와 콘솔 `stadv.exe`가 `_internal/`을 함께 쓴다. exe마다 PYZ 아카이브가 따로 있고, `stadv.exe`의 분석은 `stadv.spec`과 같다(GUI_EXCLUDES). 따라서 Qt DLL이 옆에 있어도 `stadv.exe`는 Qt를 import하지 않는다. `check_exe.py`가 `stadv.exe` 아카이브에 `PySide6`·`shiboken6`·`storage_advisor.gui` 모듈이 없는지 확인한다. 독립 콘솔 zip은 지금처럼 `stadv.spec`으로 따로 만들며 Qt가 전혀 없다. 설치 사용자도 `stadv`를 쓸 수 있게 하려고 한 폴더에 묶었다.
+  - 〔설치 프로그램 구현 결정〕 Qt는 QtCore/QtGui/QtWidgets만 남긴다(`spec_common.trim_qt`). 플러그인은 `platforms/qwindows`(실제 창), `platforms/qoffscreen`(빌드 스모크 테스트), `imageformats/qico`(창 아이콘)뿐이다. Fusion 스타일은 QtWidgets에 들어 있어 `styles/`가 필요 없다. 앱이 Qt 번역을 불러오지 않으므로(문구는 `locales`, 폴더 선택은 Windows 기본 대화 상자) `translations/`도 뺀다. `opengl32sw.dll`, Qt 도구, QML도 뺀다. 실측: onedir 75.9 MiB(79,603,325바이트, 파일 213개; Qt6Core 10.0 MB, Qt6Gui 9.2 MB, Qt6Widgets 6.2 MB, PySide6 바인딩 11.8 MB). 같은 파일을 LZMA2(solid, 최대)로 압축하면 22.8 MiB이므로 설치 프로그램은 약 23–25 MB로 예상한다(ISCC 실측은 CI에서).
+  - 〔설치 프로그램 구현 결정〕 Inno Setup 6(`packaging/installer/storage-advisor.iss`). `PrivilegesRequired=lowest`(권한 선택 창 없음), `{autopf}\Storage Advisor`(= `%LOCALAPPDATA%\Programs\Storage Advisor`), x64compatible, Windows 10 이상, 영어·한국어·일본어. 시작 메뉴 바로 가기(AppUserModelID = 앱의 `APP_ID`), 바탕 화면 아이콘과 "`stadv`를 PATH에 추가(현재 사용자)"는 체크 해제된 선택 작업이다. 설치가 끝나면 앱을 연다. AppId GUID는 고정이며 테스트로 지킨다.
+  - 〔설치 프로그램 구현 결정〕 레지스트리는 Inno의 HKCU 제거 항목과, 사용자가 고른 경우 `HKCU\Environment`의 `Path`뿐이다. PATH는 `[Registry]`가 아니라 `[Code]`에서 항목 단위로 다룬다(값 전체를 지우는 `uninsdeletevalue`를 쓰면 사용자의 PATH가 사라진다). 설치 때 `{app}` 항목을 더하고, 제거할 때 그 항목만 빼고 나머지는 그대로 다시 쓴 뒤 `WM_SETTINGCHANGE`를 보낸다(설치 때는 `ChangesEnvironment=yes`). HKLM은 쓰지 않는다.
+  - 〔설치 프로그램 구현 결정〕 제거는 `{app}`에 설치한 파일만 지운다. `[UninstallDelete]`가 없고, `{app}` 밖의 것은 지우지 않는다. 데이터 폴더(`%LOCALAPPDATA%\stadv`: scan.db, audit.jsonl)는 §9.2 계약대로 남기고, 제거 프로그램이 그 위치를 알려 준다. 업그레이드 때는 `CloseApplications`(Restart Manager)로 실행 중인 앱을 닫고, `{app}\StorageAdvisor.exe`가 이미 있을 때만 `{app}\_internal`을 먼저 지워 예전 번들 파일이 남지 않게 한다.
+  - 〔설치 프로그램 구현 결정〕 라이선스: 마법사는 LICENSE(MIT)를 보여 준다. LGPL-3.0·GPL-3.0 전문, THIRD_PARTY_NOTICES, PySide6/shiboken6 `.dist-info`는 `_internal/`에 들어가며 앱의 진단·정보 화면이 그 파일을 연다(별도 InfoBefore 페이지는 두지 않았다).
+  - 〔설치 프로그램 구현 결정〕 앱 아이콘은 `packaging/icon/make_icon.py`가 순수 Python(SDF + 1픽셀 안티에일리어싱)으로 그린다. 16–128 px는 32비트 DIB, 256 px는 PNG 프레임이다. 결과 `src/storage_advisor/gui/storage-advisor.ico`를 커밋하고, 테스트가 픽셀 단위로 스크립트 출력과 같은지 확인한다(PNG의 zlib 바이트는 zlib 빌드마다 다를 수 있어서).
+  - 〔설치 프로그램 구현 결정〕 `StorageAdvisor.exe --smoke [--smoke-out FILE]`(또는 `STADV_GUI_SMOKE=1`)은 `SmokeBackend`(폴더 추천 없음, scan.db 열지 않음) 위에 창을 offscreen으로 만들고 JSON 한 줄(버전, Qt/PySide6 버전, frozen, 플랫폼, 아이콘 크기, 번들 문서)을 쓴 뒤 0으로 끝난다. 아무것도 나열·스캔·기록하지 않는다. `packaging/smoke_gui_exe.py`가 빌드된 exe에 이를 돌려 검사한다.
+  - 〔설치 프로그램 구현 결정〕 빌드는 `packaging/build_installer.py`(PyInstaller → `check_exe.py` → `smoke_gui_exe.py` → ISCC, 크기와 SHA-256 출력)다. CI(`ci.yml`의 `installer` job)는 매 push마다 러너 이미지에 깔린 Inno Setup 6으로 컴파일까지 한다. 릴리스(`release.yml`의 `installer` job)는 Inno Setup 6.7.4를 SHA-256(`a549929319f9…0e8c`)과 Authenticode 서명(Pyrsys B.V.)을 확인한 뒤 설치해 쓰고, setup.exe를 SHA256SUMS, 빌드 출처 증명, 초안 릴리스에 넣는다. 설치 프로그램은 어디서도 실행하지 않는다.
+  - 〔설치 프로그램 구현 결정〕 로컬에서 Inno 설치 프로그램을 실행하지 않고 ISCC를 얻으려고 innoextract 1.9(최신 릴리스, GPG·SHA-256 확인)를 시험했지만 Inno Setup 6.7.x를 읽지 못했다("Could not determine setup data version", 6.2.x까지 지원). 로컬 컴파일에는 이미 설치된 Inno Setup 6이 필요하다(`--iscc`).
 - **PyPI**: Trusted Publishing을 쓰고 build와 publish job을 분리한다. 엔진 wheel도 PyPI에 올린다(extra-index-url을 쓰지 않음).
 - **저장소 위생**: README(영문)와 README.ko.md, CONTRIBUTING, SECURITY.md(위험한 제안은 보안 이슈로 취급), CoC 3.0, 이슈 폼, Conventional Commits와 git-cliff, SemVer 0.x, THIRD_PARTY_NOTICES.
 

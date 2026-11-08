@@ -3,13 +3,15 @@
 # Storage Advisor
 
 > **Status: v0.0.1 preview (unsigned).** Scanning, rule-based findings, the execution
-> plan, recycle-bin-only cleaning, history and `doctor` work on Windows. The preview ships
-> as a Python package and as an **unsigned** Windows exe (see [Install](#install) and the
-> [FAQ](#faq)); signed builds are planned for v0.1.0. Read the preview of every `clean`
-> before you add `--execute`.
+> plan, recycle-bin-only cleaning, history and `doctor` work on Windows, in a desktop
+> window and on the command line. The preview ships as an **unsigned** Windows installer,
+> a command-line zip and a Python package (see [Install](#install) and the [FAQ](#faq));
+> signed builds are planned for v0.1.0. Read the preview of every `clean` before you add
+> `--execute`.
 
-Storage Advisor is a Windows-first, open-source command-line tool that scans your local disk and
-goes beyond "what is big" to explain **"can I remove this, and why?"**
+Storage Advisor is a Windows-first, open-source desktop app and command-line tool that
+scans your local disk and goes beyond "what is big" to explain **"can I remove this, and
+why?"**
 
 ## What it will do
 
@@ -58,11 +60,36 @@ goes beyond "what is big" to explain **"can I remove this, and why?"**
 Requirements: Windows 10 22H2 or later, x64 (cleaning is Windows only; scanning and
 reports also run on Linux and macOS).
 
+### Windows app (recommended)
+
+1. Download `StorageAdvisor-0.0.1-setup-x64.exe` from the
+   [releases page](https://github.com/ggreing/storage-advisor/releases) (*after release*).
+2. Run it. **No administrator rights are needed**: it installs for your account only, into
+   `%LOCALAPPDATA%\Programs\Storage Advisor`, and adds Storage Advisor to the Start menu.
+   A desktop icon and the `stadv` command on your PATH are optional (both unticked).
+3. Storage Advisor opens when setup finishes: pick a folder, scan, review the list and
+   move what you checked to the Recycle Bin.
+
+The previews are **not code-signed**. SmartScreen may show "Windows protected your PC":
+verify the download (below), then click **More info** and **Run anyway**. Smart App
+Control in enforced mode blocks unsigned programs; see the [FAQ](#faq).
+
+**Uninstall:** Settings > Apps > Installed apps > Storage Advisor > Uninstall. This removes
+the program only. Your scan data and cleaning history (`%LOCALAPPDATA%\stadv`) are kept;
+delete that folder yourself if you no longer need it. Items that are already in the Recycle
+Bin stay there. **Upgrade:** run the newer setup; it closes a running Storage Advisor first.
+
+### Command line and Python package (advanced)
+
+The installer also contains the command-line tool `stadv.exe` (tick "Add the stadv command
+to PATH", or run it from the install folder). Without the installer:
+
 **Python package** (Python 3.12+; *after release*):
 
 ```console
-uv tool install storage-advisor        # or: pipx install storage-advisor
+uv tool install storage-advisor        # command line only; or: pipx install storage-advisor
 stadv --version
+pip install "storage-advisor[gui]"     # with the window (Qt/PySide6); start it with stadv-gui
 ```
 
 The v0.0.x previews go to TestPyPI first, not to PyPI. Until a version is on PyPI, install
@@ -73,21 +100,23 @@ the wheel attached to its [GitHub release](https://github.com/ggreing/storage-ad
 uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.0.1/storage_advisor-0.0.1-py3-none-any.whl
 ```
 
-**Windows exe** (no Python needed; *after release*): download `stadv-0.0.1-win-x64.zip`
-and `SHA256SUMS` from the [releases page](https://github.com/ggreing/storage-advisor/releases),
-verify them (below), unzip to a folder of your choice and run `.\stadv.exe` from a
-terminal in that folder. Keep `stadv.exe` next to its `_internal` folder. The exe is
-**not code-signed** in the v0.0.x previews; see the [FAQ](#faq).
+**Command-line zip** (no Python needed; *after release*): download
+`stadv-0.0.1-win-x64.zip`, verify it (below), unzip it to a folder of your choice and run
+`.\stadv.exe` from a terminal in that folder. Keep `stadv.exe` next to its `_internal`
+folder. This zip has no window and no Qt.
 
-**Verify a download.** Every release has a `SHA256SUMS` file and GitHub build provenance
-(an attestation that the file was built by this repository's release workflow):
+### Verify a download
+
+Every release has a `SHA256SUMS` file and GitHub build provenance (an attestation that the
+file was built by this repository's release workflow):
 
 ```console
 # PowerShell: compare with the line for the file in SHA256SUMS
-Get-FileHash .\stadv-0.0.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\StorageAdvisor-0.0.1-setup-x64.exe -Algorithm SHA256
 # Linux / macOS / Git Bash
 sha256sum -c SHA256SUMS --ignore-missing
 # GitHub CLI: checks the signature and that the file was built from this repository
+gh attestation verify StorageAdvisor-0.0.1-setup-x64.exe --repo ggreing/storage-advisor
 gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
 ```
 
@@ -118,19 +147,25 @@ uv run stadv doctor                 # read-only check-up; --export diag.zip for 
 
 ## FAQ
 
-**Windows SmartScreen says "Windows protected your PC".** The v0.0.x exe is not
-code-signed yet, so SmartScreen does not know it. If you verified the download (above),
+**Windows SmartScreen says "Windows protected your PC".** The v0.0.x installer and exe
+are not code-signed yet, so SmartScreen does not know them. If you verified the download (above),
 click **More info** and then **Run anyway**. Signed builds are planned for v0.1.0.
 
-**The exe is blocked by Smart App Control.** In enforced mode, Smart App Control blocks
+**The installer or exe is blocked by Smart App Control.** In enforced mode, Smart App Control blocks
 unsigned programs and there is no way to allow one. Use the Python package instead
 (`uv tool install storage-advisor` or `pipx install storage-advisor`, or the release wheel
 while a preview is on TestPyPI only); it runs on your own Python and works the same way.
 
 **Why is the exe a folder and not a single file?** A one-file exe unpacks itself to
 `%TEMP%` on every start, which is slow and often trips antivirus heuristics. The onedir
-zip starts quickly and contains the licence texts of everything it bundles (see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+layout starts quickly and contains the licence texts of everything it bundles (see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). In the app it also keeps the Qt
+libraries (LGPL-3.0) as separate files that you can replace.
+
+**Where does Storage Advisor keep its data?** In `%LOCALAPPDATA%\stadv` (scan database,
+audit log of every move), separate from the program folder
+`%LOCALAPPDATA%\Programs\Storage Advisor`. Uninstalling removes only the program folder.
+`STADV_HOME` moves the data to another local folder.
 
 ## Development quickstart
 

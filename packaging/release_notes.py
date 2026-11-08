@@ -20,16 +20,22 @@ REPO = "ggreing/storage-advisor"
 
 BANNER = """\
 > [!WARNING]
-> **Unsigned preview ({version}).** The Windows exe is **not code-signed** yet. SmartScreen
-> may warn ("More info" -> "Run anyway"); with Smart App Control in enforced mode it will
-> not run at all - use the Python package instead (`uv tool install storage-advisor` or
-> `pipx install storage-advisor`{pypi_note}).
+> **Unsigned preview ({version}).** The Windows installer and exe are **not code-signed**
+> yet. SmartScreen may warn ("More info" -> "Run anyway"); with Smart App Control in
+> enforced mode they will not run at all - use the Python package instead
+> (`uv tool install storage-advisor` or `pipx install storage-advisor`{pypi_note}).
 > Read the preview of every `stadv clean` before you add `--execute`.
+
+**Windows app:** download `StorageAdvisor-{version}-setup-x64.exe`, run it (no administrator
+rights needed; it installs for your account only) and Storage Advisor opens. Uninstall it
+from Settings -> Apps; your scan data and history in `%LOCALAPPDATA%\\stadv` are kept.
+The command-line tool alone is in `stadv-{version}-win-x64.zip`.
 
 ### Verify the download
 
 ```console
 sha256sum -c SHA256SUMS --ignore-missing          # or PowerShell: Get-FileHash <file>
+gh attestation verify StorageAdvisor-{version}-setup-x64.exe --repo {repo}
 gh attestation verify stadv-{version}-win-x64.zip --repo {repo}
 ```
 

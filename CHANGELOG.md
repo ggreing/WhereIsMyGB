@@ -16,31 +16,49 @@ the execution plan (`report --plan`), recycle-bin-only cleaning (`clean`), `hist
 a read-only `doctor`. There is no local AI yet (planned for v0.2). Scanning and reports
 also run on Linux and macOS; `clean` is Windows only.
 
-Distribution: a Python package (`storage-advisor`, command `stadv`; this preview goes to
-TestPyPI first) and an unsigned Windows exe (`stadv-0.0.1-win-x64.zip`, PyInstaller
-onedir) with `SHA256SUMS` and GitHub build provenance. SmartScreen may warn about the
-exe, and Smart App Control in enforced mode blocks it; see the README FAQ.
+Distribution: an unsigned Windows installer (`StorageAdvisor-0.0.1-setup-x64.exe`:
+per-user, no administrator rights, opens the desktop window), a Python package
+(`storage-advisor`, command `stadv`; this preview goes to TestPyPI first) and an unsigned
+command-line exe (`stadv-0.0.1-win-x64.zip`, PyInstaller onedir), with `SHA256SUMS` and
+GitHub build provenance. SmartScreen may warn about the installer and the exe, and Smart
+App Control in enforced mode blocks them; see the README FAQ.
 
 ### Added
 
-- Desktop window (preview, ADR-0010): `pip install "storage-advisor[gui]"` and run
-  `stadv-gui` (or `stadv gui`). Pick a suggested folder (Downloads, your dev folders, your
-  whole profile without OneDrive; cloud sync folders are never offered or scanned) or
-  choose one, watch the scan with live counts and a Cancel button, then review a
-  plain-language summary ("3.4 GB can be cleaned: 12 safe, 4 to review") and a checklist
-  grouped like `stadv clean`: SAFE items are checked for you, REVIEW items only when you
-  check them yourself, and items that are left out, protected or not selectable are shown
-  greyed out with the reason and cannot be checked. Commands such as
-  `docker system prune` are shown with a Copy button and never run. Moving asks for
-  confirmation (count, size, the Recycle Bin of each drive, "you can restore them from
-  the Recycle Bin", the Storage Sense auto-empty warning; Cancel is the default) and then
-  goes through exactly the same checks as `stadv clean --select ... --execute`; items
-  changed since the scan are skipped. When Storage Advisor runs as administrator the
-  window says so and the move button is disabled. Also a history page and a diagnostics
-  and about page. English and Korean (Windows display language by default, `--lang`),
-  light and dark mode, high-DPI. Qt is used through PySide6-Essentials 6.12.0 under the
-  LGPL-3.0 (see `THIRD_PARTY_NOTICES.md`); the plain `storage-advisor` package and the
-  `stadv` command stay CLI-only and never load Qt.
+- Windows installer (ADR-0010): `StorageAdvisor-0.0.1-setup-x64.exe` (Inno Setup 6)
+  installs Storage Advisor for the current user into
+  `%LOCALAPPDATA%\Programs\Storage Advisor` without administrator rights, adds a Start
+  menu entry (a desktop icon and adding the `stadv` command to the user PATH are optional
+  tasks), and opens the window when it finishes. English, Korean and Japanese setup
+  languages. Uninstalling (Settings > Apps) removes the program files only and keeps your
+  data in `%LOCALAPPDATA%\stadv`. Upgrades close a running Storage Advisor first. The
+  install folder holds the windowed `StorageAdvisor.exe` and the console `stadv.exe`
+  side by side (`stadv.exe` never loads Qt); Qt is trimmed to QtCore, QtGui and QtWidgets
+  and kept as separate, replaceable DLLs (LGPL-3.0). New app icon (drawn by
+  `packaging/icon/make_icon.py`), also used as the window icon. Build:
+  `packaging/build_installer.py` (PyInstaller `storage-advisor.spec`, bundle checks in
+  `check_exe.py`, a headless `StorageAdvisor.exe --smoke` start, ISCC); CI compiles the
+  installer on every push and the release workflow attaches it, with `SHA256SUMS` and
+  build provenance, to the draft release.
+- Desktop window (preview, ADR-0010): installed by the Windows installer above, or
+  `pip install "storage-advisor[gui]"` and run `stadv-gui` (or `stadv gui`). Pick a
+  suggested folder (Downloads, your dev folders, your whole profile without OneDrive;
+  cloud sync folders are never offered or scanned) or choose one, watch the scan with
+  live counts and a Cancel button, then review a plain-language summary ("3.4 GB can be
+  cleaned: 12 safe, 4 to review") and a checklist grouped like `stadv clean`: SAFE items
+  are checked for you, REVIEW items only when you check them yourself, and items that are
+  left out, protected or not selectable are shown greyed out with the reason and cannot
+  be checked. Commands such as `docker system prune` are shown with a Copy button and
+  never run. Moving asks for confirmation (count, size, the Recycle Bin of each drive,
+  "you can restore them from the Recycle Bin", the Storage Sense auto-empty warning;
+  Cancel is the default) and then goes through exactly the same checks as
+  `stadv clean --select ... --execute`; items changed since the scan are skipped. When
+  Storage Advisor runs as administrator the window says so and the move button is
+  disabled. Also a history page and a diagnostics and about page. English and Korean
+  (Windows display language by default, `--lang`), light and dark mode, high-DPI. Qt is
+  used through PySide6-Essentials 6.12.0 under the LGPL-3.0 (see
+  `THIRD_PARTY_NOTICES.md`); the plain `storage-advisor` package and the `stadv` command
+  stay CLI-only and never load Qt.
 - Internal: the `clean` orchestration and the execution plan moved into a UI-neutral
   `storage_advisor.session` package that the CLI and the window share; the CLI's output
   and exit codes are unchanged.

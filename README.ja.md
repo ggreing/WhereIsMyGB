@@ -3,12 +3,13 @@
 # Storage Advisor
 
 > **ステータス: v0.0.1 プレビュー（署名なし）。** Windows ではスキャン、ルール判定、実行計画、
-> ごみ箱のみの整理、履歴、`doctor` が動作します。プレビューは Python パッケージと
-> **署名されていない** Windows exe で配布します（[インストール](#インストール)と [FAQ](#faq) を参照）。
+> ごみ箱のみの整理、履歴、`doctor` がデスクトップのウィンドウとコマンドラインの両方で動作します。
+> プレビューは**署名されていない** Windows インストーラー、コマンドライン zip、Python パッケージで
+> 配布します（[インストール](#インストール)と [FAQ](#faq) を参照）。
 > 署名済みビルドは v0.1.0 を目標にしています。`--execute` を付ける前に必ず `clean` の
 > プレビューを確認してください。
 
-Storage Advisor は Windows を優先したオープンソースの CLI ツールです。ローカルディスクをスキャンし、
+Storage Advisor は Windows を優先したオープンソースのデスクトップアプリ兼 CLI ツールです。ローカルディスクをスキャンし、
 「何が大きいか」だけでなく「**これは消してよいのか、なぜか**」を説明します。
 
 ## 予定している機能
@@ -53,11 +54,39 @@ Storage Advisor は Windows を優先したオープンソースの CLI ツー�
 必要なもの: Windows 10 22H2 以降、x64（整理は Windows のみ。スキャンとレポートは Linux・macOS
 でも動作）。
 
+### Windows アプリ（推奨）
+
+1. [リリースページ](https://github.com/ggreing/storage-advisor/releases)から
+   `StorageAdvisor-0.0.1-setup-x64.exe` をダウンロードします（*リリース後*）。
+2. 実行します。**管理者権限は不要です。** 現在のユーザーだけに
+   `%LOCALAPPDATA%\Programs\Storage Advisor` へインストールし、スタートメニューに
+   Storage Advisor を追加します。デスクトップアイコンと `stadv` コマンドの PATH 追加は
+   任意です（既定はオフ）。
+3. セットアップが終わると Storage Advisor が開きます。フォルダーを選んでスキャンし、一覧を
+   確認して、チェックした項目をごみ箱へ移動します。
+
+プレビューには**コード署名がありません**。SmartScreen に「Windows によって PC が保護されました」と
+表示されたら、下記の方法でダウンロードを検証してから **詳細情報** → **実行** をクリックします。
+スマート アプリ コントロールの強制モードでは署名されていないプログラムはブロックされます。
+[FAQ](#faq) を参照してください。
+
+**アンインストール:** 設定 > アプリ > インストールされているアプリ > Storage Advisor >
+アンインストール。削除されるのはプログラムだけです。スキャンデータと整理の履歴
+（`%LOCALAPPDATA%\stadv`）は残るので、不要ならそのフォルダーをご自身で削除してください。
+すでにごみ箱にある項目もそのまま残ります。**アップグレード:** 新しいバージョンのセットアップを
+実行します。実行中の Storage Advisor は先に閉じられます。
+
+### コマンドラインと Python パッケージ（上級者向け）
+
+インストーラーにはコマンドラインツール `stadv.exe` も含まれます（「stadv コマンドを PATH に
+追加」をオンにするか、インストール先フォルダーから実行）。インストーラーを使わない場合:
+
 **Python パッケージ**（Python 3.12 以上、*リリース後*）:
 
 ```console
-uv tool install storage-advisor        # または: pipx install storage-advisor
+uv tool install storage-advisor        # コマンドラインのみ。または: pipx install storage-advisor
 stadv --version
+pip install "storage-advisor[gui]"     # ウィンドウ（Qt/PySide6）付き。stadv-gui で起動
 ```
 
 v0.0.x のプレビューは PyPI ではなく、まず TestPyPI に公開します。PyPI に公開されるまでは、
@@ -68,21 +97,23 @@ v0.0.x のプレビューは PyPI ではなく、まず TestPyPI に公開しま
 uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.0.1/storage_advisor-0.0.1-py3-none-any.whl
 ```
 
-**Windows exe**（Python 不要、*リリース後*）: [リリースページ](https://github.com/ggreing/storage-advisor/releases)から
-`stadv-0.0.1-win-x64.zip` と `SHA256SUMS` をダウンロードし、下記の方法で検証してから任意の
-フォルダーに展開し、そのフォルダーのターミナルで `.\stadv.exe` を実行します。`stadv.exe` は
-`_internal` フォルダーと同じ場所に置いてください。v0.0.x プレビューの exe には
-**コード署名がありません**。[FAQ](#faq) を参照してください。
+**コマンドライン zip**（Python 不要、*リリース後*）: `stadv-0.0.1-win-x64.zip` をダウンロードし、
+下記の方法で検証してから任意のフォルダーに展開し、そのフォルダーのターミナルで `.\stadv.exe` を
+実行します。`stadv.exe` は `_internal` フォルダーと同じ場所に置いてください。この zip には
+ウィンドウも Qt も含まれません。
 
-**ダウンロードの検証。** すべてのリリースに `SHA256SUMS` と GitHub のビルド来歴（このリポジトリの
-リリースワークフローがビルドしたことを示す attestation）があります:
+### ダウンロードの検証
+
+すべてのリリースに `SHA256SUMS` と GitHub のビルド来歴（このリポジトリのリリースワークフローが
+ビルドしたことを示す attestation）があります:
 
 ```console
 # PowerShell: SHA256SUMS の該当行と比較
-Get-FileHash .\stadv-0.0.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\StorageAdvisor-0.0.1-setup-x64.exe -Algorithm SHA256
 # Linux / macOS / Git Bash
 sha256sum -c SHA256SUMS --ignore-missing
 # GitHub CLI: 署名と、このリポジトリでビルドされたことを確認
+gh attestation verify StorageAdvisor-0.0.1-setup-x64.exe --repo ggreing/storage-advisor
 gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
 ```
 
@@ -115,21 +146,27 @@ uv run stadv doctor                 # 読み取り専用の診断。バグ報告
 
 ## FAQ
 
-**SmartScreen に「Windows によって PC が保護されました」と表示される。** v0.0.x の exe には
-まだコード署名がないため、SmartScreen が認識できません。上記の方法でダウンロードを検証したら、
+**SmartScreen に「Windows によって PC が保護されました」と表示される。** v0.0.x のインストーラーと
+exe にはまだコード署名がないため、SmartScreen が認識できません。上記の方法でダウンロードを検証したら、
 **詳細情報** をクリックしてから **実行** をクリックしてください。署名済みビルドは v0.1.0 を
 目標にしています。
 
-**スマート アプリ コントロール（Smart App Control）に exe がブロックされる。** 強制モードでは
+**スマート アプリ コントロール（Smart App Control）にインストーラーや exe がブロックされる。** 強制モードでは
 署名されていないプログラムがブロックされ、例外として許可する方法はありません。代わりに Python
 パッケージを使ってください（`uv tool install storage-advisor` または
 `pipx install storage-advisor`。プレビューが TestPyPI にしかない間はリリースの wheel）。
 お使いの Python で動作し、機能は同じです。
 
 **exe が 1 つのファイルではなくフォルダーなのはなぜ?** 単一ファイルの exe は起動のたびに
-`%TEMP%` に展開されるため遅く、ウイルス対策ソフトの誤検知も多くなります。onedir の zip は
+`%TEMP%` に展開されるため遅く、ウイルス対策ソフトの誤検知も多くなります。onedir 構成は
 すぐに起動し、同梱しているすべてのコンポーネントのライセンス全文を含みます
-（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照）。
+（[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照）。アプリでは Qt ライブラリ
+（LGPL-3.0）も差し替え可能な個別のファイルとして残ります。
+
+**データはどこに保存される?** `%LOCALAPPDATA%\stadv`（スキャンデータベース、すべての移動の監査
+記録）に保存され、プログラムフォルダー `%LOCALAPPDATA%\Programs\Storage Advisor` とは別です。
+アンインストールで削除されるのはプログラムフォルダーだけです。`STADV_HOME` でデータを別の
+ローカルフォルダーへ移せます。
 
 ## 開発クイックスタート
 

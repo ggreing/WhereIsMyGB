@@ -1,0 +1,137 @@
+r"""Smoke-test a built ``StorageAdvisor.exe`` headless (ADR-0010, DESIGN §12).
+
+Usage::
+
+    python packaging/smoke_gui_exe.py dist/pyinstaller/StorageAdvisor/StorageAdvisor.exe
+
+Runs ``StorageAdvisor.exe --smoke --smoke-out <tmp>/smoke.json`` with
+``QT_QPA_PLATFORM=offscreen``, ``STADV_HOME`` in a fresh temporary folder and
+``STADV_LANG=en``. In smoke mode the window is built over a backend that offers no folder
+suggestions and opens no scan database, so nothing on disk is listed, scanned or written.
+The JSON line must say:
+
+* ``smoke: ok``, the expected version, ``frozen: true``, platform ``offscreen``;
+* the Qt and PySide6 versions pinned in ``pyproject.toml`` (extra ``gui``);
+* the window icon was loaded from the bundled ``.ico`` with the 16-256 px frames;
+* all three documents of the About page (notices, LGPL-3.0, licence) are bundled files.
+
+When ``stadv.exe`` sits next to it (the installer bundle), ``stadv.exe --version`` must
+print the same version.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+ICON_SIZES = (16, 24, 32, 48, 256)
+DOCUMENTS = ("lgpl", "license", "notices")
+
+
+def source_version() -> str:
+    about = (ROOT / "src" / "storage_advisor" / "__about__.py").read_text(encoding="utf-8")
+    match = re.search(r'^__version__ = "([^"]+)"$', about, re.MULTILINE)
+    if match is None:
+        raise SystemExit("cannot read __version__ from __about__.py")
+    return match.group(1)
+
+
+def pinned_qt_version() -> str:
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'"PySide6-Essentials==([^"]+)"', text)
+    if match is None:
+        raise SystemExit("cannot find the PySide6-Essentials pin in pyproject.toml")
+    return match.group(1)
+
+
+def check_info(info: dict[str, Any], version: str, qt: str) -> list[str]:
+    """Problems in the ``--smoke`` JSON of a frozen build (pure; unit-tested)."""
+    problems: list[str] = []
+    expect = {
+        "smoke": "ok",
+        "version": version,
+        "frozen": True,
+        "platform": "offscreen",
+        "pyside": qt,
+        "window_title": "Storage Advisor",
+        "icon_file": True,
+    }
+    for key, want in expect.items():
+        if info.get(key) != want:
+            problems.append(f"{key}={info.get(key)!r}, expected {want!r}")
+    if not str(info.get("qt", "")).startswith(qt.rsplit(".", 1)[0]):
+        problems.append(f"qt={info.get('qt')!r}, expected {qt}")
+    sizes = set(info.get("icon_sizes") or [])
+    if not set(ICON_SIZES) <= sizes:
+        problems.append(f"icon sizes {sorted(sizes)} lack {sorted(set(ICON_SIZES) - sizes)}")
+    found = sorted(info.get("documents_found") or [])
+    if found != sorted(DOCUMENTS):
+        problems.append(f"bundled documents found {found}, expected {sorted(DOCUMENTS)}")
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("exe", type=Path, help="path to StorageAdvisor.exe")
+    parser.add_argument("--version", default=None, help="expected version (default: source)")
+    parser.add_argument("--timeout", type=int, default=120)
+    args = parser.parse_args(argv)
+    version = args.version or source_version()
+    exe: Path = args.exe.resolve()
+    if not exe.is_file():
+        print(f"FAIL: {exe} not found", file=sys.stderr)
+        return 1
+
+    problems: list[str] = []
+    home = tempfile.mkdtemp(prefix="stadv-gui-smoke-")
+    out = Path(home) / "smoke.json"
+    env = dict(os.environ, STADV_HOME=home, STADV_LANG="en", QT_QPA_PLATFORM="offscreen")
+    env.pop("STADV_TEST_RECYCLE", None)
+    try:
+        proc = subprocess.run(  # noqa: S603 (fixed argument list, no shell)
+            [str(exe), "--smoke", "--smoke-out", str(out)],
+            env=env,
+            capture_output=True,
+            timeout=args.timeout,
+            check=False,
+        )
+        print(f"$ {exe.name} --smoke  -> exit {proc.returncode}")
+        if proc.returncode != 0:
+            problems.append(f"--smoke exited {proc.returncode}")
+        if not out.is_file():
+            problems.append("--smoke wrote no JSON")
+        else:
+            line = out.read_text(encoding="utf-8").strip()
+            print(f"    {line}")
+            problems += check_info(json.loads(line), version, pinned_qt_version())
+
+        cli = exe.with_name("stadv.exe")
+        if cli.is_file():
+            res = subprocess.run(  # noqa: S603
+                [str(cli), "--version"], env=env, capture_output=True, timeout=60, check=False
+            )
+            text = res.stdout.decode("utf-8", "replace").strip()
+            print(f"$ stadv.exe --version  -> exit {res.returncode}: {text}")
+            if res.returncode != 0 or text != f"stadv {version}":
+                problems.append(f"stadv.exe --version: exit {res.returncode}, {text!r}")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+
+    for p in problems:
+        print(f"FAIL: {p}", file=sys.stderr)
+    if not problems:
+        print(f"OK: GUI smoke test passed for Storage Advisor {version}")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

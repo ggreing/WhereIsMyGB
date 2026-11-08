@@ -676,3 +676,77 @@ def test_real_confirm_dialog_enter_cancels(qapp: QApplication) -> None:
     QTimer.singleShot(0, press_enter)
     assert MainWindow.ask_confirm(w, content) is False  # the real modal exec, Enter = Cancel
     w.close()
+
+
+# --- app icon and --smoke (installer build check, ADR-0010) --------------------------------------
+
+
+def test_app_icon_is_the_bundled_ico_with_a_drawn_fallback(
+    qapp: QApplication, tmp_path: Any
+) -> None:
+    sizes = {s.width() for s in gui_app.app_icon().availableSizes()}
+    assert gui_app.ICON_FILE.is_file() and {16, 24, 32, 48, 256} <= sizes
+    assert not gui_app.app_icon(tmp_path / "missing.ico").isNull()
+    broken = tmp_path / "broken.ico"
+    broken.write_bytes(b"not an icon")
+    assert not gui_app.app_icon(broken).isNull()  # the drawn stand-in
+
+
+def test_smoke_mode_never_looks_at_folders_or_the_scan_db(
+    qapp: QApplication, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    import json
+
+    from storage_advisor import __version__
+    from storage_advisor.gui import backend as gui_backend
+
+    def touched(*args: object, **kwargs: object) -> Any:
+        raise AssertionError("smoke mode touched the disk")
+
+    monkeypatch.setattr(gui_backend, "suggest_folders", touched)
+    monkeypatch.setattr(gui_backend, "open_scan_db", touched)
+    monkeypatch.setattr(gui_backend, "run_scan", touched)
+    monkeypatch.setattr(gui_app, "_set_app_id", touched)  # the smoke path returns earlier
+    out = tmp_path / "smoke.json"
+    assert gui_app.main(["--lang", "en", "--smoke-out", str(out)]) == 0
+    info = json.loads(out.read_text(encoding="utf-8"))
+    assert info["smoke"] == "ok" and info["version"] == __version__
+    assert info["frozen"] is False and info["window_title"] == "Storage Advisor"
+    assert info["icon_file"] is True and {16, 256} <= set(info["icon_sizes"])
+    assert info["qt"] and info["pyside"] and info["platform"]
+    assert sorted(info["documents"]) == ["lgpl", "license", "notices"]
+    assert info["documents_found"] == []  # not frozen: tag-pinned URLs
+    assert all(v.startswith("https://") for v in info["documents"].values())
+
+    assert gui_app.main(["--smoke"]) == 0  # to stdout
+    assert json.loads(capsys.readouterr().out)["smoke"] == "ok"
+
+
+def test_smoke_reports_bundled_documents_when_frozen(
+    qapp: QApplication, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import sys
+
+    internal = tmp_path / "_internal"
+    for rel in ("LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/LGPL-3.0.txt"):
+        (internal / rel).parent.mkdir(parents=True, exist_ok=True)
+        (internal / rel).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "StorageAdvisor.exe"))
+    out = tmp_path / "smoke.json"
+    assert gui_app.smoke("ko", str(out)) == 0
+    info = json.loads(out.read_text(encoding="utf-8"))
+    assert info["frozen"] is True
+    assert info["documents_found"] == ["lgpl", "license", "notices"]
+
+
+def test_smoke_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("STADV_GUI_SMOKE", raising=False)
+    assert gui_app._smoke_args([]) == (False, None)
+    assert gui_app._smoke_args(["--smoke"]) == (True, None)
+    assert gui_app._smoke_args(["--smoke-out", "a.json"]) == (True, "a.json")
+    assert gui_app._smoke_args(["--smoke-out=b.json"]) == (True, "b.json")
+    assert gui_app._smoke_args(["--smoke-out"]) == (False, None)
+    monkeypatch.setenv("STADV_GUI_SMOKE", "1")
+    assert gui_app._smoke_args([]) == (True, None)

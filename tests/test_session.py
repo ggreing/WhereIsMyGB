@@ -467,9 +467,9 @@ def test_stadv_gui_without_the_gui_package(
     assert result.exit_code == 1 and 'pip install "storage-advisor[gui]"' in result.output
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     result = CliRunner().invoke(app, ["gui", "--lang", "ko"])
-    assert result.exit_code == 1 and "stadv-gui.exe" in result.output
+    assert result.exit_code == 1 and "StorageAdvisor.exe" in result.output
     result = CliRunner().invoke(app, ["gui", "--lang", "xx"])
-    assert result.exit_code == 1 and "stadv-gui.exe" in result.output
+    assert result.exit_code == 1 and "StorageAdvisor.exe" in result.output
     monkeypatch.setattr(builtins, "__import__", real_import)
     assert "Start menu" in gui_app.unavailable_text("en", frozen=True)
     assert "pip install" in gui_app.unavailable_text("en", frozen=False)

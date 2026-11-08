@@ -3,11 +3,11 @@
 # Storage Advisor
 
 > **상태: v0.0.1 프리뷰 (서명 없음).** Windows에서 스캔, 규칙 판정, 실행 계획, 휴지통 전용
-> 정리, 기록, `doctor`가 동작한다. 프리뷰는 Python 패키지와 **서명되지 않은** Windows exe로
-> 배포한다([설치](#설치), [FAQ](#faq) 참고). 서명된 빌드는 v0.1.0을 목표로 한다.
-> `--execute`를 붙이기 전에 `clean` 미리보기를 꼭 확인할 것.
+> 정리, 기록, `doctor`가 데스크톱 창과 명령줄 모두에서 동작한다. 프리뷰는 **서명되지 않은**
+> Windows 설치 프로그램, 명령줄 zip, Python 패키지로 배포한다([설치](#설치), [FAQ](#faq) 참고).
+> 서명된 빌드는 v0.1.0을 목표로 한다. `--execute`를 붙이기 전에 `clean` 미리보기를 꼭 확인할 것.
 
-Storage Advisor는 Windows 우선 오픈소스 CLI 도구다. 로컬 디스크를 스캔해서 "무엇이 큰가"를 넘어
+Storage Advisor는 Windows 우선 오픈소스 데스크톱 앱이자 CLI 도구다. 로컬 디스크를 스캔해서 "무엇이 큰가"를 넘어
 "**이걸 지워도 되는가, 왜 그런가**"를 설명한다.
 
 ## 앞으로 할 일
@@ -53,11 +53,36 @@ Storage Advisor는 Windows 우선 오픈소스 CLI 도구다. 로컬 디스크�
 요구 사항: Windows 10 22H2 이상, x64(정리는 Windows 전용, 스캔과 보고서는 Linux·macOS에서도
 동작).
 
+### Windows 앱 (권장)
+
+1. [릴리스 페이지](https://github.com/ggreing/storage-advisor/releases)에서
+   `StorageAdvisor-0.0.1-setup-x64.exe`를 내려받는다(*릴리스 후*).
+2. 실행한다. **관리자 권한이 필요 없다.** 현재 사용자에게만
+   `%LOCALAPPDATA%\Programs\Storage Advisor`로 설치하고 시작 메뉴에 Storage Advisor를 추가한다.
+   바탕 화면 아이콘과 `stadv` 명령의 PATH 추가는 선택 사항이다(기본은 체크 해제).
+3. 설치가 끝나면 Storage Advisor가 열린다. 폴더를 고르고, 스캔하고, 목록을 검토한 뒤 체크한
+   항목을 휴지통으로 옮긴다.
+
+프리뷰는 **코드 서명이 없다**. SmartScreen이 "Windows의 PC 보호"를 띄우면 아래처럼 파일을
+검증한 뒤 **추가 정보** → **실행**을 누른다. 스마트 앱 컨트롤 강제 모드에서는 서명되지 않은
+프로그램이 막힌다. [FAQ](#faq)를 참고한다.
+
+**제거:** 설정 > 앱 > 설치된 앱 > Storage Advisor > 제거. 프로그램만 지운다. 스캔 데이터와
+정리 기록(`%LOCALAPPDATA%\stadv`)은 남으므로 필요 없으면 그 폴더를 직접 지운다. 이미 휴지통에
+있는 항목도 그대로 남는다. **업그레이드:** 새 버전 설치 프로그램을 실행하면 된다. 실행 중인
+Storage Advisor는 먼저 닫는다.
+
+### 명령줄과 Python 패키지 (고급)
+
+설치 프로그램에는 명령줄 도구 `stadv.exe`도 들어 있다("stadv 명령을 PATH에 추가"를 체크하거나
+설치 폴더에서 실행). 설치 프로그램 없이 쓰려면:
+
 **Python 패키지** (Python 3.12 이상, *릴리스 후*):
 
 ```console
-uv tool install storage-advisor        # 또는: pipx install storage-advisor
+uv tool install storage-advisor        # 명령줄만; 또는: pipx install storage-advisor
 stadv --version
+pip install "storage-advisor[gui]"     # 창(Qt/PySide6) 포함; stadv-gui로 실행
 ```
 
 v0.0.x 프리뷰는 PyPI가 아니라 TestPyPI에 먼저 올린다. PyPI에 올라가기 전까지는 해당
@@ -68,20 +93,22 @@ v0.0.x 프리뷰는 PyPI가 아니라 TestPyPI에 먼저 올린다. PyPI에 올�
 uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.0.1/storage_advisor-0.0.1-py3-none-any.whl
 ```
 
-**Windows exe** (Python 불필요, *릴리스 후*): [릴리스 페이지](https://github.com/ggreing/storage-advisor/releases)에서
-`stadv-0.0.1-win-x64.zip`과 `SHA256SUMS`를 내려받아 아래처럼 검증한 뒤, 원하는 폴더에 압축을
-풀고 그 폴더의 터미널에서 `.\stadv.exe`를 실행한다. `stadv.exe`는 `_internal` 폴더와 같은
-위치에 둬야 한다. v0.0.x 프리뷰의 exe는 **코드 서명이 없다**. [FAQ](#faq)를 참고한다.
+**명령줄 zip** (Python 불필요, *릴리스 후*): `stadv-0.0.1-win-x64.zip`을 내려받아 아래처럼
+검증한 뒤, 원하는 폴더에 압축을 풀고 그 폴더의 터미널에서 `.\stadv.exe`를 실행한다.
+`stadv.exe`는 `_internal` 폴더와 같은 위치에 둬야 한다. 이 zip에는 창과 Qt가 없다.
 
-**내려받은 파일 검증.** 모든 릴리스에는 `SHA256SUMS` 파일과 GitHub 빌드 출처 증명(이 저장소의
-릴리스 워크플로가 빌드했다는 attestation)이 있다:
+### 내려받은 파일 검증
+
+모든 릴리스에는 `SHA256SUMS` 파일과 GitHub 빌드 출처 증명(이 저장소의 릴리스 워크플로가
+빌드했다는 attestation)이 있다:
 
 ```console
 # PowerShell: SHA256SUMS에서 해당 파일의 줄과 비교
-Get-FileHash .\stadv-0.0.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\StorageAdvisor-0.0.1-setup-x64.exe -Algorithm SHA256
 # Linux / macOS / Git Bash
 sha256sum -c SHA256SUMS --ignore-missing
 # GitHub CLI: 서명과, 이 저장소에서 빌드됐는지 확인
+gh attestation verify StorageAdvisor-0.0.1-setup-x64.exe --repo ggreing/storage-advisor
 gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
 ```
 
@@ -111,18 +138,23 @@ uv run stadv doctor                 # 읽기 전용 진단, 버그 보고용은 
 
 ## FAQ
 
-**SmartScreen이 "Windows의 PC 보호" 경고를 띄운다.** v0.0.x exe는 아직 코드 서명이 없어서
-SmartScreen이 알아보지 못한다. 위처럼 내려받은 파일을 검증했다면 **추가 정보**를 누른 뒤
+**SmartScreen이 "Windows의 PC 보호" 경고를 띄운다.** v0.0.x 설치 프로그램과 exe는 아직 코드
+서명이 없어서 SmartScreen이 알아보지 못한다. 위처럼 내려받은 파일을 검증했다면 **추가 정보**를 누른 뒤
 **실행**을 누르면 된다. 서명된 빌드는 v0.1.0을 목표로 한다.
 
-**스마트 앱 컨트롤(Smart App Control)이 exe를 막는다.** 강제 모드에서는 서명되지 않은
+**스마트 앱 컨트롤(Smart App Control)이 설치 프로그램이나 exe를 막는다.** 강제 모드에서는 서명되지 않은
 프로그램을 막으며 예외로 허용할 방법이 없다. 대신 Python 패키지를 쓴다(`uv tool install
 storage-advisor` 또는 `pipx install storage-advisor`, 프리뷰가 TestPyPI에만 있는 동안은 릴리스
 wheel). 사용자의 Python에서 실행되며 기능은 같다.
 
 **exe가 파일 하나가 아니라 폴더인 이유는?** 단일 파일 exe는 실행할 때마다 `%TEMP%`에 압축을
-풀어서 느리고 백신 오탐이 잦다. onedir zip은 빨리 시작하고, 포함한 모든 구성 요소의 라이선스
-전문을 담고 있다([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 참고).
+풀어서 느리고 백신 오탐이 잦다. onedir 구성은 빨리 시작하고, 포함한 모든 구성 요소의 라이선스
+전문을 담고 있다([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 참고). 앱에서는 Qt
+라이브러리(LGPL-3.0)도 교체할 수 있는 별도 파일로 남는다.
+
+**데이터는 어디에 저장되나?** `%LOCALAPPDATA%\stadv`(스캔 데이터베이스, 모든 이동의 감사
+기록)에 저장되며, 프로그램 폴더 `%LOCALAPPDATA%\Programs\Storage Advisor`와 따로 있다. 제거하면
+프로그램 폴더만 지운다. `STADV_HOME`으로 데이터를 다른 로컬 폴더로 옮길 수 있다.
 
 ## 개발 빠른 시작
 

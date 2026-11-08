@@ -96,3 +96,54 @@ jobs:
           VIRTUAL_ENV="$RUNNER_TEMP/wheel-venv" uv pip install dist/*.whl
           "$RUNNER_TEMP/wheel-venv/bin/stadv" --version
           "$RUNNER_TEMP/wheel-venv/bin/stadv" --help
+
+  installer:
+    # The Windows installer on every push: the GUI onedir (storage-advisor.spec) builds,
+    # passes check_exe.py (windowed exe + icon, no Qt in stadv.exe, trimmed Qt as separate
+    # files, licence texts), starts headless (StorageAdvisor.exe --smoke), and the Inno Setup
+    # script compiles. This uses the Inno Setup 6 preinstalled on the runner image to stay
+    # cheap; release.yml compiles release installers with a pinned, hash-checked build.
+    # The installer is never run here.
+    name: Installer (GUI bundle + Inno Setup compile)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # python.org build: its LICENSE.txt must go into the bundle (check_exe.py).
+      - name: Set up Python 3.13 (python.org build)
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.6"
+          enable-cache: true
+
+      - name: Install build dependencies and the GUI extra (locked)
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
+          UV_PYTHON_DOWNLOADS: never
+        run: uv sync --locked --no-dev --group build --extra gui
+
+      - name: Build, check, smoke test, compile (runner's Inno Setup 6)
+        run: uv run --no-sync python packaging/build_installer.py
+
+      - name: Upload the unsigned test installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-ci
+          path: dist/StorageAdvisor-*-setup-x64.exe
+          if-no-files-found: error
+          retention-days: 7

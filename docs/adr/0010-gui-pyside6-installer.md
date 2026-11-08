@@ -44,11 +44,11 @@
   - `THIRD_PARTY_NOTICES.md`의 고지와 정확한 버전, Qt·PySide6 소스를 받는 곳.
 - About 화면에도 같은 고지를 보여 준다. Storage Advisor 자체는 MIT이며 역설계를 금지하는 조항이 없다.
 
-**설치 프로그램** (별도 작업으로 구현)
+**설치 프로그램** (2026-11-08 구현, DESIGN §12 "Windows 설치 프로그램")
 - **Inno Setup**으로 사용자별 설치를 한다. `PrivilegesRequired=lowest`이고 설치 위치는 `%LOCALAPPDATA%\Programs\Storage Advisor`다.
   - 관리자 권한을 요구하지 않고 HKLM에도 쓰지 않는다(ADR-0007). 쓰는 것은 HKCU의 제거 항목과 시작 메뉴 바로 가기뿐이다.
   - 제거할 때는 프로그램 폴더만 지운다. 데이터 폴더는 §9.2 계약대로 남긴다.
-- 실행 파일은 두 개다. 하나는 콘솔 없는 창 모드 `stadv-gui.exe`(진입 함수 `storage_advisor.gui.app:main`), 다른 하나는 지금의 콘솔 `stadv.exe`다.
+- 실행 파일은 두 개다. 하나는 콘솔 없는 창 모드 `StorageAdvisor.exe`(진입 함수 `storage_advisor.gui.app:main`), 다른 하나는 지금의 콘솔 `stadv.exe`다. 둘은 한 onedir 폴더에서 `_internal/`을 함께 쓰고, `stadv.exe`의 모듈 아카이브에는 Qt가 없다(빌드 검사로 확인). 독립 콘솔 zip은 Qt 없이 따로 빌드한다.
 - 빌드할 때 쓰지 않는 Qt 구성 요소(Designer, QML/Quick, 개발 도구, `opengl32sw.dll`, 불필요한 플러그인과 번역)는 뺀다.
 - 서명 일정은 ADR-0008을 따른다. 서명 전에는 SmartScreen 경고가 뜬다.
 
@@ -56,8 +56,8 @@
 
 - (+) 더블클릭으로 시작해 터미널 없이 폴더 선택 → 스캔 → 검토 → 확인 → 휴지통 이동까지 할 수 있다. 게이트와 판정은 CLI와 똑같은 코드를 탄다.
 - (+) presenter를 Qt와 분리했으므로, 체크 가능 여부·기본 선택·그룹 선택 규칙을 화면 없이 단위 테스트할 수 있다.
-- (−) **크기**: PySide6-Essentials 6.12.0 win_amd64 wheel이 약 82 MB이고 shiboken6이 약 1.3 MB다. venv에 풀면 약 214 MB다. 위의 구성 요소를 빼도 설치 크기는 수십 MB로 예상된다(실측은 설치 프로그램 작업에서 한다). CLI만 쓰는 pip 사용자는 영향을 받지 않는다.
+- (−) **크기**: PySide6-Essentials 6.12.0 win_amd64 wheel이 약 82 MB이고 shiboken6이 약 1.3 MB다. venv에 풀면 약 214 MB다. QtCore/QtGui/QtWidgets와 플러그인 세 개만 남기면 설치 폴더(onedir, `stadv.exe` 포함)는 실측 75.9 MiB다(콘솔 zip의 폴더는 약 29 MB). 설치 프로그램은 같은 파일의 LZMA2 압축 크기로 보아 약 23–25 MB다(ISCC 실측은 CI). CLI만 쓰는 pip 사용자는 영향을 받지 않는다.
 - (−) Qt 보안 공지를 따라가야 한다. 버전을 정확히 고정했으므로 업그레이드는 수동이다.
 - (−) LGPL 의무가 생긴다. 고지를 유지하고 교체 가능성을 지켜야 하므로 onefile로 배포할 수 없다.
 - (−) GUI는 바뀐 항목을 하나씩 다시 확인하지 않고 건너뛴다. 다시 스캔하면 포함된다. 진행 중인 이동은 취소할 수 없다(항목 사이 취소는 후속 과제).
-- 후속 과제: 복원(restore) GUI(DESIGN §7.3의 `restore`와 함께), 항목 사이 이동 취소, 설치 프로그램과 CI.
+- 후속 과제: 복원(restore) GUI(DESIGN §7.3의 `restore`와 함께), 항목 사이 이동 취소, 설치 프로그램 코드 서명(ADR-0008 일정).

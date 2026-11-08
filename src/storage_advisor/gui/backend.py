@@ -79,6 +79,7 @@ __all__ = [
     "CleanStatus",
     "ExecutionReport",
     "ResultsData",
+    "SmokeBackend",
     "Suggestion",
     "SystemBackend",
     "document_location",
@@ -507,6 +508,18 @@ class SystemBackend:
 
     def diagnostics(self) -> DoctorReport:
         return run_doctor(self._probes_factory(), lang=self.lang)
+
+
+class SmokeBackend(SystemBackend):
+    """The real backend for ``stadv-gui --smoke`` (build check of the frozen exe), minus
+    the parts that look at the disk on start-up: no folder suggestions (no ``isdir`` of
+    the user's folders) and no previous scan (``scan.db`` is not opened)."""
+
+    def suggestions(self) -> list[Suggestion]:
+        return []
+
+    def latest_scan(self) -> ScanRow | None:
+        return None
 
 
 def _require_scan(db_path: Path, uids: set[str]) -> None:

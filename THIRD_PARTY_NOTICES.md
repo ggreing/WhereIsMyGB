@@ -4,9 +4,12 @@ Storage Advisor (`storage-advisor`, command `stadv`) is MIT-licensed (see [LICEN
 It depends on the open-source components below. The **Python package** (wheel/sdist on
 PyPI) contains only Storage Advisor's own code; pip/uv installs these dependencies
 separately under their own licences. The **Windows exe** (`stadv-<version>-win-x64.zip`,
-built with PyInstaller) bundles all of them, plus the CPython runtime.
+built with PyInstaller) bundles all of them, plus the CPython runtime. The **Windows
+installer** (`StorageAdvisor-<version>-setup-x64.exe`) installs the same components plus
+the desktop window's Qt/PySide6 libraries (see "Desktop GUI" below).
 
-In the exe zip, the full licence texts are in `_internal/`:
+In the exe zip and in the install folder (`%LOCALAPPDATA%\Programs\Storage Advisor`), the
+full licence texts are in `_internal/`:
 
 - `_internal/<name>-<version>.dist-info/` (`licenses/`, `LICENSE*`) for each Python
   distribution below,
@@ -74,17 +77,18 @@ The full text is in PyInstaller's
 [COPYING.txt](https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt).
 Storage Advisor does not modify PyInstaller or its bootloader.
 
-## Optional desktop GUI (extra `gui`, ADR-0010)
+## Desktop GUI: Windows installer and extra `gui` (ADR-0010)
 
-The window (`stadv-gui`) uses Qt through PySide6. These components are installed only with
-`pip install "storage-advisor[gui]"` (and by the planned Windows installer); the plain
-`storage-advisor` package and the console exe do not contain or load them.
+The window (`StorageAdvisor.exe`, or `stadv-gui` from pip) uses Qt through PySide6. These
+components are bundled in the Windows installer and installed by
+`pip install "storage-advisor[gui]"`; the plain `storage-advisor` package and the console
+exe zip do not contain or load them. The installer's `stadv.exe` does not load them either.
 
 | Component | Version | Licence (as used by Storage Advisor) | Project / source |
 |---|---|---|---|
 | PySide6-Essentials (Qt for Python bindings) | 6.12.0 | LGPL-3.0-only (offered as LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only) | https://doc.qt.io/qtforpython-6/ , source: https://code.qt.io/cgit/pyside/pyside-setup.git/ (tag `v6.12.0`) |
 | shiboken6 (binding runtime) | 6.12.0 | LGPL-3.0-only (same choice as PySide6) | same repository as PySide6 |
-| Qt 6 libraries shipped inside the PySide6-Essentials wheel (`Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll`, platform and style plugins, ...) | 6.12.0 | LGPL-3.0-only | https://www.qt.io , source: https://download.qt.io/official_releases/qt/6.12/ |
+| Qt 6 libraries shipped inside the PySide6-Essentials wheel; the installer keeps `Qt6Core.dll`, `Qt6Gui.dll`, `Qt6Widgets.dll` and the plugins `platforms/qwindows.dll`, `platforms/qoffscreen.dll`, `imageformats/qico.dll` | 6.12.0 | LGPL-3.0-only | https://www.qt.io , source: https://download.qt.io/official_releases/qt/6.12/ |
 | Third-party code inside Qt (e.g. zlib, libpng, libjpeg, FreeType, HarfBuzz, PCRE2, double-conversion, md4c) | as shipped in Qt 6.12.0 | their own permissive licences (zlib, MIT, BSD, FTL, ...) | listed in "Licenses Used in Qt": https://doc.qt.io/qt-6/licenses-used-in-qt.html |
 | Microsoft Visual C++ runtime DLLs shipped inside the PySide6 wheel (`msvcp140*.dll`, `concrt140.dll`) | as shipped | Microsoft Distributable Code | redistributed as part of the PySide6 wheel |
 
@@ -93,22 +97,50 @@ How the LGPL-3.0 is met:
 - Storage Advisor only **links dynamically** to unmodified Qt, PySide6 and shiboken6. In
   the Python package they are separate distributions that pip installs and that you can
   replace with any compatible build.
-- The Windows installer will ship them as **separate files** in a PyInstaller onedir
-  layout (never onefile, never statically linked). You can therefore replace the Qt DLLs
-  and the PySide6/shiboken6 modules in the install folder with your own builds of the same
-  version.
+- The Windows installer ships them as **separate files** in a PyInstaller onedir layout
+  (never onefile, never statically linked), in the install folder
+  `%LOCALAPPDATA%\Programs\Storage Advisor\_internal\`:
+  - `PySide6\Qt6Core.dll`, `PySide6\Qt6Gui.dll`, `PySide6\Qt6Widgets.dll` (Qt 6.12.0),
+  - `PySide6\plugins\platforms\qwindows.dll`, `qoffscreen.dll`,
+    `PySide6\plugins\imageformats\qico.dll`,
+  - `PySide6\QtCore.pyd`, `QtGui.pyd`, `QtWidgets.pyd`, `PySide6\pyside6.abi3.dll`
+    (PySide6 6.12.0) and `shiboken6\Shiboken.pyd`, `shiboken6\shiboken6.abi3.dll`.
+
+  **Replacing them:** close Storage Advisor, then overwrite these files with your own
+  build of Qt 6.12 / PySide6 6.12 for 64-bit Windows built with MSVC (the same ABI as the
+  official wheels, e.g. from `pip download PySide6-Essentials==6.12.0` or built from the
+  sources above), keeping the file names and folders. Storage Advisor's Python code is in
+  the archive inside `StorageAdvisor.exe` and does not need to change; to relink against a
+  different PySide6 version, build the app from this repository with
+  `packaging/build_installer.py` (it takes the PySide6 version from `pyproject.toml`).
+  Other Qt components (QML, networking, OpenGL software rendering, translations, image
+  formats other than ICO) are left out of the installer because the window does not use
+  them.
 - The full texts of the GNU LGPL v3 and of the GNU GPL v3 it refers to are kept in
   [`packaging/licenses/LGPL-3.0.txt`](packaging/licenses/LGPL-3.0.txt) and
-  [`packaging/licenses/GPL-3.0.txt`](packaging/licenses/GPL-3.0.txt) and go into the
-  installer together with this file. (The PySide6 wheels themselves only carry a
-  commercial licence file in `licenses/`.) The window's "Diagnostics and about" page names
-  the Qt and PySide6 versions in use and links here.
+  [`packaging/licenses/GPL-3.0.txt`](packaging/licenses/GPL-3.0.txt) and are installed as
+  `_internal\licenses\LGPL-3.0.txt` and `GPL-3.0.txt`, next to this file
+  (`_internal\THIRD_PARTY_NOTICES.md`) and Storage Advisor's `_internal\LICENSE`. (The
+  PySide6 wheels themselves only carry a commercial licence file in `licenses/`; their
+  `.dist-info` metadata is installed too.) The window's "Diagnostics and about" page names
+  the Qt and PySide6 versions in use and opens these files.
 - The corresponding source code of these exact versions is available from the links
   above. Storage Advisor's own licence (MIT) does not restrict modification or reverse
   engineering for debugging such modifications.
 
+## Windows installer (Inno Setup)
+
+`StorageAdvisor-<version>-setup-x64.exe` and the uninstaller it installs
+(`unins000.exe`) are built with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7.4.
+Inno Setup is free software under its own licence ("Copyright (C) 1997-2026 Jordan
+Russell. All rights reserved. Portions Copyright (C) 2000-2026 Martijn Laan. All rights
+reserved."); redistributions in binary form must keep its copyright notice and web site
+addresses where they are, which the setup program does in its "About Setup" box. Storage
+Advisor does not modify Inno Setup. Full text:
+https://github.com/jrsoftware/issrc/blob/is-6_7_4/license.txt
+
 ## Development-only tools (not distributed)
 
 pytest, pytest-cov, pyfakefs, ruff, mypy, hypothesis, types-PyYAML, PyInstaller (build
-tool), pefile and their dependencies are used to develop, test and build Storage Advisor
+tool), pefile, the Inno Setup compiler and their dependencies are used to develop, test and build Storage Advisor
 and are not part of the wheel, the sdist or the exe.
