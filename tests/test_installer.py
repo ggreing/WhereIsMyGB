@@ -181,8 +181,10 @@ def test_installer_tool_pins_agree() -> None:
     assert "release/*.exe" in release  # and it is attached to the draft release
 
 
-def test_build_installer_helpers(tmp_path: Path) -> None:
+def test_build_installer_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     build = load("build_installer.py")
+    # Hermetic: a real portable ISCC under the repo's build/tools must not win the lookup.
+    monkeypatch.setattr(build, "ROOT", tmp_path / "repo")
     assert build.numeric_version("0.0.1") == "0.0.1.0"
     assert build.numeric_version("0.1.0rc1") == "0.1.0.0"
     with pytest.raises(ValueError, match="release version"):
@@ -194,7 +196,11 @@ def test_build_installer_helpers(tmp_path: Path) -> None:
     assert build.find_iscc(None, {"ISCC": str(iscc), "PATH": ""}) == iscc
     assert build.find_iscc(str(iscc), {"PATH": ""}) == iscc
     assert build.find_iscc(None, {"ProgramFiles(x86)": str(tmp_path), "PATH": ""}) == iscc
-    size, count = build.tree_size(tmp_path)
+    portable = tmp_path / "repo" / "build" / "tools" / "innosetup" / "ISCC.exe"
+    portable.parent.mkdir(parents=True)
+    portable.write_bytes(b"")
+    assert build.find_iscc(None, {"ProgramFiles(x86)": str(tmp_path), "PATH": ""}) == portable
+    size, count = build.tree_size(tmp_path / "Inno Setup 6")
     assert (size, count) == (0, 1)
 
 
