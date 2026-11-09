@@ -1,15 +1,20 @@
 """Qt smoke tests of the GUI with ``QT_QPA_PLATFORM=offscreen`` (DESIGN §10.5).
 
 The window runs over ``fixtures.gui.FakeBackend``: no scan, no Recycle Bin, no registry.
-Tasks run inline (``InlineRunner``) except in the one test of the real ``QThread``
-runner. Modal dialogs are replaced through the window's ``notify`` / ``ask_confirm``
-hooks, so nothing ever blocks. Skipped where PySide6 (or its Qt libraries) cannot be
-imported.
+Tasks run inline (``InlineRunner``) except in the few tests of the real ``QThread``
+runner (delivery, ``wait``, closing, ``finish_tasks``). Modal dialogs are replaced
+through the window's ``notify`` / ``ask_confirm`` hooks, so nothing ever blocks. The end
+of the session is tested by calling the native event filter with real ``MSG`` layouts
+(and one message posted to this thread's own queue), with a recording ``ShutdownBlock``
+and ``MoveMutex`` (no block reason or mutex is created). Skipped where PySide6 (or its Qt
+libraries) cannot be imported.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -20,7 +25,12 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
-from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
+from PySide6.QtCore import (  # noqa: E402
+    QAbstractNativeEventFilter,
+    QByteArray,
+    QCoreApplication,
+    Qt,
+)
 from PySide6.QtWidgets import QApplication, QDialogButtonBox  # noqa: E402
 
 from fixtures.gui import UID, FakeBackend, results_data  # noqa: E402
@@ -28,6 +38,11 @@ from storage_advisor.core.errors import LockBusyError, StadvError  # noqa: E402
 from storage_advisor.gui import app as gui_app  # noqa: E402
 from storage_advisor.gui.backend import CleanStatus  # noqa: E402
 from storage_advisor.gui.presenter import ConfirmContent  # noqa: E402
+from storage_advisor.gui.shutdown import (  # noqa: E402
+    MOVE_MUTEX_NAME,
+    MoveMutex,
+    ShutdownBlock,
+)
 from storage_advisor.gui.tasks import InlineRunner, ThreadRunner  # noqa: E402
 from storage_advisor.gui.window import ConfirmDialog, MainWindow, error_text  # noqa: E402
 from storage_advisor.trash.service import CleanRefusedError  # noqa: E402
@@ -372,6 +387,7 @@ def test_korean_window(qapp: QApplication) -> None:
 
 def test_error_text() -> None:
     assert error_text(StadvError("x", code="remote"), "en").startswith("Network")
+    assert error_text(StadvError("x", code="not_one_scan"), "ko").startswith("선택한 항목이")
     assert error_text(StadvError("bad\u0007 thing", code="other"), "en") == "bad? thing"
     assert error_text(OSError(5, "Access is denied"), "en") == "Access is denied"
     assert error_text(RuntimeError(), "en") == "RuntimeError"
@@ -437,10 +453,23 @@ def test_build_window_and_main(qapp: QApplication, monkeypatch: pytest.MonkeyPat
     shown: list[MainWindow] = []
 
     class FakeApp:
+        def __init__(self) -> None:
+            self.filters: list[tuple[str, Any]] = []
+
+        def installNativeEventFilter(self, f: Any) -> None:  # noqa: N802 - Qt's name
+            self.filters.append(("install", f))
+
+        def removeNativeEventFilter(self, f: Any) -> None:  # noqa: N802 - Qt's name
+            self.filters.append(("remove", f))
+
         def exec(self) -> int:
             return 0
 
-    monkeypatch.setattr(gui_app, "create_app", lambda argv: FakeApp())
+        def processEvents(self) -> None:  # noqa: N802 - Qt's name
+            pass
+
+    fake_app = FakeApp()
+    monkeypatch.setattr(gui_app, "create_app", lambda argv: fake_app)
 
     def fake_build(lang: str, backend: Any = None) -> Any:
         win = MainWindow(FakeBackend(lang=lang), runner=InlineRunner())
@@ -450,6 +479,11 @@ def test_build_window_and_main(qapp: QApplication, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(gui_app, "build_window", fake_build)
     assert gui_app.main(["--lang", "ko"]) == 0
     assert shown[0].lang == "ko" and shown[0].isVisible()
+    # the session-end filter is installed for the whole run, removed after finish_tasks
+    assert [k for k, _f in fake_app.filters] == ["install", "remove"]
+    assert fake_app.filters[0][1] is fake_app.filters[1][1]
+    assert isinstance(fake_app.filters[0][1], QAbstractNativeEventFilter)
+    assert shown[0].closing  # finish_tasks ran after the event loop (nothing was running)
     shown[0].close()
 
 
@@ -750,3 +784,301 @@ def test_smoke_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
     assert gui_app._smoke_args(["--smoke-out"]) == (False, None)
     monkeypatch.setenv("STADV_GUI_SMOKE", "1")
     assert gui_app._smoke_args([]) == (True, None)
+
+
+# --- review fixes 2: session end, thread quit, scan errors -------------------------------------
+
+
+def _msg(message: int) -> Any:
+    """A real Win32 ``MSG`` layout (only ``hwnd`` and ``message`` are read)."""
+    import ctypes
+
+    class Msg(ctypes.Structure):
+        _fields_ = (
+            ("hwnd", ctypes.c_void_p),
+            ("message", ctypes.c_uint32),
+            ("wParam", ctypes.c_size_t),
+            ("lParam", ctypes.c_ssize_t),
+        )
+
+    return Msg(None, message, 0, 0)
+
+
+def test_session_end_filter_refuses_only_while_moving(win: MainWindow) -> None:
+    """WM_QUERYENDSESSION is consumed (answer 0 = do not end the session) only while
+    items move; Qt sees it at any other time, and other messages are never consumed."""
+    import ctypes
+
+    from storage_advisor.gui.shutdown import NATIVE_WINDOW_MESSAGE, WM_QUERYENDSESSION
+
+    f = gui_app.session_end_filter(win)
+    query = _msg(WM_QUERYENDSESSION)
+    other = _msg(0x0010)  # WM_CLOSE
+    ptr = ctypes.addressof
+    for busy in (None, "scan", "load", "history", "diagnostics"):
+        win.busy = busy
+        assert not win.blocks_session_end
+        assert f.nativeEventFilter(NATIVE_WINDOW_MESSAGE, ptr(query)) == (False, 0)
+    win.busy = "execute"
+    assert win.blocks_session_end
+    assert f.nativeEventFilter(NATIVE_WINDOW_MESSAGE, ptr(query)) == (True, 0)
+    assert f.nativeEventFilter(QByteArray(NATIVE_WINDOW_MESSAGE), ptr(query)) == (True, 0)
+    assert f.nativeEventFilter(NATIVE_WINDOW_MESSAGE, ptr(other)) == (False, 0)
+    assert f.nativeEventFilter(b"xcb_generic_event_t", ptr(query)) == (False, 0)
+    assert f.nativeEventFilter(NATIVE_WINDOW_MESSAGE, 0) == (False, 0)
+    win.busy = None
+
+
+def test_native_filter_never_breaks_message_handling() -> None:
+    def boom(_t: bytes, _m: int) -> bool:
+        raise ValueError("bad pointer")
+
+    assert gui_app.native_filter(boom).nativeEventFilter(b"windows_generic_MSG", 1) == (False, 0)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 message queue")
+def test_native_filter_consumes_a_real_message(qapp: QApplication) -> None:
+    """End to end through Qt's own native-event path: a message posted to this thread's
+    queue reaches the filter as ``windows_generic_MSG`` with a ``MSG`` pointer, and the
+    ``(True, 0)`` answer is accepted."""
+    import ctypes
+
+    from storage_advisor.gui.shutdown import NATIVE_WINDOW_MESSAGE, message_id
+
+    wm_app_test = 0x8000 + 0x1D7  # WM_APP range: private to this process
+    seen: list[tuple[bytes, int]] = []
+
+    def consume(event_type: bytes, message: int) -> bool:
+        if message and message_id(message) == wm_app_test:
+            seen.append((event_type, message_id(message)))
+            return True
+        return False
+
+    f = gui_app.native_filter(consume)
+    qapp.installNativeEventFilter(f)
+    try:
+        thread = ctypes.WinDLL("kernel32").GetCurrentThreadId()
+        assert ctypes.WinDLL("user32").PostThreadMessageW(thread, wm_app_test, 0, 0)
+        assert pump(lambda: bool(seen), timeout=5)
+    finally:
+        qapp.removeNativeEventFilter(f)
+    assert seen == [(NATIVE_WINDOW_MESSAGE, wm_app_test)]
+
+
+class _Block:
+    """A recording ``ShutdownBlock`` and ``MoveMutex`` (no user32, no kernel32)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.block = ShutdownBlock(
+            lambda hwnd, reason: self.calls.append(("create", hwnd, reason)) or 1,
+            lambda hwnd: self.calls.append(("destroy", hwnd)) or 1,
+        )
+        self.mutex = MoveMutex(
+            lambda name: self.calls.append(("mutex", name)) or 99,
+            lambda handle: self.calls.append(("close", handle)) or 1,
+        )
+
+
+def _blocked_window(backend: FakeBackend, block: _Block) -> MainWindow:
+    w = MainWindow(
+        backend, runner=InlineRunner(), shutdown_block=block.block, move_mutex=block.mutex
+    )
+    w.messages = []  # type: ignore[attr-defined]
+    w.notify = lambda level, text: w.messages.append((level, text))  # type: ignore[attr-defined,method-assign]
+    return w
+
+
+def test_move_registers_a_shutdown_block_reason_while_it_runs(qapp: QApplication) -> None:
+    from storage_advisor.trash.model import ItemResult, Outcome
+
+    block = _Block()
+    during: list[bool] = []
+
+    def recycled(it: Any) -> ItemResult:
+        during.append(block.block.active and block.mutex.active)
+        return ItemResult(it, Outcome.RECYCLED, recycle_path="C:\\$Recycle.Bin\\S-1\\$R1")
+
+    backend = FakeBackend(outcomes={f"{UID[:6]}:1": recycled})
+    w = _blocked_window(backend, block)
+    w.show_results(results_data())
+    w.ask_confirm = lambda c: True  # type: ignore[method-assign]
+    w.request_move()
+    hwnd = int(w.winId())
+    reason = "Storage Advisor is moving items to the Recycle Bin. Wait until it finishes."
+    assert during == [True]
+    assert block.calls == [
+        ("create", hwnd, reason),
+        ("mutex", MOVE_MUTEX_NAME),
+        ("destroy", hwnd),
+        ("close", 99),
+    ]
+    assert not block.block.active and not block.mutex.active and w.busy is None
+    # a refused run (and any failed one) removes both too
+    block.calls.clear()
+    w.backend.refuse = CleanRefusedError("elevated", code="elevated")  # type: ignore[attr-defined]
+    w.request_move()
+    assert [c[0] for c in block.calls] == ["create", "mutex", "destroy", "close"]
+    block.calls.clear()
+    w.backend.refuse = None  # type: ignore[attr-defined]
+    w.backend.fail_execute = RuntimeError("stopped")  # type: ignore[attr-defined]
+    w.request_move()
+    assert [c[0] for c in block.calls] == ["create", "mutex", "destroy", "close"]
+    w.close()
+    ko = _Block()
+    k = _blocked_window(FakeBackend(lang="ko"), ko)
+    k.show_results(results_data())
+    k.ask_confirm = lambda c: True  # type: ignore[method-assign]
+    k.request_move()
+    assert ko.calls[0][2].startswith("Storage Advisor가 항목을 휴지통으로 옮기는 중입니다")
+    k.close()
+
+
+def test_no_shutdown_block_outside_a_native_windows_window(win: MainWindow) -> None:
+    # offscreen tests: the default block and mutex never call user32 or kernel32
+    assert not win.shutdown_block.enabled and not win.move_mutex.enabled
+    win.show_results(results_data())
+    win.ask_confirm = lambda c: True  # type: ignore[method-assign]
+    win.request_move()
+    assert not win.shutdown_block.active and not win.move_mutex.active
+
+
+class _CountdownRunner(InlineRunner):
+    """Busy until ``process_events`` was called ``left`` times."""
+
+    def __init__(self, left: int) -> None:
+        self.left = left
+        self.waits: list[int] = []
+
+    @property  # type: ignore[override]
+    def busy(self) -> bool:
+        return self.left > 0
+
+    def wait(self, msecs: int) -> bool:
+        self.waits.append(msecs)
+        return False
+
+
+def test_finish_tasks_waits_until_the_runner_is_idle(qapp: QApplication) -> None:
+    runner = _CountdownRunner(3)
+    block = _Block()
+    w = MainWindow(FakeBackend(), runner=runner, shutdown_block=block.block, move_mutex=block.mutex)
+    cancel = threading.Event()
+    w._cancel = cancel
+    block.block.start(7, "moving")
+    block.mutex.acquire()
+
+    def process_events() -> None:
+        runner.left -= 1
+
+    w.finish_tasks(process_events)
+    assert runner.waits == [MainWindow.FINISH_STEP_MS] * 3 and runner.left == 0
+    assert w.closing and cancel.is_set()
+    assert block.calls[-2:] == [("destroy", 7), ("close", 99)]
+    assert not block.block.active and not block.mutex.active
+    w.close()
+
+
+def test_finish_tasks_keeps_a_real_thread_alive_until_it_ends(qapp: QApplication) -> None:
+    """The event loop has returned while a task still runs: finish_tasks waits for the
+    QThread and releases it on this thread (no "destroyed while running" abort)."""
+    backend = _SlowBackend()
+    w = MainWindow(backend)  # the real ThreadRunner
+    w.notify = lambda level, text: None  # type: ignore[method-assign]
+    w.run_diagnostics()
+    assert backend.started.wait(5) and w.runner.busy
+    threading.Timer(0.3, backend.release.set).start()
+    w.finish_tasks(QCoreApplication.processEvents)
+    assert not w.runner.busy and w.busy is None
+    assert w.about.summary.text() == "Checking..."  # closing: the late failure is not shown
+    w.close()
+
+
+def test_thread_runner_wait_returns_without_the_gui_event_loop(qapp: QApplication) -> None:
+    """quit() runs on the task thread, so wait() returns as soon as the task ends even
+    though the GUI thread is blocked in it (it used to time out after the full wait)."""
+    from PySide6.QtCore import QObject
+
+    owner = QObject()
+    runner = ThreadRunner(owner)
+    results: list[object] = []
+    runner.run(lambda _p: 42, done=results.append, failed=results.append)
+    start = time.monotonic()
+    assert runner.wait(3000)
+    assert time.monotonic() - start < 1.5
+    assert results == []  # delivered on the GUI thread only, once its loop runs
+    assert pump(lambda: not runner.busy) and results == [42]
+
+    def boom(_progress: Callable[[object], None]) -> None:
+        raise ValueError("broken")
+
+    runner.run(boom, done=results.append, failed=results.append)
+    start = time.monotonic()
+    assert runner.wait(3000) and time.monotonic() - start < 1.5
+    assert pump(lambda: not runner.busy) and isinstance(results[-1], ValueError)
+    owner.deleteLater()
+
+
+def test_closing_after_a_quick_task_does_not_wait_for_the_timeout(qapp: QApplication) -> None:
+    class Quick(FakeBackend):
+        def diagnostics(self) -> Any:
+            time.sleep(0.2)
+            return super().diagnostics()
+
+    accepted: list[bool] = []
+
+    class Window(MainWindow):
+        def closeEvent(self, event: Any) -> None:  # noqa: N802
+            super().closeEvent(event)
+            accepted.append(event.isAccepted())
+
+    w = Window(Quick())  # the real ThreadRunner, CLOSE_WAIT_MS = 3 s
+    w.notify = lambda level, text: None  # type: ignore[method-assign]
+    w.show()
+    w.run_diagnostics()
+    start = time.monotonic()
+    assert w.close() is True and accepted == [True]
+    assert time.monotonic() - start < 2.0
+    assert pump(lambda: not w.runner.busy)
+
+
+def test_scan_error_after_cancel_is_still_an_error(qapp: QApplication) -> None:
+    @dataclasses.dataclass
+    class CancelThenFail(FakeBackend):
+        error: BaseException = dataclasses.field(
+            default_factory=lambda: OSError(28, "There is not enough space on the disk")
+        )
+
+        def scan(self, root: str, **kw: Any) -> Any:
+            kw["cancel"].set()  # the user pressed Cancel...
+            raise self.error  # ...but the scan ended with a real error
+
+    w = make_window(CancelThenFail())
+    w.start_scan("C:\\dev")
+    assert w.messages[-1] == (  # type: ignore[attr-defined]
+        "error",
+        "The scan could not run: There is not enough space on the disk",
+    )
+    w.backend.error = StadvError("stopped", code="cancelled")  # type: ignore[attr-defined]
+    w.start_scan("C:\\dev")
+    assert w.messages[-1] == ("info", "The scan was cancelled; nothing was saved.")  # type: ignore[attr-defined]
+    w.backend.error = LockBusyError("busy", code="lock_busy")  # type: ignore[attr-defined]
+    w.start_scan("C:\\dev")
+    assert w.messages[-1][0] == "error"  # type: ignore[attr-defined]
+    assert "Another Storage Advisor" in w.messages[-1][1]  # type: ignore[attr-defined]
+    w.close()
+
+
+def test_confirm_dialog_shows_both_sizes(qapp: QApplication) -> None:
+    w = make_window(FakeBackend())
+    w.show_results(results_data())
+    assert w.results_model is not None
+    dlg = ConfirmDialog(w.results_model.confirm([], None), w)
+    texts = [label.text() for label in dlg.size_labels]
+    assert texts[0].startswith("Size in the Recycle Bin: 8.0 KB")
+    assert texts[1].startswith("Expected to free: about 2.0 KB")
+    assert "about 2.0 KB freed" in w.results.selection.text()  # the same figure
+    assert all(label.textFormat() == Qt.TextFormat.PlainText for label in dlg.size_labels)
+    assert dlg.cancel_button.isDefault()
+    dlg.deleteLater()
+    w.close()

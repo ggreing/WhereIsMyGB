@@ -12,12 +12,21 @@
 ;   override dialog, so {autopf} is %LOCALAPPDATA%\Programs and the uninstall entry lives
 ;   in HKCU. Nothing is written to HKLM. The only registry writes are Inno's own HKCU
 ;   uninstall key and, if the user ticks the task, the user's PATH (HKCU\Environment).
+;   PATH is edited entry by entry in [Code]: install appends {app}; uninstall removes only
+;   that entry and writes the rest back, or deletes the Path value when no other entry is
+;   left (nothing, or only ';' and spaces).
 ; * Uninstall removes the installed program files only ({app}). The user's data
 ;   (%LOCALAPPDATA%\stadv: scan.db, audit.jsonl, ...) is never touched; the uninstaller says
 ;   where it is. There is no [UninstallDelete] section and nothing outside {app} is deleted.
 ; * Upgrades: CloseApplications closes a running Storage Advisor (Restart Manager), and an
 ;   existing {app}\_internal is removed first (only when {app}\StorageAdvisor.exe already
 ;   exists), so files dropped from a newer bundle do not linger.
+; * Never during a move: while Storage Advisor moves items to the Recycle Bin it holds the
+;   session mutex MoveMutex (gui/shutdown.py MOVE_MUTEX_NAME; a test keeps both equal) and
+;   refuses the Restart Manager's request to close. Setup and Uninstall check the mutex
+;   when they start (AppMutex: wait, then OK to retry), Setup again in PrepareToInstall
+;   (before the in-use check and [InstallDelete], so no bundle file is deleted from under
+;   the running app) and Uninstall in InitializeUninstall.
 ; * Licences: the wizard shows docs\license-<lang>.txt (MIT text + third-party summary). The
 ;   Qt/PySide6 LGPL-3.0 notice, the LGPL and GPL texts and THIRD_PARTY_NOTICES.md are part of the bundle (_internal\), where the
 ;   app's "Diagnostics and about" page opens them.
@@ -39,6 +48,7 @@
 #define AppName "Storage Advisor"
 #define AppExe "StorageAdvisor.exe"
 #define AppUserModelID "ggreing.StorageAdvisor"
+#define MoveMutex "StorageAdvisor.MoveInProgress"
 #define RepoUrl "https://github.com/ggreing/storage-advisor"
 
 [Setup]
@@ -74,6 +84,7 @@ UninstallDisplayName={#AppName}
 DisableWelcomePage=no
 DisableDirPage=auto
 DisableReadyPage=no
+AppMutex={#MoveMutex}
 CloseApplications=yes
 CloseApplicationsFilter=*.exe,*.dll,*.pyd
 RestartApplications=no
@@ -93,6 +104,14 @@ en.WelcomeLabel2=This will install [name/ver] for the current user only (no admi
 ko.WelcomeLabel2=[name/ver]을(를) 현재 사용자 계정에만 설치합니다 (관리자 권한 불필요).%n%nStorage Advisor는 디스크 공간을 무엇이 차지하는지 설명하고, 확인한 항목만 휴지통으로 옮깁니다. 영구 삭제하지 않으며 인터넷으로 아무것도 보내지 않습니다.%n%n다음 화면에서 라이선스와 설치 내용을 확인할 수 있습니다.
 ja.WelcomeLabel2=[name/ver] を現在のユーザーだけにインストールします (管理者権限は不要)。%n%nStorage Advisor はディスクの容量を何が使っているかを説明し、確認した項目だけをごみ箱へ移動します。完全に削除することはなく、インターネットへ何も送信しません。%n%n次の画面でライセンスとインストール内容を確認できます。
 
+; AppMutex only exists while items are being moved (see the header).
+en.SetupAppRunningError=Setup has detected that %1 is moving items to the Recycle Bin.%n%nLet it finish, then click OK to continue, or Cancel to exit.
+en.UninstallAppRunningError=Uninstall has detected that %1 is moving items to the Recycle Bin.%n%nLet it finish, then click OK to continue, or Cancel to exit.
+ko.SetupAppRunningError=%1이(가) 항목을 휴지통으로 옮기는 중입니다.%n%n끝날 때까지 기다린 다음 확인을 눌러 계속하거나, 취소를 눌러 설치를 끝내세요.
+ko.UninstallAppRunningError=%1이(가) 항목을 휴지통으로 옮기는 중입니다.%n%n끝날 때까지 기다린 다음 확인을 눌러 계속하거나, 취소를 눌러 제거를 끝내세요.
+ja.SetupAppRunningError=%1 がごみ箱へ項目を移動しています。%n%n終わるまで待ってから「OK」をクリックして続行するか、「キャンセル」をクリックしてセットアップを終了してください。
+ja.UninstallAppRunningError=%1 がごみ箱へ項目を移動しています。%n%n終わるまで待ってから「OK」をクリックして続行するか、「キャンセル」をクリックしてアンインストールを終了してください。
+
 [CustomMessages]
 en.CommandLine=Command line:
 en.AddToPath=Add the "stadv" command to PATH (current user)
@@ -103,6 +122,12 @@ ko.DataKept=Storage Advisor를 제거했습니다. 스캔 데이터와 정리 �
 ja.CommandLine=コマンドライン:
 ja.AddToPath="stadv" コマンドを PATH に追加 (現在のユーザー)
 ja.DataKept=Storage Advisor を削除しました。スキャンデータと整理の履歴は次のフォルダーに残っています:%n%n%1%n%n不要になったら、このフォルダーをご自身で削除してください。
+en.MoveInProgress=Storage Advisor is moving items to the Recycle Bin. Let it finish, then run Setup again.
+ko.MoveInProgress=Storage Advisor가 항목을 휴지통으로 옮기는 중입니다. 끝날 때까지 기다린 다음 설치 프로그램을 다시 실행하세요.
+ja.MoveInProgress=Storage Advisor がごみ箱へ項目を移動しています。終わるまで待ってから、セットアップをもう一度実行してください。
+en.MoveInProgressUninstall=Storage Advisor is moving items to the Recycle Bin. Let it finish, then uninstall again.
+ko.MoveInProgressUninstall=Storage Advisor가 항목을 휴지통으로 옮기는 중입니다. 끝날 때까지 기다린 다음 다시 제거하세요.
+ja.MoveInProgressUninstall=Storage Advisor がごみ箱へ項目を移動しています。終わるまで待ってから、もう一度アンインストールしてください。
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
@@ -132,6 +157,27 @@ const
 function StadvSendMessageTimeout(hWnd: HWND; Msg: Cardinal; wParam: LongInt; lParam: String;
   fuFlags, uTimeout: Cardinal; var lpdwResult: Cardinal): LongInt;
   external 'SendMessageTimeoutW@user32.dll stdcall';
+
+function MoveInProgress(): Boolean;
+begin
+  Result := CheckForMutexes('{#MoveMutex}');
+end;
+
+// Before the in-use check and [InstallDelete]: never replace the bundle during a move.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  if MoveInProgress() then
+    Result := CustomMessage('MoveInProgress')
+  else
+    Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := not MoveInProgress();
+  if not Result then
+    SuppressibleMsgBox(CustomMessage('MoveInProgressUninstall'), mbError, MB_OK, IDOK);
+end;
 
 function IsUpgrade(): Boolean;
 begin
@@ -204,7 +250,19 @@ begin
   RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Value + Dir);
 end;
 
+// True when S holds no PATH entry at all (only ';' separators and spaces).
+function NoEntries(const S: String): Boolean;
+var
+  Rest: String;
+begin
+  Rest := S;
+  StringChangeEx(Rest, ';', '', True);
+  Result := Trim(Rest) = '';
+end;
+
 // Removes only the {app} entry; the rest of the user's PATH is written back unchanged.
+// When no other entry is left (nothing, or only ';' and spaces), the value is deleted
+// instead (an empty user Path would remain as a stray value after the uninstall).
 function RemoveAppFromPath(): Boolean;
 var
   Value, Kept: String;
@@ -214,7 +272,11 @@ begin
   if not RegQueryStringValue(HKCU, EnvironmentKey, 'Path', Value) then
     Exit;
   Kept := WithoutDir(Value, ExpandConstant('{app}'), Removed);
-  if Removed then
+  if not Removed then
+    Exit;
+  if NoEntries(Kept) then
+    Result := RegDeleteValue(HKCU, EnvironmentKey, 'Path')
+  else
     Result := RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Kept);
 end;
 

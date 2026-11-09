@@ -5,8 +5,10 @@ Qt GUI thread.
 callable it may call from any thread (the scanner's worker threads included); progress,
 the result and any exception are delivered to callbacks **on the GUI thread** through a
 relay ``QObject`` that lives there (queued connections), so widgets are only ever touched
-from the GUI thread. The recycle-bin executor keeps its own STA thread for COM
-(``trash.shellop``); the task thread only calls ``trash.service.execute``.
+from the GUI thread. The task thread's event loop is quit from the task thread itself
+(direct connection), so :meth:`ThreadRunner.wait` returns as soon as the task has ended,
+even while the GUI thread is blocked in it. The recycle-bin executor keeps its own STA
+thread for COM (``trash.shellop``); the task thread only calls ``trash.service.execute``.
 
 :class:`InlineRunner` runs the task synchronously; tests use it to drive the window
 without threads.
@@ -17,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 
 __all__ = ["InlineRunner", "Progress", "Task", "TaskRunner", "ThreadRunner"]
 
@@ -127,8 +129,12 @@ class ThreadRunner:
         worker.done.connect(relay.on_done)
         worker.failed.connect(relay.on_failed)
         worker.progress.connect(relay.on_progress)
-        worker.done.connect(thread.quit)
-        worker.failed.connect(thread.quit)
+        # Direct: ``quit`` runs on the task thread itself (QThread.quit is thread-safe). The
+        # QThread object lives on the GUI thread, so a queued quit would wait for the GUI
+        # event loop, and ``wait`` (closing, session end) would block until its timeout.
+        direct = Qt.ConnectionType.DirectConnection
+        worker.done.connect(thread.quit, direct)
+        worker.failed.connect(thread.quit, direct)
         thread.started.connect(worker.run)
         thread.finished.connect(relay.on_thread_finished)
         self._active.append(relay)

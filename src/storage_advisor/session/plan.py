@@ -131,6 +131,8 @@ class ExecutionPlan:
     clean_plan: Plan | None = field(default=None, repr=False, compare=False)
     """The ``trash.service`` plan the recycle rows come from (pool, groups, initial
     selection); None only for plans built by tests."""
+    findings: tuple[FindingRow, ...] = field(default=(), repr=False, compare=False)
+    """Every finding of the scan (loaded once for the plan; the GUI lists them too)."""
 
     @property
     def stale(self) -> bool:
@@ -327,6 +329,7 @@ def build_execution_plan(
         recoverable_days=recoverable_days(storage_sense),
         scan_age_s=max(0, int(now - finished)),
         clean_plan=plan,
+        findings=tuple(findings),
     )
 
 

@@ -55,6 +55,8 @@ class Reason(enum.StrEnum):
     NOT_BULK = "not_bulk"
     SYNC_ROOT = "sync_root"
     APP_RUNNING = "app_running"
+    NOT_CONFIRMED = "not_confirmed"
+    """The planned finding is not the item the user confirmed (``session.clean``)."""
     # step 2: identity
     MISSING = "missing"
     PATH_CHANGED = "path_changed"

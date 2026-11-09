@@ -27,6 +27,7 @@ from storage_advisor.session import clean as session_clean
 from storage_advisor.session.clean import (
     CleanSession,
     CleanSummary,
+    Confirmed,
     clean_session,
     exceeds,
     exit_code_for,
@@ -37,7 +38,7 @@ from storage_advisor.session.clean import (
 from storage_advisor.session.plan import recoverable_days
 from storage_advisor.trash.audit import read_records
 from storage_advisor.trash.model import ItemResult, Outcome, Reason
-from storage_advisor.trash.service import CleanRefusedError, CleanRequest
+from storage_advisor.trash.service import CleanRefusedError, CleanRequest, CleanUsageError
 from test_clean_cmd import MovingRecycler, _old, make_runtime, scan
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="clean is Windows-only")
@@ -284,7 +285,7 @@ def test_backend_refuses_items_that_are_not_the_confirmed_ones(
     forged_target = dataclasses.replace(good.target, path_key=good.target.path_key + "-x")
     forged = dataclasses.replace(good, target=forged_target)
     report = _backend(rec).execute([forged, other], lambda r: None)
-    assert [e.reason for e in report.not_included] == [Reason.PATH_CHANGED]
+    assert [e.reason for e in report.not_included] == [Reason.NOT_CONFIRMED]
     assert [r.item.handle for r in report.summary.results] == [other.handle]
     assert report.summary.exit_code is ExitCode.PARTIAL
     assert (Path(good.path)).exists() and len(rec.calls) == 1
@@ -521,3 +522,213 @@ def test_run_scan_honours_a_cancel_during_judging(
         service.run_scan(tree, cancel=cancel)
     assert exc.value.code == "cancelled"
     assert _backend(rec).latest_scan() is None
+
+
+# --- confirmed items (session.clean.CleanSession.open_confirmed) ------------------------------
+
+
+def _set_scan_uid(old: str, new: str) -> None:
+    import sqlite3
+
+    from storage_advisor.store.schema import SCAN_DB_NAME
+
+    conn = sqlite3.connect(resolve_dirs().cache / SCAN_DB_NAME)
+    try:
+        conn.execute("UPDATE scan SET scan_uid = ? WHERE scan_uid = ?", (new, old))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _second_tree(tmp_path: Path) -> Path:
+    root = tmp_path / "other"
+    pyc = root / "c" / "__pycache__"
+    pyc.mkdir(parents=True)
+    (pyc / "stadv-gui-c.pyc").write_bytes(b"z" * 100)
+    (root / "c" / "m.py").write_text("x = 1\n")
+    _old(pyc / "stadv-gui-c.pyc", pyc)
+    return root
+
+
+@windows
+def test_confirmed_runs_only_the_confirmed_items(tree: Path, rec: MovingRecycler) -> None:
+    """An extra item in the plan (b: default-selected, and even named by the request's own
+    ``select`` and filters) never runs: only the confirmed item a does."""
+    scan(tree)
+    a, b = _loaded(_backend(rec)).selected_items()
+    request = CleanRequest(select=(b.handle,), risks=("review",))
+    with clean_session(request, make_runtime(rec)) as s:
+        confirmed = s.open_confirmed([Confirmed.of(a), Confirmed.of(a)])  # duplicate: once
+        assert [i.handle for i in confirmed.items] == [a.handle]
+        assert confirmed.excluded == [] and s.floor is ExitCode.OK
+        assert confirmed.plan is s.plan and confirmed.plan.scan.scan_uid == a.scan_uid
+        summary = s.execute(confirmed.items)
+    assert [r.item.handle for r in summary.results] == [a.handle]
+    assert summary.exit_code is ExitCode.OK
+    assert not Path(a.path).exists() and Path(b.path).exists()
+
+
+@windows
+def test_confirmed_missing_and_changed_items_are_excluded(tree: Path, rec: MovingRecycler) -> None:
+    import dataclasses
+
+    scan(tree)
+    a, b = _loaded(_backend(rec)).selected_items()
+    missing = Confirmed(a.scan_uid, 999_999, "c:\\nowhere")  # no path to show
+    changed = dataclasses.replace(Confirmed.of(b), path_key=b.target.path_key + "-x")
+    with clean_session(CleanRequest(), make_runtime(rec)) as s:
+        confirmed = s.open_confirmed([Confirmed.of(a), missing, changed])
+        assert [i.handle for i in confirmed.items] == [a.handle]
+        assert [(e.handle, e.path, e.reason) for e in confirmed.excluded] == [
+            (f"{a.scan_uid[:6]}:999999", None, Reason.FINDING_NOT_FOUND),
+            (b.handle, b.path, Reason.NOT_CONFIRMED),
+        ]
+        assert confirmed.excluded[1].size == b.size
+        assert s.floor is ExitCode.PARTIAL
+        summary = s.execute(confirmed.items)
+    assert summary.exit_code is ExitCode.PARTIAL and summary.recycled == 1
+    assert Path(b.path).exists() and len(rec.calls) == 1
+
+
+@windows
+def test_confirmed_items_the_plan_leaves_out_keep_its_reason(
+    tree: Path, rec: MovingRecycler, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A confirmed item the plan leaves out (here: its rule's application is running) is
+    excluded with the plan's own reason and detail."""
+    import dataclasses
+    from collections import Counter
+
+    scan(tree)
+    a, b = _loaded(_backend(rec)).selected_items()
+    real = session_clean.load_rules
+
+    class _Rules:
+        def __init__(self, data_dir: Path) -> None:
+            rules = real(data_dir).by_id
+            rules["dev.pycache"] = dataclasses.replace(
+                rules["dev.pycache"], requires_closed=("python.exe",)
+            )
+            self.by_id = rules
+
+    monkeypatch.setattr(session_clean, "load_rules", _Rules)
+    runtime = make_runtime(rec, processes=lambda: Counter({"python.exe": 2}))
+    with clean_session(CleanRequest(), runtime) as s:
+        confirmed = s.open_confirmed([Confirmed.of(a), Confirmed.of(b)])
+    assert confirmed.items == []
+    assert [(e.handle, e.reason, e.detail) for e in confirmed.excluded] == [
+        (a.handle, Reason.APP_RUNNING, "python.exe x2"),
+        (b.handle, Reason.APP_RUNNING, "python.exe x2"),
+    ]
+    assert rec.calls == []
+
+
+@windows
+def test_confirmed_scan_with_a_shared_prefix_is_planned_exactly(
+    tmp_path: Path, tree: Path, rec: MovingRecycler
+) -> None:
+    """Two scans whose uids share the 6-character handle prefix: the confirmed scan is
+    found by its full uid (a prefix lookup finds neither), for either of them."""
+    import dataclasses
+
+    scan(tree)
+    first = _loaded(_backend(rec)).selected_items()
+    scan(_second_tree(tmp_path))
+    (second,) = _loaded(_backend(rec)).selected_items()
+    twin = first[0].scan_uid[:6] + second.scan_uid[6:]
+    assert twin != first[0].scan_uid
+    _set_scan_uid(second.scan_uid, twin)
+    second = dataclasses.replace(second, scan_uid=twin)
+    assert first[0].handle.split(":")[0] == second.handle.split(":")[0]
+    for items in (first, [second]):
+        with clean_session(CleanRequest(), make_runtime(rec)) as s:
+            confirmed = s.open_confirmed([Confirmed.of(i) for i in items])
+            assert confirmed.plan.scan.scan_uid == items[0].scan_uid
+            assert [i.handle for i in confirmed.items] == [i.handle for i in items]
+            assert confirmed.excluded == [] and s.floor is ExitCode.OK
+    # stadv clean --select <short handle> keeps its prefix semantics: ambiguous, not found
+    with clean_session(CleanRequest(select=(first[0].handle,)), make_runtime(rec)) as s:
+        plan = s.open()
+    assert [e.reason for e in plan.excluded if e.handle == first[0].handle] == [
+        Reason.SCAN_NOT_FOUND
+    ]
+
+
+@windows
+def test_confirmed_scan_that_is_gone_never_falls_back(tree: Path, rec: MovingRecycler) -> None:
+    scan(tree)
+    old = _loaded(_backend(rec)).selected_items()
+    scan(tree)  # retention drops the old scan; the latest scan has the same findings
+    with clean_session(CleanRequest(), make_runtime(rec)) as s:
+        with pytest.raises(CleanRefusedError) as exc:
+            s.open_confirmed([Confirmed.of(i) for i in old])
+        assert exc.value.code == "scan_not_found"
+        assert exc.value.exit_code is ExitCode.REFUSED
+        with pytest.raises(CleanUsageError) as usage:
+            s.open_confirmed([])
+        assert usage.value.code == "not_one_scan"
+        mixed = [Confirmed.of(old[0]), Confirmed("f" * 32, 1, "c:\\x")]
+        with pytest.raises(CleanUsageError, match="exactly one scan"):
+            s.open_confirmed(mixed)
+    assert rec.calls == [] and all(Path(i.path).exists() for i in old)
+
+
+def test_confirmed_handle() -> None:
+    a = item("C:\\x\\a", fid=7, scan_uid="0123456789abcdef0123456789abcdef")
+    c = Confirmed.of(a)
+    assert (c.scan_uid, c.finding_id, c.path_key, c.path) == (
+        a.scan_uid,
+        7,
+        a.target.path_key,
+        a.path,
+    )
+    assert c.handle == a.handle == "012345:7"
+
+
+@windows
+def test_confirmed_floor_ignores_the_request_select(tree: Path, rec: MovingRecycler) -> None:
+    """The request's own ``select`` is not part of a confirmed plan: an unusable handle
+    there does not make a run of fully usable confirmed items PARTIAL."""
+    scan(tree)
+    a, _b = _loaded(_backend(rec)).selected_items()
+    with clean_session(CleanRequest(select=("zz",)), make_runtime(rec)) as s:
+        confirmed = s.open_confirmed([Confirmed.of(a)])
+        assert [i.handle for i in confirmed.items] == [a.handle] and confirmed.excluded == []
+        assert s.floor is ExitCode.OK
+        summary = s.execute(confirmed.items)
+        assert summary.exit_code is ExitCode.OK
+        s.open()  # the request's own plan again: "zz" is not a handle
+        assert s.floor is ExitCode.PARTIAL
+
+
+@windows
+def test_confirmed_exclusions_show_the_confirmed_path(tree: Path, rec: MovingRecycler) -> None:
+    scan(tree)
+    a, _b = _loaded(_backend(rec)).selected_items()
+    gone = Confirmed(a.scan_uid, 999_999, "c:\\gone\\x", "C:\\gone\\x")
+    with clean_session(CleanRequest(), make_runtime(rec)) as s:
+        confirmed = s.open_confirmed([gone])
+    assert [(e.handle, e.path, e.reason) for e in confirmed.excluded] == [
+        (gone.handle, "C:\\gone\\x", Reason.FINDING_NOT_FOUND)
+    ]
+
+
+@windows
+def test_conflicting_confirmations_are_not_executed(tree: Path, rec: MovingRecycler) -> None:
+    """The same finding confirmed twice with different path keys is excluded as
+    not_confirmed (whichever came first); exact duplicates are fine."""
+    import dataclasses
+
+    scan(tree)
+    a, b = _loaded(_backend(rec)).selected_items()
+    other_a = dataclasses.replace(Confirmed.of(a), path_key=a.target.path_key + "-x")
+    with clean_session(CleanRequest(), make_runtime(rec)) as s:
+        confirmed = s.open_confirmed([Confirmed.of(a), Confirmed.of(b), other_a, Confirmed.of(b)])
+        assert [i.handle for i in confirmed.items] == [b.handle]
+        assert [(e.handle, e.path, e.reason, e.detail) for e in confirmed.excluded] == [
+            (a.handle, a.path, Reason.NOT_CONFIRMED, "confirmed twice")
+        ]
+        assert s.floor is ExitCode.PARTIAL
+        summary = s.execute(confirmed.items)
+    assert [r.item.handle for r in summary.results] == [b.handle]
+    assert Path(a.path).exists() and len(rec.calls) == 1

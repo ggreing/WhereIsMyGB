@@ -188,8 +188,14 @@ def test_confirm_content() -> None:
     m.set_checked(4, True)  # one REVIEW item, checked explicitly
     content = m.confirm([VolumePlan("C:\\", 1024**3, 0, 3, 3000)], recoverable_days=1)
     assert content.title == "Move to the Recycle Bin?"
-    # Recycle Bin sizes (max of logical and allocated), as stadv clean's confirmation
-    assert content.headline == "3 items (12.0 KB) will be moved to the Recycle Bin."
+    assert content.headline == "3 items will be moved to the Recycle Bin."
+    # Two labelled quantities: the Recycle Bin size (max of logical and allocated, as
+    # stadv clean's confirmation; big batch and capacity use it) and the space expected to
+    # be freed, which is the results page's "Selected" figure.
+    assert m.selection_text() == "Selected: 3 items, about 2.9 KB freed"
+    bin_size, freed = content.sizes
+    assert bin_size.startswith("Size in the Recycle Bin: 12.0 KB (counts against its size")
+    assert freed.startswith('Expected to free: about 2.9 KB (the "Selected" total')
     assert any("dev.pycache" in line and "2 items, 8.0 KB" in line for line in content.lines)
     assert any("REVIEW  dev.node_modules" in line for line in content.lines)
     assert content.volumes == (
@@ -203,6 +209,10 @@ def test_confirm_content() -> None:
     assert content.cancel_label == "Cancel"
     plain = model("ko").confirm([], None)
     assert "저장소 센스" not in " ".join(plain.notes) and "REVIEW" not in " ".join(plain.notes)
+    assert plain.headline == "2개를 휴지통으로 옮깁니다."
+    assert plain.sizes[0].startswith("휴지통에 들어갈 크기: 8.0 KB")
+    assert plain.sizes[1].startswith("확보 예상: 약 2.0 KB")
+    assert model("ko").selection_text() == "선택: 2개, 확보 예상 2.0 KB"
 
 
 def test_big_batch_needs_acknowledgement() -> None:
@@ -519,3 +529,96 @@ def test_document_locations(tmp_path: Path) -> None:
 def test_fake_backend_matches_the_protocol() -> None:
     backend: gui_backend.Backend = FakeBackend()
     assert backend.clean_status().can_clean
+
+
+def test_shutdown_block_registers_and_removes_one_reason() -> None:
+    from storage_advisor.gui.shutdown import ShutdownBlock
+
+    calls: list[tuple[object, ...]] = []
+    block = ShutdownBlock(
+        lambda hwnd, reason: calls.append(("create", hwnd, reason)) or 1,
+        lambda hwnd: calls.append(("destroy", hwnd)) or 1,
+    )
+    assert block.enabled and not block.active
+    block.stop()  # nothing registered: nothing called
+    assert block.start(5, "moving") and block.active
+    assert block.start(6, "again")  # replaces the first reason
+    block.stop()
+    block.stop()
+    assert calls == [
+        ("create", 5, "moving"),
+        ("destroy", 5),
+        ("create", 6, "again"),
+        ("destroy", 6),
+    ]
+    calls.clear()
+    refused = ShutdownBlock(lambda hwnd, reason: 0, lambda hwnd: calls.append(("x",)) or 0)
+    assert not refused.start(5, "moving") and not refused.active
+    refused.stop()
+    assert calls == []
+    off = ShutdownBlock.disabled()
+    assert not off.enabled and not off.start(1, "moving") and not off.active
+    assert not ShutdownBlock.load("offscreen").enabled
+    # Only loaded, never called here.
+    assert ShutdownBlock.load("windows").enabled is (sys.platform == "win32")
+
+
+def test_move_mutex_creates_and_closes_one_named_mutex() -> None:
+    from storage_advisor.gui.shutdown import MOVE_MUTEX_NAME, MoveMutex
+
+    assert MOVE_MUTEX_NAME == "StorageAdvisor.MoveInProgress"  # the .iss uses it too
+    calls: list[tuple[object, ...]] = []
+    handles = iter((41, 42))
+    mutex = MoveMutex(
+        lambda name: calls.append(("create", name)) or next(handles),
+        lambda handle: calls.append(("close", handle)) or 1,
+    )
+    assert mutex.enabled and not mutex.active and mutex.name == MOVE_MUTEX_NAME
+    mutex.release()  # nothing held: nothing called
+    assert mutex.acquire() and mutex.active
+    assert mutex.acquire()  # a second acquire closes the first handle
+    mutex.release()
+    mutex.release()
+    assert calls == [
+        ("create", MOVE_MUTEX_NAME),
+        ("close", 41),
+        ("create", MOVE_MUTEX_NAME),
+        ("close", 42),
+    ]
+    calls.clear()
+    refused = MoveMutex(lambda name: 0, lambda handle: calls.append(("x",)) or 0)
+    assert not refused.acquire() and not refused.active
+    refused.release()
+    assert calls == []
+    off = MoveMutex.disabled()
+    assert not off.enabled and not off.acquire() and not off.active
+    assert not MoveMutex.load("offscreen").enabled
+    # Only loaded, never called here.
+    assert MoveMutex.load("windows").enabled is (sys.platform == "win32")
+
+
+def test_query_end_session_is_refused_only_while_moving() -> None:
+    import ctypes
+
+    from storage_advisor.gui.shutdown import (
+        NATIVE_WINDOW_MESSAGE,
+        WM_QUERYENDSESSION,
+        blocks_query_end_session,
+        message_id,
+    )
+
+    reads: list[int] = []
+
+    def read(address: int) -> int:
+        reads.append(address)
+        return WM_QUERYENDSESSION if address == 100 else 0x0010
+
+    assert blocks_query_end_session(NATIVE_WINDOW_MESSAGE, 100, moving=True, read=read)
+    assert not blocks_query_end_session(NATIVE_WINDOW_MESSAGE, 200, moving=True, read=read)
+    assert not blocks_query_end_session(NATIVE_WINDOW_MESSAGE, 100, moving=False, read=read)
+    assert not blocks_query_end_session(b"windows_dispatcher_MSG", 100, moving=True, read=read)
+    assert not blocks_query_end_session(NATIVE_WINDOW_MESSAGE, 0, moving=True, read=read)
+    assert reads == [100, 200]  # nothing is read unless a move runs
+    # message_id reads MSG.message after the HWND, as laid out by Windows
+    raw = (ctypes.c_size_t * 2)(0xDEAD, WM_QUERYENDSESSION)
+    assert message_id(ctypes.addressof(raw)) == WM_QUERYENDSESSION

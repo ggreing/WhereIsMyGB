@@ -14,7 +14,12 @@ reacts to results on the GUI thread. Only one task runs at a time (``MainWindow.
 history and diagnostics wait as well, because the doctor's lock probe could otherwise make
 a scan or a move fail. Closing the window never destroys a running ``QThread``: the window
 cancels the scan, waits briefly and, if the task is still running (judging, for example),
-hides itself and closes for real when the task has finished. Message boxes go through
+hides itself and closes for real when the task has finished. While items are moving
+(:attr:`MainWindow.blocks_session_end`), the app's native event filter refuses
+``WM_QUERYENDSESSION`` (sign-out, shutdown, Restart Manager; ``gui.app``), the window
+registers a ``ShutdownBlockReasonCreate`` reason and holds the installer's mutex
+(:mod:`.shutdown`); :meth:`MainWindow.finish_tasks` waits for any task still running
+after the event loop has returned. Message boxes go through
 :meth:`MainWindow.notify` and the move confirmation through :meth:`MainWindow.ask_confirm`,
 so tests can drive the window without modal dialogs.
 """
@@ -84,6 +89,7 @@ from .presenter import (
     suggestion_label,
     warning_text,
 )
+from .shutdown import MoveMutex, ShutdownBlock
 from .tasks import Progress, TaskRunner, ThreadRunner
 
 __all__ = [
@@ -122,6 +128,7 @@ _ERROR_CODES = (
     "no_scan",
     "executor_unavailable",
     "scan_not_found",
+    "not_one_scan",
     "unreadable",
     "bad_name",
     "unc",
@@ -309,6 +316,9 @@ class ConfirmDialog(QDialog):
         self.setMinimumWidth(560)
         layout = QVBoxLayout(self)
         layout.addWidget(_plain(content.headline, point=13))
+        self.size_labels = [_plain(text) for text in content.sizes]
+        for label in self.size_labels:
+            layout.addWidget(label)
         lines = QLabel("\n".join(content.lines))
         lines.setTextFormat(Qt.TextFormat.PlainText)
         lines.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -951,9 +961,16 @@ class MainWindow(QMainWindow):
         runner: TaskRunner | None = None,
         opener: Callable[[str], None] = open_in_file_manager,
         url_opener: Callable[[QUrl], object] = QDesktopServices.openUrl,
+        shutdown_block: ShutdownBlock | None = None,
+        move_mutex: MoveMutex | None = None,
     ) -> None:
         super().__init__()
         self.backend = backend
+        platform = QGuiApplication.platformName()
+        self.shutdown_block = (
+            shutdown_block if shutdown_block is not None else ShutdownBlock.load(platform)
+        )
+        self.move_mutex = move_mutex if move_mutex is not None else MoveMutex.load(platform)
         self.lang = backend.lang
         self.runner: TaskRunner = runner if runner is not None else ThreadRunner(self)
         self.opener = opener
@@ -1114,13 +1131,14 @@ class MainWindow(QMainWindow):
             self.show_results(data)
 
     def _scan_failed(self, exc: BaseException) -> None:
-        cancelled = self._cancel is not None and self._cancel.is_set()
         self.busy = None
         self._cancel = None
         if self.closing:
             return
         self.show_home()
-        if cancelled or (isinstance(exc, StadvError) and exc.code == "cancelled"):
+        # Only a real cancellation reads as one: an error that ends the scan after the user
+        # pressed Cancel is still shown as an error.
+        if isinstance(exc, StadvError) and exc.code == "cancelled":
             self.notify("info", tr(self.lang, "gui.scan.cancelled"))
         else:
             self.notify(
@@ -1173,6 +1191,7 @@ class MainWindow(QMainWindow):
         """Move the confirmed ``items``; the backend plans their handles again and checks
         that every executed item is the confirmed one."""
         self.busy = "execute"
+        self._guard_move()
         view = ExecutionView(self.lang, total=len(items))
         self.execution = view
         self.executing.start(view)
@@ -1192,11 +1211,13 @@ class MainWindow(QMainWindow):
 
     def _move_done(self, report: ExecutionReport) -> None:
         self.busy = None
+        self._unguard_move()
         self.last_report = report
         self.executing.finish(report)
 
     def _move_failed(self, exc: BaseException) -> None:
         self.busy = None
+        self._unguard_move()
         self.executing.finish(
             None, tr(self.lang, "gui.error.execute", message=error_text(exc, self.lang))
         )
@@ -1254,7 +1275,43 @@ class MainWindow(QMainWindow):
         if not self.closing:
             self.about.show_error(error_text(exc, self.lang))
 
-    # -- closing -------------------------------------------------------------------------
+    def _guard_move(self) -> None:
+        """While items move: tell Windows why the session should not end now (shown on
+        its sign-out/shutdown screen) and hold the mutex the installer checks."""
+        if self.shutdown_block.enabled:
+            self.shutdown_block.start(
+                int(self.winId()), tr(self.lang, "gui.execute.shutdown_reason")
+            )
+        self.move_mutex.acquire()
+
+    def _unguard_move(self) -> None:
+        self.shutdown_block.stop()
+        self.move_mutex.release()
+
+    # -- closing and the end of the session ----------------------------------------------
+
+    @property
+    def blocks_session_end(self) -> bool:
+        """Items are being moved: the native event filter of ``gui.app`` refuses
+        ``WM_QUERYENDSESSION`` (sign-out, shutdown, Restart Manager). In every other state
+        the session ends as usual."""
+        return self.busy == "execute"
+
+    #: How long :meth:`finish_tasks` waits for a task before it processes events again.
+    FINISH_STEP_MS = 100
+
+    def finish_tasks(self, process_events: Callable[[], None]) -> None:
+        """After the event loop has returned (e.g. ``quit()`` at the end of the session):
+        never let a running ``QThread`` be destroyed. Results no longer change the UI,
+        a scan is cancelled, and this waits until the runner is idle, processing events
+        so the finished tasks are released on this thread."""
+        self.closing = True
+        if self._cancel is not None:
+            self._cancel.set()
+        while self.runner.busy:
+            self.runner.wait(self.FINISH_STEP_MS)
+            process_events()
+        self._unguard_move()
 
     #: How long closing waits for a task before the window hides and waits in the background.
     CLOSE_WAIT_MS = 3_000

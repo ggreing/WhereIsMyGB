@@ -7,8 +7,9 @@ implementation (:class:`SystemBackend`) only calls the UI-neutral services the C
   ``include_sync_roots``;
 * results: ``session.plan.build_execution_plan`` (the plan of ``stadv report --plan``,
   with the ``stadv clean`` pool inside) plus the scan's findings;
-* moving: ``session.clean.clean_session`` with ``CleanRequest(select=<checked handles>)``,
-  which is exactly ``stadv clean --select <handles> --execute``: the same scan gate,
+* moving: ``session.clean.clean_session`` and ``CleanSession.open_confirmed`` with the
+  checked items, which is ``stadv clean --select <handles> --execute`` planned against
+  exactly the confirmed scan and items (see below): the same scan gate,
   identity re-checks, process and sync-root exclusions (``allow_sync_root`` is never
   set), capacity budget, elevation refusal and audit records. Changed items are skipped
   as under ``--yes`` (the GUI does not reconfirm them one by one);
@@ -22,16 +23,15 @@ stat'ed; the remaining ones are kept when ``os.path.isdir`` says they exist. Not
 listed. :func:`location_problem` applies the same string checks to a folder the user
 picks (network, device and mapped network paths are refused with their own message).
 
-Before a move, the executed items are checked against the ones the user confirmed (full
-scan uid and path key of every handle); a scan that is gone is reported as such instead
-of letting ``build_plan`` fall back to another scan.
+Before a move, ``session.clean`` checks the executed items against the ones the user
+confirmed (full scan uid and path key of every item); a scan that is gone is refused as
+``scan_not_found`` instead of falling back to another scan.
 
 Tests replace the whole backend with a fake; nothing here is imported by the CLI.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import ntpath
 import os
 import sqlite3
@@ -45,7 +45,7 @@ from typing import Protocol
 from storage_advisor import __version__
 from storage_advisor.core import paths
 from storage_advisor.core.appdirs import resolve_dirs
-from storage_advisor.core.errors import ExitCode, StadvError
+from storage_advisor.core.errors import StadvError
 from storage_advisor.core.models import DriveType, ProgressCallback, ScanRow, ScanStatus
 from storage_advisor.doctor.checks import DoctorProbes, DoctorReport, run_doctor
 from storage_advisor.platform import recycle, volume
@@ -55,14 +55,14 @@ from storage_advisor.rules.loader import load_rules
 from storage_advisor.rules.model import Rule
 from storage_advisor.scan import router
 from storage_advisor.scan.service import PhaseCallback, ScanOutcome, run_scan
-from storage_advisor.session.clean import CleanSummary, clean_session, never_confirm
+from storage_advisor.session.clean import CleanSummary, Confirmed, clean_session, never_confirm
 from storage_advisor.session.plan import ExecutionPlan, build_execution_plan, recoverable_days
 from storage_advisor.session.scan import default_scan_root
 from storage_advisor.store import queries
 from storage_advisor.store.queries import FindingRow
 from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
 from storage_advisor.trash.history import History, load_history
-from storage_advisor.trash.model import Item, ItemResult, Reason
+from storage_advisor.trash.model import Item, ItemResult
 from storage_advisor.trash.service import (
     CleanRequest,
     CleanRuntime,
@@ -445,13 +445,16 @@ class SystemBackend:
                 volume_probe=lambda: rt.volume,
                 storage_sense=self._storage_sense,
             )
-            findings = queries.findings(conn, row.id)
         finally:
             conn.close()
         if xplan.clean_plan is None:  # pragma: no cover - always set by the builder
             raise StadvError("the execution plan has no pool", code="internal")
         return ResultsData(
-            scan=xplan.scan, xplan=xplan, plan=xplan.clean_plan, findings=findings, rules=rules
+            scan=xplan.scan,
+            xplan=xplan,
+            plan=xplan.clean_plan,
+            findings=list(xplan.findings),
+            rules=rules,
         )
 
     def capacity(self, items: Sequence[Item]) -> list[VolumePlan]:
@@ -463,39 +466,23 @@ class SystemBackend:
     def execute(
         self, items: Sequence[Item], on_result: Callable[[ItemResult], None]
     ) -> ExecutionReport:
-        """``stadv clean --select <handles> --execute`` for the confirmed ``items``.
+        """``stadv clean --select <handles> --execute`` for exactly the confirmed ``items``
+        (``CleanSession.open_confirmed``; changed items are skipped).
 
         Raises:
-            StadvError: ``scan_not_found`` when the confirmed scan is gone, or a refusal
-                of ``CleanSession`` (lock busy, elevated, scan too old or not current).
+            CleanRefusedError: ``scan_not_found`` when the confirmed scan is gone, or a
+                refusal of the session (elevated, scan too old or not current).
+            CleanUsageError: ``not_one_scan``, the items do not come from one scan.
+            LockBusyError: another stadv process holds the data-folder lock.
         """
-        confirmed = {i.handle: (i.scan_uid, i.target.path_key) for i in items}
-        request = CleanRequest(select=tuple(confirmed))
-        with clean_session(request, self.runtime) as session:
-            _require_scan(session.db_path, {i.scan_uid for i in items})
-            plan = session.open()
-            not_included = [e for e in plan.excluded if e.handle in confirmed]
-            run: list[Item] = []
-            for it in session.items_for(plan.initial):
-                uid, key = confirmed.get(it.handle, ("", ""))
-                if it.scan_uid != uid:
-                    not_included.append(
-                        Excluded(
-                            it.handle, it.path, Reason.SCAN_NOT_CURRENT, "not the confirmed scan"
-                        )
-                    )
-                elif it.target.path_key != key:
-                    not_included.append(
-                        Excluded(it.handle, it.path, Reason.PATH_CHANGED, "not the confirmed item")
-                    )
-                else:
-                    run.append(it)
-            if not run:
-                return ExecutionReport(CleanSummary((), floor=ExitCode.PARTIAL), not_included)
-            summary = session.execute(run, confirm_changed=never_confirm, on_result=on_result)
-        if not_included and summary.floor is ExitCode.OK:
-            summary = dataclasses.replace(summary, floor=ExitCode.PARTIAL)
-        return ExecutionReport(summary, not_included)
+        with clean_session(CleanRequest(), self.runtime) as session:
+            confirmed = session.open_confirmed([Confirmed.of(i) for i in items])
+            if not confirmed.items:
+                return ExecutionReport(CleanSummary((), floor=session.floor), confirmed.excluded)
+            summary = session.execute(
+                confirmed.items, confirm_changed=never_confirm, on_result=on_result
+            )
+        return ExecutionReport(summary, confirmed.excluded)
 
     def history(self, limit: int = 500) -> History:
         return load_history(resolve_dirs().data, limit=limit)
@@ -520,17 +507,3 @@ class SmokeBackend(SystemBackend):
 
     def latest_scan(self) -> ScanRow | None:
         return None
-
-
-def _require_scan(db_path: Path, uids: set[str]) -> None:
-    """The confirmed items must come from one scan that still exists, so the plan is never
-    built from another scan (``build_plan`` falls back to the latest one otherwise)."""
-    if len(uids) != 1:
-        raise StadvError("the selection must come from exactly one scan", code="scan_not_found")
-    conn = open_scan_db(db_path, readonly=True)
-    try:
-        row = queries.scan_by_uid(conn, next(iter(uids)))
-    finally:
-        conn.close()
-    if row is None:
-        raise StadvError("the confirmed scan no longer exists; scan again", code="scan_not_found")

@@ -118,6 +118,42 @@ def test_iss_never_touches_hklm_or_anything_outside_app() -> None:
         assert call not in code, call
 
 
+def iss_function(name: str) -> str:
+    """The text of one ``[Code]`` function or procedure, up to its closing ``end;``."""
+    code = "\n".join(iss_sections()["code"])
+    match = re.search(rf"^(?:function|procedure) {name}\b.*?^end;$", code, re.MULTILINE | re.DOTALL)
+    assert match is not None, name
+    return match.group(0)
+
+
+def test_iss_uninstall_deletes_an_empty_user_path() -> None:
+    """Removing the only PATH entry deletes HKCU\\Environment\\Path instead of leaving an
+    empty value (also when only ';' and spaces are left); otherwise the rest of the PATH is
+    written back."""
+    body = iss_function("RemoveAppFromPath")
+    lines = [ln.strip() for ln in body.splitlines()]
+    i = lines.index("if NoEntries(Kept) then")
+    assert lines[i + 1] == "Result := RegDeleteValue(HKCU, EnvironmentKey, 'Path')"
+    assert lines[i + 2] == "else"
+    assert (
+        lines[i + 3] == "Result := RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Kept);"
+    )
+    # nothing is written or deleted unless the {app} entry was really there
+    assert (
+        lines.index("if not Removed then") < i
+        and lines[lines.index("if not Removed then") + 1] == "Exit;"
+    )
+    assert body.count("RegWrite") == 1 and body.count("RegDelete") == 1
+    no_entries = [ln.strip() for ln in iss_function("NoEntries").splitlines()]
+    assert "StringChangeEx(Rest, ';', '', True);" in no_entries
+    assert "Result := Trim(Rest) = '';" in no_entries
+    # the uninstaller broadcasts the change only when the PATH was edited
+    uninstall = iss_function("CurUninstallStepChanged")
+    assert (
+        "if RemoveAppFromPath() then" in uninstall and "BroadcastEnvironmentChange();" in uninstall
+    )
+
+
 def test_iss_files_icons_run_and_tasks() -> None:
     files = iss_entries("files")
     assert [f["destdir"] for f in files] == ["{app}"]
@@ -159,7 +195,23 @@ def test_iss_languages_and_messages() -> None:
         name, _, _ = line.partition("=")
         lang, _, key = name.partition(".")
         keys.setdefault(lang, set()).add(key)
-    assert keys["en"] == keys["ko"] == keys["ja"] == {"CommandLine", "AddToPath", "DataKept"}
+    assert (
+        keys["en"]
+        == keys["ko"]
+        == keys["ja"]
+        == {"CommandLine", "AddToPath", "DataKept", "MoveInProgress", "MoveInProgressUninstall"}
+    )
+    messages: dict[str, set[str]] = {}
+    for line in iss_sections()["messages"]:
+        name, _, _ = line.partition("=")
+        lang, _, key = name.partition(".")
+        messages.setdefault(lang, set()).add(key)
+    assert (
+        messages["en"]
+        == messages["ko"]
+        == messages["ja"]
+        == {"WelcomeLabel2", "SetupAppRunningError", "UninstallAppRunningError"}
+    )
 
 
 def test_iss_referenced_files_exist() -> None:
@@ -401,3 +453,37 @@ def test_icon_reader_rejects_garbage() -> None:
     make_icon = load("icon/make_icon.py")
     with pytest.raises(ValueError, match="not an icon"):
         make_icon.read_ico(b"\0\0\2\0\0\0")
+
+
+def test_iss_never_upgrades_or_uninstalls_during_a_move() -> None:
+    """The app holds MOVE_MUTEX_NAME while it moves items; Setup and Uninstall refuse to
+    run while it exists (AppMutex at start-up, PrepareToInstall before [InstallDelete] and
+    the in-use check, InitializeUninstall)."""
+    from storage_advisor.gui.shutdown import MOVE_MUTEX_NAME
+
+    text = ISS_PATH.read_text(encoding="utf-8-sig")
+    assert f'#define MoveMutex "{MOVE_MUTEX_NAME}"' in text
+    assert "Global\\" not in MOVE_MUTEX_NAME and "," not in MOVE_MUTEX_NAME
+    assert iss_setup()["AppMutex"] == "{#MoveMutex}"
+    check = [ln.strip() for ln in iss_function("MoveInProgress").splitlines()]
+    assert "Result := CheckForMutexes('{#MoveMutex}');" in check
+    prepare = [ln.strip() for ln in iss_function("PrepareToInstall").splitlines()]
+    assert prepare[0] == "function PrepareToInstall(var NeedsRestart: Boolean): String;"
+    i = prepare.index("if MoveInProgress() then")
+    assert prepare[i + 1] == "Result := CustomMessage('MoveInProgress')"
+    assert prepare[i + 3] == "Result := '';"
+    uninstall = [ln.strip() for ln in iss_function("InitializeUninstall").splitlines()]
+    assert "Result := not MoveInProgress();" in uninstall
+    assert (
+        "SuppressibleMsgBox(CustomMessage('MoveInProgressUninstall'), mbError, MB_OK, IDOK);"
+        in uninstall
+    )
+    custom = {ln.partition("=")[0]: ln.partition("=")[2] for ln in iss_sections()["custommessages"]}
+    assert "let it finish, then run setup again" in custom["en.MoveInProgress"].casefold()
+    assert "휴지통으로 옮기는 중" in custom["ko.MoveInProgress"]
+    assert "ごみ箱" in custom["ja.MoveInProgress"]
+    messages = {ln.partition("=")[0]: ln.partition("=")[2] for ln in iss_sections()["messages"]}
+    for lang in ("en", "ko", "ja"):
+        for key in ("SetupAppRunningError", "UninstallAppRunningError"):
+            assert "%1" in messages[f"{lang}.{key}"], (lang, key)
+    assert "moving items to the Recycle Bin" in messages["en.SetupAppRunningError"]

@@ -189,8 +189,13 @@ class Banner:
 class ConfirmContent:
     title: str
     headline: str
+    """How many items move."""
+    sizes: tuple[str, str]
+    """Two labelled sizes: what the Recycle Bin receives (max of logical and allocated, as
+    ``stadv clean``; it drives the big-batch and capacity checks) and the space expected to
+    be freed (the results page's "Selected" total: exclusive allocated reclaim)."""
     lines: tuple[str, ...]
-    """Per-rule breakdown."""
+    """Per-rule breakdown (Recycle Bin sizes)."""
     volumes: tuple[str, ...]
     """Recycle Bin capacity lines."""
     notes: tuple[str, ...]
@@ -450,6 +455,8 @@ class ResultsModel:
 
     @property
     def selected_bytes(self) -> int:
+        """Space expected to be freed: the exclusive allocated reclaim shown on the rows
+        (not the Recycle Bin size of :func:`~storage_advisor.session.clean.total_size`)."""
         return sum(self._rows[i].size for i in self._selected)
 
     # -- text ----------------------------------------------------------------------------
@@ -525,11 +532,10 @@ class ResultsModel:
         notes.append(tr(lang, "gui.confirm.space"))
         return ConfirmContent(
             title=tr(lang, "gui.confirm.title"),
-            headline=tr(
-                lang,
-                "gui.confirm.headline",
-                count=count_text(lang, len(items)),
-                size=format_size(total_size(items)),
+            headline=tr(lang, "gui.confirm.headline", count=count_text(lang, len(items))),
+            sizes=(
+                tr(lang, "gui.confirm.bin_size", size=format_size(total_size(items))),
+                tr(lang, "gui.confirm.freed", size=format_size(self.selected_bytes)),
             ),
             lines=tuple(lines),
             volumes=tuple(capacity_line(v, lang) for v in volumes),

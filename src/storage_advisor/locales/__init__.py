@@ -151,6 +151,8 @@ MESSAGES["en"].update(
         "reason.not_bulk": "needs review: --select <handle>",
         "reason.sync_root": "sync folder: needs --allow-sync-root",
         "reason.app_running": "application running",
+        "reason.not_confirmed": "not the item that was confirmed (the scan changed); "
+        "load the results again",
         "reason.missing": "no longer exists",
         "reason.path_changed": "path now resolves elsewhere",
         "reason.kind_changed": "file/folder type changed",
@@ -255,6 +257,7 @@ MESSAGES["ko"].update(
         "reason.not_bulk": "검토 필요: --select <핸들>",
         "reason.sync_root": "동기화 폴더: --allow-sync-root 필요",
         "reason.app_running": "앱 실행 중",
+        "reason.not_confirmed": "확인한 항목이 아님(스캔이 바뀜). 결과를 다시 여세요",
         "reason.missing": "더 이상 존재하지 않음",
         "reason.path_changed": "경로가 다른 곳을 가리킴",
         "reason.kind_changed": "파일/폴더 종류가 바뀜",
@@ -677,7 +680,11 @@ MESSAGES["en"].update(
         "gui.banner.storage_sense": "Storage Sense empties the Recycle Bin after {days} day(s): "
         "moved items can be restored for about {days} day(s) only.",
         "gui.confirm.title": "Move to the Recycle Bin?",
-        "gui.confirm.headline": "{count} ({size}) will be moved to the Recycle Bin.",
+        "gui.confirm.headline": "{count} will be moved to the Recycle Bin.",
+        "gui.confirm.bin_size": "Size in the Recycle Bin: {size} (counts against its size "
+        "limit; the whole size of each item)",
+        "gui.confirm.freed": 'Expected to free: about {size} (the "Selected" total; space '
+        "shared with other files through hard links is not counted)",
         "gui.confirm.restore": "You can restore them from the Recycle Bin until it is emptied.",
         "gui.confirm.review": "Includes {n:,} REVIEW item(s) you checked yourself.",
         "gui.confirm.storage_sense": "Warning: Storage Sense empties the Recycle Bin after "
@@ -691,6 +698,8 @@ MESSAGES["en"].update(
         "gui.execute.note": "Each item is checked again right before it moves.",
         "gui.execute.progress": "{done} of {total} done",
         "gui.execute.busy_close": "Items are being moved. Please wait until it finishes.",
+        "gui.execute.shutdown_reason": "Storage Advisor is moving items to the Recycle Bin. "
+        "Wait until it finishes.",
         "gui.result.title": "Done",
         "gui.result.summary": "Moved {ok} of {total} to the Recycle Bin ({size}).",
         "gui.result.not_moved": "{n:,} item(s) were not moved; see the reason for each.",
@@ -751,6 +760,8 @@ MESSAGES["en"].update(
         "gui.err.root_is_reparse": "The folder is a link or junction; links are never followed.",
         "gui.err.unresolvable": "The folder path cannot be resolved.",
         "gui.err.not_absolute": "STADV_HOME must be a full path.",
+        "gui.err.not_one_scan": "The selection does not come from one scan. Open the results "
+        "again.",
         "gui.warn.root_cloud_tagged": "This folder is a cloud sync folder; only its local "
         "contents are counted.",
         "gui.warn.volume_path_failed": "The drive could not be examined; sizes may be approximate.",
@@ -863,7 +874,10 @@ MESSAGES["ko"].update(
         "gui.banner.storage_sense": "저장소 센스가 {days}일 후 휴지통을 비웁니다. 옮긴 항목은 "
         "약 {days}일 동안만 복원할 수 있습니다.",
         "gui.confirm.title": "휴지통으로 옮길까요?",
-        "gui.confirm.headline": "{count}({size})를 휴지통으로 옮깁니다.",
+        "gui.confirm.headline": "{count}를 휴지통으로 옮깁니다.",
+        "gui.confirm.bin_size": "휴지통에 들어갈 크기: {size} (휴지통 한도에 포함, 항목 전체 크기)",
+        "gui.confirm.freed": '확보 예상: 약 {size} ("선택" 합계와 같음, 하드 링크로 다른 파일과 '
+        "공유하는 공간 제외)",
         "gui.confirm.restore": "휴지통을 비우기 전까지는 휴지통에서 복원할 수 있습니다.",
         "gui.confirm.review": "직접 선택한 REVIEW 항목 {n:,}개가 포함됩니다.",
         "gui.confirm.storage_sense": "주의: 저장소 센스가 {days}일 후 휴지통을 비웁니다.",
@@ -875,6 +889,8 @@ MESSAGES["ko"].update(
         "gui.execute.note": "각 항목은 옮기기 직전에 다시 확인합니다.",
         "gui.execute.progress": "{total}개 중 {done}개 완료",
         "gui.execute.busy_close": "항목을 옮기는 중입니다. 끝날 때까지 기다려 주세요.",
+        "gui.execute.shutdown_reason": "Storage Advisor가 항목을 휴지통으로 옮기는 중입니다. "
+        "끝날 때까지 기다려 주세요.",
         "gui.result.title": "완료",
         "gui.result.summary": "{total}개 중 {ok}개를 휴지통으로 옮겼습니다({size}).",
         "gui.result.not_moved": "{n:,}개는 옮기지 않았습니다. 항목별 사유를 확인하세요.",
@@ -934,6 +950,7 @@ MESSAGES["ko"].update(
         "gui.err.root_is_reparse": "링크 또는 정션 폴더입니다. 링크는 따라가지 않습니다.",
         "gui.err.unresolvable": "폴더 경로를 확인할 수 없습니다.",
         "gui.err.not_absolute": "STADV_HOME은 전체 경로여야 합니다.",
+        "gui.err.not_one_scan": "선택한 항목이 한 스캔에서 나온 것이 아닙니다. 결과를 다시 여세요.",
         "gui.warn.root_cloud_tagged": "클라우드 동기화 폴더입니다. 로컬에 있는 내용만 "
         "계산했습니다.",
         "gui.warn.volume_path_failed": "드라이브를 확인하지 못해 크기가 대략적일 수 있습니다.",

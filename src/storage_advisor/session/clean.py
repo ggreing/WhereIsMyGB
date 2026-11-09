@@ -17,17 +17,30 @@ Typical use::
         summary = session.execute(items, confirm_changed=..., on_result=...)
         summary.exit_code                              # core.errors.ExitCode
 
+A front end that shows a plan, lets the user confirm items and moves them later (the
+GUI) plans again with :meth:`CleanSession.open_confirmed` instead of
+:meth:`~CleanSession.open`. That plan is built against exactly the confirmed scan (full
+``scan_uid``; a scan that is gone is an error, never a fall back to the latest scan),
+and only items whose finding id *and* path key match a confirmed item can run. Every
+other confirmed item is reported as excluded with its reason::
+
+    with clean_session(CleanRequest(), runtime) as session:
+        confirmed = session.open_confirmed([Confirmed.of(i) for i in items])
+        summary = session.execute(confirmed.items, ...)
+        confirmed.excluded                             # confirmed but not executable
+
 Exit status of a run (``CleanSummary.exit_code``): OK when every item was recycled,
-PARTIAL when some were refused or skipped or when an explicitly requested handle could
-not be used (:attr:`CleanSession.floor`), ERROR for a permanent-delete alarm, a timeout
-or an interrupted item.
+PARTIAL when some were refused or skipped or when an explicitly requested handle or a
+confirmed item could not be used (:attr:`CleanSession.floor`), ERROR for a
+permanent-delete alarm, a timeout or an interrupted item.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from storage_advisor.core.appdirs import AppDirs, ensure_dirs, resolve_dirs
@@ -36,6 +49,7 @@ from storage_advisor.core.lock import DataDirLock
 from storage_advisor.rules.context import JudgeContext, gather_context
 from storage_advisor.rules.loader import load_rules
 from storage_advisor.rules.model import Rule
+from storage_advisor.store import queries
 from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
 from storage_advisor.trash.audit import AuditLog
 from storage_advisor.trash.guard import Verdict
@@ -48,8 +62,11 @@ from storage_advisor.trash.model import (
     Reason,
 )
 from storage_advisor.trash.service import (
+    CleanRefusedError,
     CleanRequest,
     CleanRuntime,
+    CleanUsageError,
+    Excluded,
     Plan,
     VolumePlan,
     build_plan,
@@ -61,6 +78,8 @@ from storage_advisor.trash.service import (
 __all__ = [
     "CleanSession",
     "CleanSummary",
+    "Confirmed",
+    "ConfirmedPlan",
     "clean_session",
     "exceeds",
     "exit_code_for",
@@ -167,6 +186,36 @@ class CleanSummary:
         return self.floor if code is ExitCode.OK else code
 
 
+@dataclass(frozen=True, slots=True)
+class Confirmed:
+    """An item the user confirmed: its full scan uid, finding id and path key."""
+
+    scan_uid: str
+    finding_id: int
+    path_key: str
+    path: str = ""
+    """Shown in the exclusion when the item cannot run (may be empty)."""
+
+    @classmethod
+    def of(cls, item: Item) -> Confirmed:
+        return cls(item.scan_uid, item.target.finding.id, item.target.path_key, item.path)
+
+    @property
+    def handle(self) -> str:
+        return f"{self.scan_uid[:6]}:{self.finding_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmedPlan:
+    """The plan of :meth:`CleanSession.open_confirmed`."""
+
+    plan: Plan
+    items: list[Item] = field(default_factory=list)
+    """The confirmed items that may run, in pool order (nothing else is ever here)."""
+    excluded: list[Excluded] = field(default_factory=list)
+    """Confirmed items that cannot run, in confirmed order, with their reason."""
+
+
 class CleanSession:
     """One ``clean`` run over the current scan (see module docstring).
 
@@ -190,6 +239,8 @@ class CleanSession:
         self._gather = gather
         self.rules: dict[str, Rule] = {}
         self._plan: Plan | None = None
+        self._confirmed_floor: ExitCode | None = None
+        """Set by :meth:`open_confirmed`: the floor of a confirmed plan."""
 
     @property
     def plan(self) -> Plan:
@@ -205,6 +256,7 @@ class CleanSession:
             trash.service.CleanUsageError: an unusable ``--exclude`` handle.
         """
         self.rules = load_rules(self.data_dir).by_id
+        self._confirmed_floor = None
         conn = open_scan_db(self.db_path, readonly=True)
         try:
             self._plan = build_plan(
@@ -214,9 +266,92 @@ class CleanSession:
             conn.close()
         return self._plan
 
+    def open_confirmed(self, confirmed: Sequence[Confirmed]) -> ConfirmedPlan:
+        """Load the rules and plan exactly the ``confirmed`` items of their scan.
+
+        The plan is built against the scan with the confirmed full ``scan_uid``: the
+        handles carry the whole uid, so a 6-character prefix shared with another scan
+        cannot pick the wrong scan, and a scan that is gone never falls back to the
+        latest one. The session request's ``allow_sync_root`` and ``max_scan_age_s``
+        apply; its filters, ``select`` and ``exclude`` do not. A confirmed item runs only
+        when the plan has its finding id with the same path key. The others are excluded
+        with the plan's reason (application running, not selectable, no such finding...;
+        the confirmed path is shown when the plan has none) or ``not_confirmed`` when that
+        finding is now another item, or when it was confirmed twice with different path
+        keys (exact duplicates count once). :attr:`floor` then depends on the confirmed
+        items only: PARTIAL when any of them is excluded.
+
+        Raises:
+            trash.service.CleanUsageError: ``not_one_scan``, the items do not come from
+                exactly one scan (or there are none).
+            trash.service.CleanRefusedError: ``scan_not_found``, the confirmed scan no
+                longer exists; or the scan is not current / too old.
+        """
+        uids = {c.scan_uid for c in confirmed}
+        if len(uids) != 1:
+            raise CleanUsageError(
+                "the confirmed items must come from exactly one scan", code="not_one_scan"
+            )
+        (uid,) = uids
+        wanted: dict[int, Confirmed] = {}
+        conflicting: set[int] = set()
+        for c in confirmed:
+            first = wanted.setdefault(c.finding_id, c)
+            if first.path_key != c.path_key:
+                conflicting.add(c.finding_id)
+        request = CleanRequest(
+            select=tuple(f"{uid}:{fid}" for fid in wanted),
+            allow_sync_root=self.request.allow_sync_root,
+            max_scan_age_s=self.request.max_scan_age_s,
+        )
+        self.rules = load_rules(self.data_dir).by_id
+        conn = open_scan_db(self.db_path, readonly=True)
+        try:
+            row = queries.scan_by_uid(conn, uid)
+            if row is None:
+                raise CleanRefusedError(
+                    f"scan {uid[:6]} no longer exists; scan again",
+                    code=Reason.SCAN_NOT_FOUND.value,
+                )
+            # scan=row: even if no handle resolved, the plan could not be another scan's.
+            plan = build_plan(
+                conn, request, rules=self.rules, processes=self.runtime.processes, scan=row
+            )
+        finally:
+            conn.close()
+        self._plan = plan
+        planned = {it.target.finding.id: it for it in plan.items_for(plan.explicit)}
+        # build_plan reports a requested handle as given (full uid) and an item it left
+        # out of the pool by its short handle; both name this scan's finding.
+        reasons = {e.handle: e for e in reversed(plan.excluded)}
+        runnable: set[int] = set()
+        excluded: list[Excluded] = []
+        for fid, c in wanted.items():
+            path = c.path or None
+            it = planned.get(fid)
+            if fid in conflicting:
+                excluded.append(Excluded(c.handle, path, Reason.NOT_CONFIRMED, "confirmed twice"))
+            elif it is None:
+                e = (
+                    reasons.get(f"{uid}:{fid}")
+                    or reasons.get(c.handle)
+                    or Excluded(c.handle, path, Reason.FINDING_NOT_FOUND)
+                )
+                excluded.append(dataclasses.replace(e, handle=c.handle, path=e.path or path))
+            elif it.scan_uid == c.scan_uid and it.target.path_key == c.path_key:
+                runnable.add(fid)
+            else:
+                excluded.append(Excluded(c.handle, path, Reason.NOT_CONFIRMED, size=it.size))
+        self._confirmed_floor = ExitCode.PARTIAL if excluded else ExitCode.OK
+        return ConfirmedPlan(plan, plan.items_for(runnable), excluded)
+
     @property
     def floor(self) -> ExitCode:
-        """PARTIAL when an explicitly requested (``select``) handle cannot be used."""
+        """PARTIAL when an explicitly requested (``select``) handle cannot be used; after
+        :meth:`open_confirmed`, when a confirmed item cannot be used (the request's
+        ``select`` is not part of that plan)."""
+        if self._confirmed_floor is not None:
+            return self._confirmed_floor
         requested = set(self.request.select)
         unusable = any(e.handle in requested for e in self.plan.excluded)
         return ExitCode.PARTIAL if unusable else ExitCode.OK

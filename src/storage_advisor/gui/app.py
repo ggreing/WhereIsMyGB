@@ -10,6 +10,13 @@ The application uses the Fusion style, which follows the Windows light/dark sett
 window icon is ``storage-advisor.ico`` next to this module (drawn by
 ``packaging/icon/make_icon.py``; the same file is the exe and installer icon).
 
+While items are being moved, :func:`session_end_filter` (a native event filter on the
+application) consumes ``WM_QUERYENDSESSION`` (sign-out, shutdown, the installer's Restart
+Manager) and answers FALSE before Qt sees it; Qt's ``commitDataRequest`` path is not used
+(see ``gui.shutdown``). If the event loop returns anyway while a task thread still runs,
+:func:`main` waits for it (``MainWindow.finish_tasks``) so a running ``QThread`` is never
+destroyed.
+
 ``--smoke [--smoke-out FILE]`` builds the main window offscreen over
 :class:`~storage_advisor.gui.backend.SmokeBackend` (no folder suggestions, no scan
 database: nothing is listed, scanned or written), prints one JSON line (versions, frozen,
@@ -22,7 +29,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +37,7 @@ from storage_advisor import __version__
 from storage_advisor.locales import detect_lang, tr
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QAbstractNativeEventFilter
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
@@ -43,6 +51,8 @@ __all__ = [
     "build_window",
     "create_app",
     "main",
+    "native_filter",
+    "session_end_filter",
     "smoke",
     "smoke_info",
     "unavailable_text",
@@ -179,6 +189,44 @@ def build_window(lang: str, backend: Backend | None = None) -> MainWindow:
     return MainWindow(backend if backend is not None else SystemBackend(lang))
 
 
+def _as_bytes(value: Any) -> bytes:
+    """``nativeEventFilter``'s event type (a ``QByteArray`` in PySide6) as bytes."""
+    data = getattr(value, "data", None)
+    return bytes(data()) if callable(data) else bytes(value)
+
+
+def native_filter(consume: Callable[[bytes, int], bool]) -> QAbstractNativeEventFilter:
+    """A ``QAbstractNativeEventFilter`` that consumes a native message (answering 0) when
+    ``consume(event_type, message pointer)`` is true and lets Qt handle every other one.
+    An exception in ``consume`` never consumes a message."""
+    from PySide6.QtCore import QAbstractNativeEventFilter
+
+    class _Filter(QAbstractNativeEventFilter):
+        def nativeEventFilter(self, eventType: Any, message: Any) -> object:  # noqa: N802, N803
+            try:
+                if consume(_as_bytes(eventType), int(message)):
+                    return True, 0
+            except Exception:  # never break Qt's message handling
+                return False, 0
+            return False, 0
+
+    return _Filter()
+
+
+def session_end_filter(window: MainWindow) -> QAbstractNativeEventFilter:
+    """The application's native event filter for the end of the session: while
+    ``window.blocks_session_end`` (a move runs) it consumes ``WM_QUERYENDSESSION`` so
+    Windows gets FALSE (do not end the session) and Qt never enters its session-manager
+    state; at any other time it changes nothing."""
+    from storage_advisor.gui.shutdown import blocks_query_end_session
+
+    return native_filter(
+        lambda event_type, message: blocks_query_end_session(
+            event_type, message, moving=window.blocks_session_end
+        )
+    )
+
+
 def smoke_info(window: MainWindow) -> dict[str, Any]:
     """What ``--smoke`` reports about a constructed window (all read-only)."""
     import PySide6
@@ -256,8 +304,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     _set_app_id()
     app = create_app(_without_lang(args))
     window = build_window(lang)
+    session_filter = session_end_filter(window)
+    app.installNativeEventFilter(session_filter)
     window.show()
-    return int(app.exec())
+    code = int(app.exec())
+    window.finish_tasks(app.processEvents)  # the filter stays installed meanwhile
+    app.removeNativeEventFilter(session_filter)
+    return code
 
 
 if __name__ == "__main__":  # pragma: no cover

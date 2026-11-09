@@ -35,7 +35,13 @@ App Control in enforced mode blocks them; see the README FAQ.
   information page: what the app does and never does, privacy (no network, telemetry or
   auto-update), permissions, what is installed where, registry use, the data folder,
   uninstalling and requirements. Uninstalling (Settings > Apps) removes the program files only and keeps your
-  data in `%LOCALAPPDATA%\stadv`. Upgrades close a running Storage Advisor first. The
+  data in `%LOCALAPPDATA%\stadv`. It removes only its own entry from your PATH; when that
+  was the only entry, the now empty user `Path` value is deleted instead of being left
+  behind. Upgrades close a running Storage Advisor first. While Storage Advisor is moving
+  items to the Recycle Bin, Setup and the uninstaller wait: when they start they say so
+  and let you retry (OK) or quit (Cancel), and Setup checks again on the "Preparing to
+  Install" page and stops with "let it finish, then run Setup again" before any program
+  file is replaced or removed. The
   install folder holds the windowed `StorageAdvisor.exe` and the console `stadv.exe`
   side by side (`stadv.exe` never loads Qt); Qt is trimmed to QtCore, QtGui and QtWidgets
   and kept as separate, replaceable DLLs (LGPL-3.0). New app icon (drawn by
@@ -53,10 +59,19 @@ App Control in enforced mode blocks them; see the README FAQ.
   are checked for you, REVIEW items only when you check them yourself, and items that are
   left out, protected or not selectable are shown greyed out with the reason and cannot
   be checked. Commands such as `docker system prune` are shown with a Copy button and
-  never run. Moving asks for confirmation (count, size, the Recycle Bin of each drive,
-  "you can restore them from the Recycle Bin", the Storage Sense auto-empty warning;
-  Cancel is the default) and then goes through exactly the same checks as
-  `stadv clean --select ... --execute`; items changed since the scan are skipped. When
+  never run. Moving asks for confirmation (count, the size the Recycle Bin receives and,
+  labelled separately, the space expected to be freed, which is the same figure as the
+  "Selected" total; the Recycle Bin of each drive, "you can restore them from the Recycle
+  Bin", the Storage Sense auto-empty warning; Cancel is the default) and then goes through
+  exactly the same checks as `stadv clean --select ... --execute`, planned against exactly
+  the scan and items you confirmed (anything else is reported as not included, with the
+  reason); items changed since the scan are skipped. While items are moving, closing the
+  window is refused, and so is a Windows sign-out or shutdown: Windows lists Storage
+  Advisor on its sign-out/shutdown screen with the reason "Storage Advisor is moving items
+  to the Recycle Bin". If you choose to sign out or shut down anyway, the history marks
+  the item in progress as interrupted. Setup and the uninstaller do not run during a move
+  either (see the installer above). A scan that fails after you pressed
+  Cancel reports its error instead of "cancelled". When
   Storage Advisor runs as administrator the window says so and the move button is
   disabled. Also a history page and a diagnostics and about page. English and Korean
   (Windows display language by default, `--lang`), light and dark mode, high-DPI. Qt is
