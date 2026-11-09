@@ -348,6 +348,9 @@ def test_about_and_diagnostics(win: MainWindow) -> None:
     assert win.stack.currentWidget() is win.about
     win.about.run_button.click()
     assert win.about.tree.topLevelItemCount() == 1
+    section = win.about.tree.topLevelItem(0)
+    assert section is not None and section.isFirstColumnSpanned()
+    assert section.text(0)  # the spanned column carries the section title
     assert win.about.summary.text() == "1 OK, 1 WARN, 0 FAIL, 0 INFO"
     win.go_back()
     assert win.stack.currentWidget() is win.home

@@ -924,7 +924,8 @@ class _AboutPage(QWidget):
         lang = self.win.lang
         self.tree.clear()
         for title, checks in diagnostics_rows(report, lang):
-            top = QTreeWidgetItem(self.tree, ["", title])
+            # A spanned row shows only column 0, so the section title goes there.
+            top = QTreeWidgetItem(self.tree, [title])
             top.setFirstColumnSpanned(True)
             font = top.font(0)
             font.setBold(True)
