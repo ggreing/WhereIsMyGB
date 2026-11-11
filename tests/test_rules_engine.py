@@ -11,14 +11,14 @@ import pytest
 
 from fixtures.system import NOW_NS, make_ctx
 from fixtures.trees import DAY_NS, TreeBuilder
-from storage_advisor.core.models import DirFlags, FileFlags, FindingRecord
-from storage_advisor.rules.context import JudgeContext
-from storage_advisor.rules.engine import Judgement, judge
-from storage_advisor.rules.loader import load_builtin_rules
-from storage_advisor.rules.matchers import compile_rules
-from storage_advisor.rules.model import Rule
-from storage_advisor.rules.schema import validate_document
-from storage_advisor.rules.tree import TreeView
+from wheremygb.core.models import DirFlags, FileFlags, FindingRecord
+from wheremygb.rules.context import JudgeContext
+from wheremygb.rules.engine import Judgement, judge
+from wheremygb.rules.loader import load_builtin_rules
+from wheremygb.rules.matchers import compile_rules
+from wheremygb.rules.model import Rule
+from wheremygb.rules.schema import validate_document
+from wheremygb.rules.tree import TreeView
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 
@@ -362,10 +362,10 @@ def test_windows_temp_inside_windir_is_shown_as_protected_guidance() -> None:
 
 def test_tool_folder_is_protected() -> None:
     b = profile_tree()
-    b.f("AppData/Local/stadv/scan.db")
-    ctx = make_ctx(PROFILE, tool=(PROFILE + r"\AppData\Local\stadv",))
+    b.f("AppData/Local/WhereDidMyGBGo/scan.db")
+    ctx = make_ctx(PROFILE, tool=(PROFILE + r"\AppData\Local\WhereDidMyGBGo",))
     _, f = run(b.build(), ctx)
-    assert f[r"AppData\Local\stadv"].block_reason == "protected:tool"
+    assert f[r"AppData\Local\WhereDidMyGBGo"].block_reason == "protected:tool"
 
 
 # --- sync roots, cloud, incomplete listings -----------------------------------------------------

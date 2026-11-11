@@ -1,8 +1,8 @@
-# UI 디자인: Storage Advisor 데스크톱 창
+# UI 디자인: WhereDidMyGBGo 데스크톱 창
 
 > 2026-11-11 화면 개편의 시각 체계다. 승인된 시안(드라이브 선택, 검사 중, 결과, 확인 창, 결과 다크 모드 다섯 장)을 Qt Widgets로 옮긴 결과를 기준으로 적었다. 동작과 안전 규칙은 DESIGN §10.5, 등급과 공간 보기는 §10.6, 제품 원칙은 `PRODUCT.md`에 있다.
 >
-> 코드: `src/storage_advisor/gui/theme.py`(토큰, 글자 크기, 스타일 시트), `gui/icons.py`(아이콘), `gui/widgets.py`(직접 그리는 부품), `gui/window.py`(화면), `gui/presenter.py`(모든 문구와 규칙). 화면 확인: `packaging/capture_gui.py`.
+> 코드: `src/wheremygb/gui/theme.py`(토큰, 글자 크기, 스타일 시트), `gui/icons.py`(아이콘), `gui/widgets.py`(직접 그리는 부품), `gui/window.py`(화면), `gui/presenter.py`(모든 문구와 규칙). 화면 확인: `packaging/capture_gui.py`.
 
 ## 1. 원칙
 
@@ -14,7 +14,7 @@
 
 ## 2. 색 토큰
 
-모든 색은 `gui/theme.py`의 `Theme` 토큰이다. 표준 위젯은 토큰으로 만든 스타일 시트(`stylesheet()`)와 팔레트를, 직접 그리는 부품은 그리는 시점의 토큰(`widgets.current()`)을 쓴다. 다크 모드는 Windows 설정을 실시간으로 따른다(`QStyleHints.colorScheme`). `STADV_THEME=light|dark`로 덮어쓸 수 있다.
+모든 색은 `gui/theme.py`의 `Theme` 토큰이다. 표준 위젯은 토큰으로 만든 스타일 시트(`stylesheet()`)와 팔레트를, 직접 그리는 부품은 그리는 시점의 토큰(`widgets.current()`)을 쓴다. 다크 모드는 Windows 설정을 실시간으로 따른다(`QStyleHints.colorScheme`). `WHEREMYGB_THEME=light|dark`로 덮어쓸 수 있다.
 
 | 토큰 | 밝은 테마 | 어두운 테마 | 쓰임 |
 |---|---|---|---|
@@ -89,7 +89,7 @@
 
 | 부품 | 모양 | 상태 |
 |---|---|---|
-| 탐색 레일 (`NavRail`, `NavButton`) | 위에 표지(파란 타일 + 휴지통 아이콘) "Storage Advisor", 항목 넷, 아래에 안내 메모 | 현재: `accent_soft` 배경과 `accent` 글자. 꺼짐(검사·이동 중, 결과 없음): `ink3`, 70%. 좁은 창: 아이콘만, 이름은 툴팁 |
+| 탐색 레일 (`NavRail`, `NavButton`) | 위에 표지(앱 아이콘과 같은 도망가는 유령, 32 px, 두 테마 모두 같은 브랜드 색) "WhereDidMyGBGo", 항목 넷, 아래에 안내 메모 | 현재: `accent_soft` 배경과 `accent` 글자. 꺼짐(검사·이동 중, 결과 없음): `ink3`, 70%. 좁은 창: 아이콘만, 이름은 툴팁 |
 | 주 버튼 | `accent` 채움, 15 px 600 | 마우스 올림 `accent_hover`, 꺼짐 `bar` 바탕 |
 | 보조 버튼 | `panel`, 1 px `line` | 마우스 올림 `panel2` |
 | 링크 버튼 | 글자만 `accent` | 마우스 올림 밑줄 |
@@ -111,9 +111,10 @@
 
 `gui/icons.py`의 24 × 24 격자 선 그림(2 px 선, 둥근 끝과 이음)이다. SVG 경로 부분 집합을 점 목록으로 바꿔 `QPainterPath`로 그린다. 이미지 파일과 QtSvg를 싣지 않는다.
 
+탐색 레일의 표지는 선 그림이 아니라 앱 아이콘과 같은 채운 그림(`gui/mark.py`, ADR-0012)이다. 파란 타일 `#0B5CD5`, 흰 유령, 눈 `#0B2E66`, 속도선 `#9CC2FF`로, 테마와 상관없이 같은 색이다.
+
 | 이름 | 쓰임 |
 |---|---|
-| `brand` | 표지(휴지통) |
 | `drive`, `list`, `history`, `about` | 탐색 레일 |
 | `safe`, `check`, `danger` | 등급(원 안의 체크, 원 안의 느낌표, 삼각형) |
 | `lock`, `tick` | 옮길 수 없음, 체크 |

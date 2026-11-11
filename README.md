@@ -1,6 +1,6 @@
 **English** | [한국어](README.ko.md) | [日本語](README.ja.md)
 
-# Storage Advisor
+# WhereDidMyGBGo
 
 > **Status: v0.0.1 preview (unsigned).** Scanning, rule-based findings, the execution
 > plan, recycle-bin-only cleaning, history and `doctor` work on Windows, in a desktop
@@ -9,9 +9,12 @@
 > signed builds are planned for v0.1.0. Read the preview of every `clean` before you add
 > `--execute`.
 
-Storage Advisor is a Windows-first, open-source desktop app and command-line tool that
+WhereDidMyGBGo is a Windows-first, open-source desktop app and command-line tool that
 scans your local disk and goes beyond "what is big" to explain **"can I remove this, and
 why?"**
+
+The name is the question it answers: *where did my GB go?* The command is `wheremygb`.
+Why this name, and what it replaced: [ADR-0012](docs/adr/0012-rename-to-wheredidmygbgo.md).
 
 ## What it will do
 
@@ -62,47 +65,47 @@ reports also run on Linux and macOS).
 
 ### Windows app (recommended)
 
-1. Download `StorageAdvisor-0.0.1-setup-x64.exe` from the
-   [releases page](https://github.com/ggreing/storage-advisor/releases) (*after release*).
+1. Download `WhereDidMyGBGo-0.0.1-setup-x64.exe` from the
+   [releases page](https://github.com/ggreing/WhereDidMyGBGo/releases) (*after release*).
 2. Run it. **No administrator rights are needed**: it installs for your account only, into
-   `%LOCALAPPDATA%\Programs\Storage Advisor`, and adds Storage Advisor to the Start menu.
-   A desktop icon and the `stadv` command on your PATH are optional (both unticked).
-3. Storage Advisor opens when setup finishes: pick a folder, scan, review the list and
+   `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`, and adds WhereDidMyGBGo to the Start menu.
+   A desktop icon and the `wheremygb` command on your PATH are optional (both unticked).
+3. WhereDidMyGBGo opens when setup finishes: pick a folder, scan, review the list and
    move what you checked to the Recycle Bin.
 
 The previews are **not code-signed**. SmartScreen may show "Windows protected your PC":
 verify the download (below), then click **More info** and **Run anyway**. Smart App
 Control in enforced mode blocks unsigned programs; see the [FAQ](#faq).
 
-**Uninstall:** Settings > Apps > Installed apps > Storage Advisor > Uninstall. This removes
-the program only. Your scan data and cleaning history (`%LOCALAPPDATA%\stadv`) are kept;
+**Uninstall:** Settings > Apps > Installed apps > WhereDidMyGBGo > Uninstall. This removes
+the program only. Your scan data and cleaning history (`%LOCALAPPDATA%\WhereDidMyGBGo`) are kept;
 delete that folder yourself if you no longer need it. Items that are already in the Recycle
-Bin stay there. **Upgrade:** run the newer setup; it closes a running Storage Advisor first.
+Bin stay there. **Upgrade:** run the newer setup; it closes a running WhereDidMyGBGo first.
 
 ### Command line and Python package (advanced)
 
-The installer also contains the command-line tool `stadv.exe` (tick "Add the stadv command
+The installer also contains the command-line tool `wheremygb.exe` (tick "Add the wheremygb command
 to PATH", or run it from the install folder). Without the installer:
 
 **Python package** (Python 3.12+; *after release*):
 
 ```console
-uv tool install storage-advisor        # command line only; or: pipx install storage-advisor
-stadv --version
-pip install "storage-advisor[gui]"     # with the window (Qt/PySide6); start it with stadv-gui
+uv tool install wheremygb        # command line only; or: pipx install wheremygb
+wheremygb --version
+pip install "wheremygb[gui]"     # with the window (Qt/PySide6); start it with wheremygb-gui
 ```
 
 The v0.0.x previews go to TestPyPI first, not to PyPI. Until a version is on PyPI, install
-the wheel attached to its [GitHub release](https://github.com/ggreing/storage-advisor/releases)
+the wheel attached to its [GitHub release](https://github.com/ggreing/WhereDidMyGBGo/releases)
 (dependencies still come from PyPI):
 
 ```console
-uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.0.1/storage_advisor-0.0.1-py3-none-any.whl
+uv tool install https://github.com/ggreing/WhereDidMyGBGo/releases/download/v0.0.1/wheremygb-0.0.1-py3-none-any.whl
 ```
 
 **Command-line zip** (no Python needed; *after release*): download
-`stadv-0.0.1-win-x64.zip`, verify it (below), unzip it to a folder of your choice and run
-`.\stadv.exe` from a terminal in that folder. Keep `stadv.exe` next to its `_internal`
+`wheremygb-0.0.1-win-x64.zip`, verify it (below), unzip it to a folder of your choice and run
+`.\wheremygb.exe` from a terminal in that folder. Keep `wheremygb.exe` next to its `_internal`
 folder. This zip has no window and no Qt.
 
 ### Verify a download
@@ -112,38 +115,38 @@ file was built by this repository's release workflow):
 
 ```console
 # PowerShell: compare with the line for the file in SHA256SUMS
-Get-FileHash .\StorageAdvisor-0.0.1-setup-x64.exe -Algorithm SHA256
+Get-FileHash .\WhereDidMyGBGo-0.0.1-setup-x64.exe -Algorithm SHA256
 # Linux / macOS / Git Bash
 sha256sum -c SHA256SUMS --ignore-missing
 # GitHub CLI: checks the signature and that the file was built from this repository
-gh attestation verify StorageAdvisor-0.0.1-setup-x64.exe --repo ggreing/storage-advisor
-gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
+gh attestation verify WhereDidMyGBGo-0.0.1-setup-x64.exe --repo ggreing/wheremygb
+gh attestation verify wheremygb-0.0.1-win-x64.zip --repo ggreing/wheremygb
 ```
 
 ## Usage
 
-Shown with `uv run stadv` in a copy of this repository (requires Python 3.12+ and
+Shown with `uv run wheremygb` in a copy of this repository (requires Python 3.12+ and
 [uv](https://docs.astral.sh/uv/)); with the package or the exe installed, drop `uv run`.
 
 ```console
-py -3.13 -m uv sync                 # installs stadv into .venv (elsewhere: uv sync)
-uv run stadv scan                   # your profile by default, or: uv run stadv scan D:\work
-uv run stadv report                 # what takes space, findings by rule with handles <scan>:<id>
-uv run stadv report --plan          # one ranked plan: Recycle Bin groups + commands to run yourself
-uv run stadv clean                  # preview only: groups g1, g2, ..., capacity, what is left out
-uv run stadv clean --select 7f3a9c:42,7f3a9c:43 --execute   # move these to the Recycle Bin
-uv run stadv history                # what was moved, where it is in the Recycle Bin
-uv run stadv doctor                 # read-only check-up; --export diag.zip for a bug report
+py -3.13 -m uv sync                 # installs wheremygb into .venv (elsewhere: uv sync)
+uv run wheremygb scan                   # your profile by default, or: uv run wheremygb scan D:\work
+uv run wheremygb report                 # what takes space, findings by rule with handles <scan>:<id>
+uv run wheremygb report --plan          # one ranked plan: Recycle Bin groups + commands to run yourself
+uv run wheremygb clean                  # preview only: groups g1, g2, ..., capacity, what is left out
+uv run wheremygb clean --select 7f3a9c:42,7f3a9c:43 --execute   # move these to the Recycle Bin
+uv run wheremygb history                # what was moved, where it is in the Recycle Bin
+uv run wheremygb doctor                 # read-only check-up; --export diag.zip for a bug report
 ```
 
 - `clean` without `--execute` never moves anything. `--execute` asks for a selection
   (`1-5,8`, `g2`, `-g2.3`, `safe`, `none`, `?`) and a confirmation; add `--yes` to skip
   the prompts (it then needs `--select` handles). REVIEW items can only be picked by handle.
-- Commands such as `ollama rm` or `docker system prune` are only ever shown as text: stadv
+- Commands such as `ollama rm` or `docker system prune` are only ever shown as text: wheremygb
   never runs them.
 - Every command takes `--plain`; `report`, `clean`, `history` and `doctor` take
-  `--lang en|ko` (or set `STADV_LANG`); `scan`, `report` and `doctor` can print `--json`.
-  `STADV_HOME` moves stadv's own data (scan database, audit log) to another local folder.
+  `--lang en|ko` (or set `WHEREMYGB_LANG`); `scan`, `report` and `doctor` can print `--json`.
+  `WHEREMYGB_HOME` moves wheremygb's own data (scan database, audit log) to another local folder.
 
 ## FAQ
 
@@ -153,7 +156,7 @@ click **More info** and then **Run anyway**. Signed builds are planned for v0.1.
 
 **The installer or exe is blocked by Smart App Control.** In enforced mode, Smart App Control blocks
 unsigned programs and there is no way to allow one. Use the Python package instead
-(`uv tool install storage-advisor` or `pipx install storage-advisor`, or the release wheel
+(`uv tool install wheremygb` or `pipx install wheremygb`, or the release wheel
 while a preview is on TestPyPI only); it runs on your own Python and works the same way.
 
 **Why is the exe a folder and not a single file?** A one-file exe unpacks itself to
@@ -162,10 +165,10 @@ layout starts quickly and contains the licence texts of everything it bundles (s
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). In the app it also keeps the Qt
 libraries (LGPL-3.0) as separate files that you can replace.
 
-**Where does Storage Advisor keep its data?** In `%LOCALAPPDATA%\stadv` (scan database,
+**Where does WhereDidMyGBGo keep its data?** In `%LOCALAPPDATA%\WhereDidMyGBGo` (scan database,
 audit log of every move), separate from the program folder
-`%LOCALAPPDATA%\Programs\Storage Advisor`. Uninstalling removes only the program folder.
-`STADV_HOME` moves the data to another local folder.
+`%LOCALAPPDATA%\Programs\WhereDidMyGBGo`. Uninstalling removes only the program folder.
+`WHEREMYGB_HOME` moves the data to another local folder.
 
 ## Development quickstart
 
@@ -174,8 +177,8 @@ Requirements: Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 ```console
 py -3.13 -m uv sync          # Windows; elsewhere: uv sync
 uv run pytest
-uv run stadv --version
-uv run stadv doctor
+uv run wheremygb --version
+uv run wheremygb doctor
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for linting, type checking and the rule review policy.

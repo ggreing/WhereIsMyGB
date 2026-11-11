@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "storage-advisor"
+name = "wheremygb"
 dynamic = ["version"]
 description = "Explains what on your disk can be safely recycled, and why. Rules first, local AI as an advisor, recycle-bin only."
 readme = "README.md"
@@ -41,30 +41,30 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Desktop GUI (ADR-0010): `pip install "storage-advisor[gui]"`, command `stadv-gui`.
+# Desktop GUI (ADR-0010): `pip install "wheremygb[gui]"`, command `wheremygb-gui`.
 # PySide6-Essentials only (no Addons); pinned exactly because the installer ships this Qt
-# build (LGPL-3.0, dynamically linked). Plain `pip install storage-advisor` stays CLI-only.
+# build (LGPL-3.0, dynamically linked). Plain `pip install wheremygb` stays CLI-only.
 gui = [
     "PySide6-Essentials==6.12.0",
 ]
 
 [project.urls]
-Homepage = "https://github.com/ggreing/storage-advisor"
-Repository = "https://github.com/ggreing/storage-advisor"
-Issues = "https://github.com/ggreing/storage-advisor/issues"
-Changelog = "https://github.com/ggreing/storage-advisor/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/ggreing/WhereDidMyGBGo"
+Repository = "https://github.com/ggreing/WhereDidMyGBGo"
+Issues = "https://github.com/ggreing/WhereDidMyGBGo/issues"
+Changelog = "https://github.com/ggreing/WhereDidMyGBGo/blob/main/CHANGELOG.md"
 
 [project.scripts]
-stadv = "storage_advisor.cli.app:main"
+wheremygb = "wheremygb.cli.app:main"
 
 [project.gui-scripts]
-stadv-gui = "storage_advisor.gui.app:main"
+wheremygb-gui = "wheremygb.gui.app:main"
 
 [dependency-groups]
 dev = [
     # The dev environment always has the GUI extra, so mypy checks gui/ and the Qt smoke
     # tests run (they skip cleanly where PySide6 cannot be imported).
-    "storage-advisor[gui]",
+    "wheremygb[gui]",
     "pytest>=9.2",
     "pytest-cov>=7.1",
     "pyfakefs>=6.2",
@@ -80,17 +80,17 @@ build = [
 ]
 
 [tool.hatch.version]
-path = "src/storage_advisor/__about__.py"
+path = "src/wheremygb/__about__.py"
 
 [tool.hatch.build.targets.wheel]
 # Ships every file under the package: the rule catalog (rules/catalog/*.yaml + README.md)
 # and py.typed. Byte-code caches never go in.
-packages = ["src/storage_advisor"]
+packages = ["src/wheremygb"]
 exclude = ["**/__pycache__", "**/*.py[cod]"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "src/storage_advisor",
+    "src/wheremygb",
     "tests",
     "docs",
     "packaging",
@@ -125,7 +125,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "PTH", "S", "ASYNC"]
 
 [tool.ruff.lint.per-file-ignores]
 # The scan.db DDL is kept verbatim from DESIGN §5.3, including its long lines.
-"src/storage_advisor/store/schema.py" = ["E501"]
+"src/wheremygb/store/schema.py" = ["E501"]
 "tests/**" = [
     "S101", # assert is how pytest works
     "S105", # hard-coded "passwords" in fixtures
@@ -134,7 +134,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "PTH", "S", "ASYNC"]
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["storage_advisor"]
+known-first-party = ["wheremygb"]
 
 # --- mypy -------------------------------------------------------------------------------------
 
@@ -158,7 +158,7 @@ xfail_strict = true
 filterwarnings = ["error"]
 
 [tool.coverage.run]
-source = ["storage_advisor"]
+source = ["wheremygb"]
 branch = true
 
 [tool.coverage.report]

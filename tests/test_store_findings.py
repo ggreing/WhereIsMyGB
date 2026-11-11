@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core.errors import WriterError
-from storage_advisor.core.models import FindingRecord, ScanStatus
-from storage_advisor.store import queries
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
-from storage_advisor.store.writer import Writer
 from test_store_writer import PLAN, ROOT, dir_rec, file_rec, preflight, read, scan_status, stats
+from wheremygb.core.errors import WriterError
+from wheremygb.core.models import FindingRecord, ScanStatus
+from wheremygb.store import queries
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.store.writer import Writer
 
 
 def _finding(scan_id: int, target_id: int, **kw: object) -> FindingRecord:

@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from storage_advisor.core import paths
-from storage_advisor.core.models import (
+from wheremygb.core import paths
+from wheremygb.core.models import (
     DirRecord,
     DriveType,
     FileRecord,
@@ -27,12 +27,12 @@ from storage_advisor.core.models import (
     ScanStats,
     ScanStrategy,
 )
-from storage_advisor.rules.context import JudgeContext
-from storage_advisor.rules.engine import run_judgement
-from storage_advisor.rules.model import Rule
-from storage_advisor.rules.tree import TreeView
-from storage_advisor.store.schema import open_scan_db
-from storage_advisor.store.writer import Writer
+from wheremygb.rules.context import JudgeContext
+from wheremygb.rules.engine import run_judgement
+from wheremygb.rules.model import Rule
+from wheremygb.rules.tree import TreeView
+from wheremygb.store.schema import open_scan_db
+from wheremygb.store.writer import Writer
 
 __all__ = ["preflight_for", "write_tree"]
 

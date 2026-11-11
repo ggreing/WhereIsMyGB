@@ -1,4 +1,4 @@
-# 설계 문서: Context-Aware Intelligent Storage Advisor
+# 설계 문서: Context-Aware Intelligent WhereDidMyGBGo
 
 > 상태: **v0.3 (핵심 결정 승인)** · 2026-11-01
 > 원안: [`../초기_기획.md`](../초기_기획.md) · 결정 기록: [`adr/`](adr/README.md) · 검토 반영 내역: 부록 B
@@ -536,7 +536,7 @@ rules:
 
 ### 6.6 M2 구현 결정 (2026-11-04) 〔구현이 강제한 결정〕
 
-§6.1–6.5를 구현하면서 문서에 없던 부분을 다음과 같이 정했다. 코드 위치는 `src/storage_advisor/rules/`이다.
+§6.1–6.5를 구현하면서 문서에 없던 부분을 다음과 같이 정했다. 코드 위치는 `src/wheremygb/rules/`이다.
 
 **판정 병합 (`engine.py`)**
 
@@ -573,7 +573,7 @@ rules:
 - known folder, sync root, 환경 변수 경로는 **문자열로만** 비교한다. `KF_FLAG_DONT_VERIFY`로 조회하므로 리다이렉트된 폴더(OneDrive 안의 바탕 화면 등)도 열지 않는다. 예외는 `~`가 든 TEMP 값의 8.3 확장(sync root 밖일 때만)이다.
 - `${env:...}` 경로는 `match.contains_any`(구조 마커)가 필수다(규칙 4). 기본 위치와 다르면 최대 likely_safe, 기본 선택 해제.
 - 규칙 2의 "DRIVE_FIXED, reparse 아님"은 스캔 결과로 확인한다: 루트가 스캔한 볼륨에 있으면 pre-flight의 드라이브 종류를, reparse 여부는 트리의 플래그를 본다. 스캔하지 않은 드라이브는 조회하지 않는다(그 규칙은 매칭할 대상이 없다).
-- 루트 검사: 드라이브 루트는 항상 거부. 루트 자체나 자식에 작용하는 규칙(`dir`/`self` glob 없음, `contents`, `child_dirs`)은 프로필·프로필 상위·known folder·sync root·AppData 계열·도구 폴더 및 그 조상을 루트로 쓸 수 없다. glob/파일 패턴 규칙은 프로필·프로필 상위·sync root·도구 폴더 및 그 조상을 쓸 수 없다. 이 결과로 **STADV_HOME이 %TEMP% 안에 있으면** TEMP가 도구 폴더의 조상이 되어 `windows.user_temp`가 비활성화된다(의도한 동작).
+- 루트 검사: 드라이브 루트는 항상 거부. 루트 자체나 자식에 작용하는 규칙(`dir`/`self` glob 없음, `contents`, `child_dirs`)은 프로필·프로필 상위·known folder·sync root·AppData 계열·도구 폴더 및 그 조상을 루트로 쓸 수 없다. glob/파일 패턴 규칙은 프로필·프로필 상위·sync root·도구 폴더 및 그 조상을 쓸 수 없다. 이 결과로 **WHEREMYGB_HOME이 %TEMP% 안에 있으면** TEMP가 도구 폴더의 조상이 되어 `windows.user_temp`가 비활성화된다(의도한 동작).
 
 **카탈로그 v1 (`rules/catalog/*.yaml`)**
 
@@ -586,7 +586,7 @@ rules:
 
 **sync root (§6.5)**: 마커 감지(`.stfolder`, `.sync_*.db`, `.owncloudsync.log`, `.SynologyWorkingDirectory`, `.sync\ID`)와 레지스트리 등록(`OneDrive\Accounts\*\UserFolder`, `SyncRootManager\*\UserSyncRoots`)을 구현했다. 기본 스캔은 ADR-0009대로 Cloud Files 태그 폴더에 내려가지 않는다.
 
-**CLI (§10)**: `report --risk`의 기본값은 `safe,likely_safe,review`이고 `never`/`all`로 보호·구조 항목을 본다. 언어는 `--lang` → `STADV_LANG` → OS UI 언어 → 영어(설정 파일 단계는 config 구현 후). 템플릿 알림은 DB에 저장하지 않으므로 `report`는 현재 시스템 기준으로 다시 계산해 보여 준다.
+**CLI (§10)**: `report --risk`의 기본값은 `safe,likely_safe,review`이고 `never`/`all`로 보호·구조 항목을 본다. 언어는 `--lang` → `WHEREMYGB_LANG` → OS UI 언어 → 영어(설정 파일 단계는 config 구현 후). 템플릿 알림은 DB에 저장하지 않으므로 `report`는 현재 시스템 기준으로 다시 계산해 보여 준다.
 
 **후속 과제**: 스캔 중 서브트리 축약(§4.2, `target: dir` 매칭 폴더의 파일 행 생략)은 M2에서 하지 않았다. 판정은 스캔 후 트리에서 돈다.
 
@@ -736,11 +736,11 @@ send2trash는 `FOF_NOCONFIRMATION`을 쓰면서 영구 삭제 경고를 끈다. 
 
 - `trash/` 모듈은 **분기 커버리지 100%**를 요구한다.
 - **VM 통합 테스트**(자체 호스팅 러너 또는 수동 릴리스 체크리스트)에서 다음 상황을 모두 거부하는지 확인한다: SMB 공유, FAT32 USB, NukeOnDelete, MaxCapacity 초과, 로컬 대상 SUBST, 폴더 마운트 볼륨, NoRecycleFiles 정책, 260자를 넘는 파일과 하위 경로가 260자를 넘는 디렉터리. GitHub 호스티드 러너에서는 이 중 일부만 가능하다.
-- 〔M3 구현 결정〕 실제 휴지통을 쓰는 통합 테스트는 `tests/test_trash_recycle_real.py`에 두고 `STADV_TEST_RECYCLE=1`일 때만 실행한다. 기본 테스트는 COM·볼륨·레지스트리를 모두 가짜로 바꿔 휴지통에 아무것도 보내지 않는다.
+- 〔M3 구현 결정〕 실제 휴지통을 쓰는 통합 테스트는 `tests/test_trash_recycle_real.py`에 두고 `WHEREMYGB_TEST_RECYCLE=1`일 때만 실행한다. 기본 테스트는 COM·볼륨·레지스트리를 모두 가짜로 바꿔 휴지통에 아무것도 보내지 않는다.
 
 ### 7.6 M3 구현 결정 (2026-11-04) 〔M3 구현 결정〕
 
-§7.1–7.4를 구현하면서 문서에 없던 부분을 다음과 같이 정했다. 코드 위치는 `src/storage_advisor/trash/`, `cli/clean_cmd.py`, `cli/history_cmd.py`이다.
+§7.1–7.4를 구현하면서 문서에 없던 부분을 다음과 같이 정했다. 코드 위치는 `src/wheremygb/trash/`, `cli/clean_cmd.py`, `cli/history_cmd.py`이다.
 
 **정체성 (2단계)**
 - 〔M3 구현 결정〕 스캔은 판정 직후 선택 가능한 `trash` finding마다 (volume serial, file ID)를 한 번씩 재서 `dir.file_id`/`file.file_id`에 기록한다(속성 전용 열기, placeholder·reparse 미추적). 이 값이 없는 finding(M3 이전 스캔, 측정 실패)은 `identity_unknown`으로 거부한다.
@@ -1023,9 +1023,9 @@ sha256(canonical_json(bucketed payload as sent)
 **`doctor`**
 
 - 〔v0.1 구현 결정〕 휴지통 볼륨 검사는 시스템 드라이브, `scan.db`에 기록된 루트의 드라이브, `--volume`으로 지정한 드라이브에만 한다. 다른 드라이브 문자는 열거하지 않는다(가상 클라우드 드라이브가 `DRIVE_FIXED`로 보일 수 있다). `DRIVE_FIXED`가 아니면 `GetDriveTypeW` 말고는 아무것도 부르지 않는다. 판정은 실행기와 같은 `VolumeGate`를 쓴다.
-- 〔v0.1 구현 결정〕 상태 기준: **FAIL**은 `clean`이 동작할 수 없는 경우다(NoRecycleFiles, NukeOnDelete, 휴지통 정책 형식 오류, MaxCapacity 없음, 볼륨 GUID 없음, 거부된 `STADV_HOME`, 마커 없는 기존 폴더, 내장 카탈로그 로드 실패). **WARN**은 관리자 실행, 22H2 미만 Windows, 휴지통 80% 이상 사용, 저장소 센스의 휴지통 자동 비움, TEMP/TMP 불일치, 템플릿으로 꺼진 규칙, 사용자 규칙 오류, 잠금 사용 중, 쓸 수 없는 scan.db, 고정 디스크가 아니거나 NTFS/ReFS가 아닌 볼륨이다. LongPathsEnabled 꺼짐과 VC++ 런타임 없음은 v0.1에 영향이 없어 INFO다. 검사 하나가 예외를 내면 그 검사만 WARN("검사 실패")으로 보고하고 나머지는 계속한다.
+- 〔v0.1 구현 결정〕 상태 기준: **FAIL**은 `clean`이 동작할 수 없는 경우다(NoRecycleFiles, NukeOnDelete, 휴지통 정책 형식 오류, MaxCapacity 없음, 볼륨 GUID 없음, 거부된 `WHEREMYGB_HOME`, 마커 없는 기존 폴더, 내장 카탈로그 로드 실패). **WARN**은 관리자 실행, 22H2 미만 Windows, 휴지통 80% 이상 사용, 저장소 센스의 휴지통 자동 비움, TEMP/TMP 불일치, 템플릿으로 꺼진 규칙, 사용자 규칙 오류, 잠금 사용 중, 쓸 수 없는 scan.db, 고정 디스크가 아니거나 NTFS/ReFS가 아닌 볼륨이다. LongPathsEnabled 꺼짐과 VC++ 런타임 없음은 v0.1에 영향이 없어 INFO다. 검사 하나가 예외를 내면 그 검사만 WARN("검사 실패")으로 보고하고 나머지는 계속한다.
 - 〔v0.1 구현 결정〕 잠금 검사는 잠금 파일이 없으면 만들지 않고 "사용 가능"으로 본다. 있으면 잡았다가 바로 놓아 본다.
-- 〔v0.1 구현 결정〕 `--export`: `.json`이면 JSON 하나, `.zip`이면 `doctor.json`과 `scan_summary.json`. 스캔 요약에는 루트, 시각, 개수, 크기, 위험도별 finding 합계만 있고 파일·폴더 이름은 없다. 모든 문자열을 쓰기 전에 가린다: SID → `<SID>`, 프로필 경로(USERPROFILE, Profile known folder와 그 canonical 형태, 대소문자·구분자 무관, 세그먼트 경계까지만) → `<USERPROFILE>`, 사용자 이름(USERNAME과 프로필 마지막 세그먼트)과 컴퓨터 이름은 **단어 단위**로 `<USER>`/`<HOST>`. 사용자 이름이 흔한 단어("user")면 안내 문장 속 같은 단어도 가려진다(과잉 마스킹을 택함). 검사 제목·라벨 같은 도구 고정 텍스트는 가리지 않는다. 저장 폴더는 `STADV_HOME`과 같은 검증(`validate_override_root`)을 통과해야 하고, 동기화 폴더(OneDrive 환경 변수, 레지스트리 등록, 상위 폴더의 동기화 마커) 안이면 거부한다. 같은 이름의 파일은 일반 파일일 때만 덮어쓴다.
+- 〔v0.1 구현 결정〕 `--export`: `.json`이면 JSON 하나, `.zip`이면 `doctor.json`과 `scan_summary.json`. 스캔 요약에는 루트, 시각, 개수, 크기, 위험도별 finding 합계만 있고 파일·폴더 이름은 없다. 모든 문자열을 쓰기 전에 가린다: SID → `<SID>`, 프로필 경로(USERPROFILE, Profile known folder와 그 canonical 형태, 대소문자·구분자 무관, 세그먼트 경계까지만) → `<USERPROFILE>`, 사용자 이름(USERNAME과 프로필 마지막 세그먼트)과 컴퓨터 이름은 **단어 단위**로 `<USER>`/`<HOST>`. 사용자 이름이 흔한 단어("user")면 안내 문장 속 같은 단어도 가려진다(과잉 마스킹을 택함). 검사 제목·라벨 같은 도구 고정 텍스트는 가리지 않는다. 저장 폴더는 `WHEREMYGB_HOME`과 같은 검증(`validate_override_root`)을 통과해야 하고, 동기화 폴더(OneDrive 환경 변수, 레지스트리 등록, 상위 폴더의 동기화 마커) 안이면 거부한다. 같은 이름의 파일은 일반 파일일 때만 덮어쓴다.
 
 ### 10.5 데스크톱 GUI (v0.0.x 프리뷰, 2026-11-08) 〔GUI 구현 결정〕
 
@@ -1037,14 +1037,14 @@ sha256(canonical_json(bucketed payload as sent)
   - 〔GUI 구현 결정〕(리뷰 반영, 2026-11-09) 계획을 보여 주고 나중에 이동하는 프런트엔드를 위해 `CleanSession.open_confirmed(<Confirmed 목록>)`이 있다. `Confirmed`는 확인한 항목의 전체 `scan_uid`, finding id, path key다. "실행하는 항목이 확인한 항목인가" 검사는 GUI backend가 아니라 여기서 한다(모든 프런트엔드 공통).
     - 계획은 정확히 그 스캔으로 만든다. 핸들에 전체 uid를 넣으므로 6자 접두가 같은 다른 스캔이 있어도 잘못 고르지 않는다. 스캔이 없어졌으면 최신 스캔으로 넘어가지 않고 `CleanRefusedError(code="scan_not_found")`로 멈춘다. 스캔이 하나가 아니면(없거나 여럿) `CleanUsageError(code="not_one_scan")`다.
     - 세션 요청의 `allow_sync_root`·`max_scan_age_s`만 적용하고 필터·`select`·`exclude`는 쓰지 않는다. finding id와 path key가 모두 같은 항목만 실행 목록에 들어간다. 계획에 없는 확인 항목은 계획의 사유(앱 실행 중, 선택 불가, 이 스캔에 없는 항목 등)로, finding이 다른 항목이 되었으면 새 사유 `not_confirmed`("확인한 항목이 아님")로 제외한다. 다른 원인에 `scan_not_current`를 다시 쓰지 않는다. 확인 항목이 하나라도 제외되면 종료 코드 바닥(`floor`)은 PARTIAL이다.
-    - `stadv clean`은 지금처럼 `open()`을 쓴다. `--select <핸들>`의 접두 해석, 출력, 종료 코드는 그대로다.
+    - `wheremygb clean`은 지금처럼 `open()`을 쓴다. `--select <핸들>`의 접두 해석, 출력, 종료 코드는 그대로다.
   - `session.plan`: `report --plan`의 실행 계획 빌더다(`cli/plan_view.py`에서 옮김). 시스템 탐침은 인자로 받는다. `clean` 풀(`clean_plan`)도 함께 돌려준다.
   - `session.findings`, `session.history`, `session.scan`: 위험도 라벨, 핸들, 네이티브 명령 단계, 위험도별 합계, 저장소 센스 문구, 기본 스캔 루트, 스캔 종료 코드다. `core.text.clean`은 `cli/_text.py`에서 옮겼고 옛 경로는 별칭으로 남겼다.
-- 〔GUI 구현 결정〕 `stadv clean`, `report --plan`, `scan`, `history`, `doctor`의 출력과 종료 코드는 바뀌지 않는다. CLI 모듈은 테스트가 바꿔 끼우는 탐침 속성(`clean_cmd.runtime_factory`, `storage_sense_provider`, `BIG_BATCH_*`, `plan_view.*_provider`, `scan_cmd.run_scan`)을 그대로 갖고, 그 값을 `session`에 넘긴다. 리팩터링 전후로 CLI 호출 24가지의 출력을 비교해 같음을 확인했다(경로·시각·스캔 id 정규화).
+- 〔GUI 구현 결정〕 `wheremygb clean`, `report --plan`, `scan`, `history`, `doctor`의 출력과 종료 코드는 바뀌지 않는다. CLI 모듈은 테스트가 바꿔 끼우는 탐침 속성(`clean_cmd.runtime_factory`, `storage_sense_provider`, `BIG_BATCH_*`, `plan_view.*_provider`, `scan_cmd.run_scan`)을 그대로 갖고, 그 값을 `session`에 넘긴다. 리팩터링 전후로 CLI 호출 24가지의 출력을 비교해 같음을 확인했다(경로·시각·스캔 id 정규화).
 - 〔GUI 구현 결정〕 `gui/`는 두 층으로 나눈다.
   - Qt 없는 층: `backend.py`(시스템 접근은 이 파일에만 있다. `Backend` 프로토콜과 `SystemBackend`), `presenter.py`(뷰 모델, 체크 규칙, 모든 문구), `theme.py`(색 토큰, 글자 크기, 스타일 시트 문자열), `icons.py`(선 아이콘과 SVG 경로 해석).
   - 얇은 Qt 층: `tasks.py`(`QThread` 실행기), `widgets.py`(직접 그리는 부품, 테마 적용), `window.py`(화면).
-  - CLI와 `storage_advisor` 패키지는 Qt를 import하지 않는다. `gui/app.py`도 실행될 때만 Qt를 불러온다.
+  - CLI와 `wheremygb` 패키지는 Qt를 import하지 않는다. `gui/app.py`도 실행될 때만 Qt를 불러온다.
 
 **안전 규칙** (`gui/presenter.ResultsModel`, 2026-11-11 화면 개편)
 - 〔GUI 구현 결정〕 결과 화면은 `session.space`의 공간 보기(`SpaceView`) 위에 있다. GUI는 판정을 바꾸지 않는다. 등급(안전 / 확인 필요 / 위험), 세부 분류, `movable`, `preselected`, `bulk_ok`는 공간 보기가 준 그대로 보여 준다(§10.6). 공간 보기의 `SpaceItem`은 옮길 수 있는 항목에 한해 계획 풀의 `Item`(`pool_item`, 휴지통 크기와 용량 미리 보기용)과 `Choice.bulk_ok`를 함께 싣는다. 둘 다 계획에서 그대로 옮겨 온 값이다(테스트로 고정).
@@ -1057,7 +1057,7 @@ sha256(canonical_json(bucketed payload as sent)
   - "안전 항목 모두 고르기"는 지금 보이는 행(드라이브·등급 필터)의 `bulk_ok` 항목만 더한다(툴팁이 그렇게 설명한다). 확인 필요 항목은 절대 한꺼번에 고르지 않는다. "처음 선택으로", "모두 해제"가 있다.
   - 이동이 끝나면 휴지통으로 옮긴 항목은 다시 체크할 수 없고 선택 합계와 등급 칸의 크기에서 빠진다(`mark_moved`). 창은 이 세션에서 옮긴 항목의 id(`SpaceItem.id`, 전체 scan uid)를 기억해 같은 결과를 다시 열 때("지난 검사 결과 보기", "검사 결과")도 미리 선택하거나 체크하게 하지 않는다.
   - 이름이 같은 항목(예: 여러 "사용자 임시 파일(%TEMP%)")은 확인 창, 상세 창의 항목 목록, 이동 결과에서 "제목 · 파일·폴더 이름"으로 구분하고 전체 경로를 툴팁으로 보여 준다.
-- 〔GUI 구현 결정〕 이동은 실행 시점에 데이터 폴더 잠금을 잡고 체크한 항목의 `SpaceItem.confirmed()`로 `CleanSession.run_confirmed`를 부른다. 스캔마다 계획을 **다시 만든 뒤** 실행하고, 확인한 스캔과 항목(전체 scan uid와 path key)에 고정된다. 검사는 `stadv clean --select ... --execute`와 같다.
+- 〔GUI 구현 결정〕 이동은 실행 시점에 데이터 폴더 잠금을 잡고 체크한 항목의 `SpaceItem.confirmed()`로 `CleanSession.run_confirmed`를 부른다. 스캔마다 계획을 **다시 만든 뒤** 실행하고, 확인한 스캔과 항목(전체 scan uid와 path key)에 고정된다. 검사는 `wheremygb clean --select ... --execute`와 같다.
   - 그사이 스캔이 바뀌었거나, 앱이 실행됐거나, 쓸 수 없게 된 항목은 "옮기지 않음"과 쉬운 말의 사유로 결과에 나온다(`on_excluded`). 확인한 스캔이 없어졌으면 최신 스캔으로 넘어가지 않고 그 스캔 전체를 `scan_not_found`로 거부한다.
   - 스캔 이후 바뀐 항목은 `--yes`처럼 건너뛴다(항목별 재확인 창 없음).
   - `allow_sync_root`/`include_sync_roots`는 GUI에서 켤 수 없다.
@@ -1092,12 +1092,12 @@ sha256(canonical_json(bucketed payload as sent)
   - 드라이브 목록 읽기(`drives`), 공간 보기 열기(`load`), 안에서 큰 것 보기(`inside`), 확인 창 준비(`prepare`)도 작업 스레드에서 돈다.
   - 안에서 큰 것 보기의 경로 스택은 읽기가 성공하고 그 행이 아직 현재 행일 때만 바뀐다. 읽는 중의 클릭은 무시하고, 다른 행으로 옮기면 늦게 온 결과를 버린다.
   - 여러 드라이브 검사 중 한 드라이브가 실패한 뒤 취소하면 실패 사유를 검사 화면에 남기고, 끝난 드라이브가 있으면 "검사한 결과 보기"를 보인다.
-  - 〔GUI 구현 결정〕(리뷰 반영) "취소됨"은 예외가 `code="cancelled"`인 `StadvError`일 때만 보여 준다. 사용자가 취소를 눌렀더라도 다른 예외(디스크 부족, 잠금 등)로 끝난 스캔은 오류로 보여 준다.
+  - 〔GUI 구현 결정〕(리뷰 반영) "취소됨"은 예외가 `code="cancelled"`인 `WhereMyGBError`일 때만 보여 준다. 사용자가 취소를 눌렀더라도 다른 예외(디스크 부족, 잠금 등)로 끝난 스캔은 오류로 보여 준다.
   - 이동 중에는 창을 닫을 수 없다.
   - 〔GUI 구현 결정〕(리뷰 반영, 2026-11-09) 로그오프·종료, Restart Manager(설치 프로그램의 `CloseApplications=yes`), 업그레이드·제거가 이동을 끊지 못하게 한다. 세 장치는 모두 이동 중(`busy == "execute"`, `MainWindow.blocks_session_end`)에만 켜진다. 다른 상태에서는 닫기를 더 어렵게 만들지 않는다. 실제 Windows 함수는 Qt 플랫폼이 `windows`일 때만 부르고, offscreen 테스트와 다른 OS에서는 아무것도 부르지 않는다(`gui/shutdown.py`, Qt 없음).
     - 세션 종료: 앱에 `QAbstractNativeEventFilter`(`gui/app.session_end_filter`)를 설치한다. 이동 중이면 `WM_QUERYENDSESSION`(0x0011, 이벤트 형식 `windows_generic_MSG`, `message`는 MSG 포인터)을 소비하고 `(True, 0)`, 즉 FALSE로 답한다. Restart Manager도 같은 메시지(`ENDSESSION_CLOSEAPP`)를 보낸다. 그 밖에는 `(False, 0)`이라 Qt가 평소대로 처리한다. qtbase `qwindowscontext.cpp`의 창 프로시저는 이 필터를 Qt 자신의 `WM_QUERYENDSESSION` 처리보다 먼저 부른다. `commitDataRequest` + `QSessionManager.cancel()`은 쓰지 않는다. Qt 처리기는 세션 관리자가 "active"인 동안 캐시된 `wasCanceled()`를 돌려주고 `WM_ENDSESSION`이 와야 이를 풀기 때문에, 한 번 거부하면 이후의 로그오프·종료까지 계속 거부할 수 있다. 판단 로직(`blocks_query_end_session`, `message_id`)은 Qt 없이 시험한다. PySide6 6.12의 시그니처, MSG 해석, `(True, 0)` 반환은 자기 스레드 큐에 올린 WM_APP 메시지로 끝까지 확인한다.
-    - 차단 사유: 이동하는 동안 창 HWND에 `ShutdownBlockReasonCreate`로 사유("Storage Advisor가 항목을 휴지통으로 옮기는 중입니다…", `gui.execute.shutdown_reason` ko/en)를 등록하고, 끝나거나 실패·거부되면 `ShutdownBlockReasonDestroy`로 지운다(`ShutdownBlock`). 이 문구는 Windows의 로그오프·종료 차단 화면에만 나온다. 설치 프로그램은 이 문구를 보여 주지 않는다.
-    - 설치 프로그램: Restart Manager 거부만으로는 Inno가 멈추지 않는다(설치를 계속하고 `[InstallDelete]`가 잠기지 않은 번들 파일을 지운다). 그래서 이동하는 동안 이름 있는 뮤텍스 `StorageAdvisor.MoveInProgress`(`MOVE_MUTEX_NAME`, 세션 이름 공간, `Global\` 없음)를 `CreateMutexW(NULL, FALSE, 이름)`로 만들어 쥐고, 끝나거나 실패·거부되거나 `finish_tasks`에서 `CloseHandle`로 닫는다(`MoveMutex`). 초기 소유자가 없으므로 해제할 것은 없고, 하나뿐인 핸들을 닫으면 뮤텍스가 사라진다. `.iss`의 확인은 §12에 정리했다.
+    - 차단 사유: 이동하는 동안 창 HWND에 `ShutdownBlockReasonCreate`로 사유("WhereDidMyGBGo가 항목을 휴지통으로 옮기는 중입니다…", `gui.execute.shutdown_reason` ko/en)를 등록하고, 끝나거나 실패·거부되면 `ShutdownBlockReasonDestroy`로 지운다(`ShutdownBlock`). 이 문구는 Windows의 로그오프·종료 차단 화면에만 나온다. 설치 프로그램은 이 문구를 보여 주지 않는다.
+    - 설치 프로그램: Restart Manager 거부만으로는 Inno가 멈추지 않는다(설치를 계속하고 `[InstallDelete]`가 잠기지 않은 번들 파일을 지운다). 그래서 이동하는 동안 이름 있는 뮤텍스 `WhereDidMyGBGo.MoveInProgress`(`MOVE_MUTEX_NAME`, 세션 이름 공간, `Global\` 없음)를 `CreateMutexW(NULL, FALSE, 이름)`로 만들어 쥐고, 끝나거나 실패·거부되거나 `finish_tasks`에서 `CloseHandle`로 닫는다(`MoveMutex`). 초기 소유자가 없으므로 해제할 것은 없고, 하나뿐인 핸들을 닫으면 뮤텍스가 사라진다. `.iss`의 확인은 §12에 정리했다.
     - 그래도 이벤트 루프가 돌아오면(`quit()` 등) `main()`은 `MainWindow.finish_tasks`로 실행기가 빌 때까지 기다린다. 이때 결과가 화면을 바꾸지 않게 하고(`closing`), 스캔은 취소하고, 이벤트를 처리하며 기다린다. 실행 중인 `QThread`는 파괴하지 않는다. 사용자가 "그래도 종료"를 고르면 프로세스는 죽을 수 있다. 그때는 §7.6대로 `after` 없는 `before`가 `history`에 "중단됨 - 휴지통을 확인하세요"로 나온다.
   - 작업은 한 번에 하나만 돈다. 기록과 진단도 마찬가지다(doctor의 잠금 검사가 스캔이나 이동과 겹치면 "다른 프로세스 실행 중"으로 실패시킬 수 있기 때문).
   - 창을 닫으면 스캔을 취소하고 잠깐(3초) 기다린다. 작업이 아직 돌고 있으면(예: 규칙 적용 중) 실행 중인 `QThread`를 파괴하지 않는다. 창만 숨기고, 작업이 끝난 뒤 실제로 닫는다. 그 사이 도착한 결과나 오류는 화면을 바꾸거나 메시지 창을 띄우지 않는다.
@@ -1105,15 +1105,15 @@ sha256(canonical_json(bucketed payload as sent)
   - `run_scan`은 규칙 적용 단계 사이에도 취소를 확인한다(판정 뒤, file ID 측정 전). 취소되면 기존 취소 경로(`code="cancelled"`, 아무것도 남기지 않음)를 탄다.
 
 **표시**
-- 〔GUI 구현 결정〕 Fusion 스타일을 쓴다. Qt 6.5+의 Windows 다크/라이트 모드를 따르고, 고DPI 배율은 반올림하지 않는다(PassThrough). 창 제목은 "Storage Advisor"다. 창 아이콘은 `gui/storage-advisor.ico`(exe·설치 프로그램과 같은 파일)이고, 파일이 없거나 읽을 수 없으면(예: `qico` 플러그인 없음) 코드로 그린 대체 아이콘을 쓴다.
+- 〔GUI 구현 결정〕 Fusion 스타일을 쓴다. Qt 6.5+의 Windows 다크/라이트 모드를 따르고, 고DPI 배율은 반올림하지 않는다(PassThrough). 창 제목은 "WhereDidMyGBGo"다. 창 아이콘은 `gui/wheremygb.ico`(exe·설치 프로그램과 같은 파일)이고, 파일이 없거나 읽을 수 없으면(예: `qico` 플러그인 없음) 코드로 그린 대체 아이콘을 쓴다.
 - 〔GUI 구현 결정〕 화면의 등급은 세 단계 표시 등급(안전 / 확인 필요 / 위험, §10.6)이다. CLI의 판정 라벨(SAFE / LIKELY SAFE / REVIEW / PROTECTED, §10.2)은 상세 창의 "자세히"에 "규칙 판정"으로만 나온다.
 - 〔GUI 구현 결정〕 파일 시스템에서 온 이름은 `core.text.clean`을 거쳐 Qt **일반 텍스트**로만 표시한다. 리치 텍스트는 쓰지 않는다. 레이블과 메시지 창은 `PlainText` 형식으로 만들고, 리치 텍스트를 자동 감지하는 툴팁은 HTML 이스케이프한 뒤 `<qt>`로 감싼다.
 - 〔GUI 구현 결정〕 선택 합계는 행에 보이는 크기와 같은 배타 할당 크기로 계산하고 "확보 예상"이라고 표시한다. 큰 작업 판정과 휴지통 용량 줄은 CLI처럼 휴지통에 들어갈 크기를 쓴다. 확인 창은 두 값을 모두 이름을 붙여 보여 준다. "휴지통에 들어갈 크기"와, 선택 합계와 같은 "확보 예상"이다(위 확인 창 항목).
-- 〔GUI 구현 결정〕 언어는 `locales`(`gui.*` 키, ko/en, 기본은 OS UI 언어)로 정하고 `--lang`, `STADV_LANG`으로 바꿀 수 있다.
+- 〔GUI 구현 결정〕 언어는 `locales`(`gui.*` 키, ko/en, 기본은 OS UI 언어)로 정하고 `--lang`, `WHEREMYGB_LANG`으로 바꿀 수 있다.
 - 〔GUI 구현 결정〕 "탐색기에서 열기"는 `ILCreateFromPathW` + `SHOpenFolderAndSelectItems`(ctypes, 필요하면 `CoInitializeEx`)로 연다. 명령줄을 만들지 않으므로 쉼표·공백이 든 이름이 다른 대상을 고르게 할 수 없다(`explorer /select,`는 쉼표에서 나눈다). 셸 호출이 실패하면 경로 전체를 따옴표로 감싼 `"<explorer.exe>" /select,"<경로>"` 원문 명령으로 대신한다(NTFS 이름에는 `"`가 없다). 읽기 전용이며, 동기화 폴더 항목과 보호·구조 항목에는 제공하지 않는다(상세 창의 "폴더 열기").
 - 〔GUI 구현 결정〕 진단·정보 화면은 타사 고지, LGPL-3.0 전문, 라이선스를 연다. 설치본(frozen)에서는 앱 폴더에 실린 파일을, 그 밖에는 현재 버전 태그(`v<버전>`)로 고정한 저장소 URL을 쓴다(`main`은 쓰지 않는다).
-- 〔GUI 구현 결정〕 콘솔 exe(`packaging/pyinstaller/stadv.spec`)는 `storage_advisor.gui`, PySide6, shiboken6을 넣지 않는다. 그 exe에서 `stadv gui`를 실행하면 시작 메뉴의 Storage Advisor(`StorageAdvisor.exe`)를 쓰라고 안내한다. GUI exe는 별도 빌드다(`storage-advisor.spec`, §12).
-- 〔GUI 구현 결정〕(2026-11-11 화면 개편) 시각 체계는 `docs/UI-DESIGN.md`에 정리했다. 색은 모두 `gui/theme.py`의 토큰(밝은·어두운 두 벌, 승인된 시안의 값)이고, 표준 위젯은 그 토큰으로 만든 Qt 스타일 시트와 팔레트를, 직접 그리는 위젯(`gui/widgets.py`: 드라이브 카드, 등급 칸, 결과 행 델리게이트, 진행 막대, 단계 점, 탐색 레일)은 그리는 시점의 토큰을 쓴다. Windows 설정을 따라 실시간으로 바뀐다(`QStyleHints.colorScheme`과 `colorSchemeChanged`, `STADV_THEME=light|dark`로 덮어쓰기). 같은 스타일 시트를 다시 적용하지 않는다(모든 위젯을 다시 polish하는 비용).
+- 〔GUI 구현 결정〕 콘솔 exe(`packaging/pyinstaller/wheremygb.spec`)는 `wheremygb.gui`, PySide6, shiboken6을 넣지 않는다. 그 exe에서 `wheremygb gui`를 실행하면 시작 메뉴의 WhereDidMyGBGo(`WhereDidMyGBGo.exe`)를 쓰라고 안내한다. GUI exe는 별도 빌드다(`wheredidmygbgo.spec`, §12).
+- 〔GUI 구현 결정〕(2026-11-11 화면 개편) 시각 체계는 `docs/UI-DESIGN.md`에 정리했다. 색은 모두 `gui/theme.py`의 토큰(밝은·어두운 두 벌, 승인된 시안의 값)이고, 표준 위젯은 그 토큰으로 만든 Qt 스타일 시트와 팔레트를, 직접 그리는 위젯(`gui/widgets.py`: 드라이브 카드, 등급 칸, 결과 행 델리게이트, 진행 막대, 단계 점, 탐색 레일)은 그리는 시점의 토큰을 쓴다. Windows 설정을 따라 실시간으로 바뀐다(`QStyleHints.colorScheme`과 `colorSchemeChanged`, `WHEREMYGB_THEME=light|dark`로 덮어쓰기). 같은 스타일 시트를 다시 적용하지 않는다(모든 위젯을 다시 polish하는 비용).
 - 〔GUI 구현 결정〕 글꼴은 "Segoe UI Variable Text" → "Segoe UI" → "Malgun Gothic" 순서이고 크기는 포인트(px × 0.75)로 정해 12.5 px 같은 크기도 반올림하지 않는다. 크기 숫자는 표 숫자(`tnum`, Qt 6.7+)로 그린다.
 - 〔GUI 구현 결정〕 아이콘은 `gui/icons.py`(Qt 없음)의 24 격자 선 그림이다. SVG 경로의 부분 집합(`M L H V A Z`)을 점 목록으로 바꾸고(호는 짧은 선분으로) `QPainterPath`로 긋는다. 번들은 지금처럼 Qt Core/Gui/Widgets만 싣는다(QtSvg·이미지 파일 없음).
 - 〔GUI 구현 결정〕 등급은 언제나 글자와 아이콘으로 함께 보여 준다(안전: 원 안의 체크, 확인 필요: 원 안의 느낌표, 위험: 삼각형). 색만으로 구분하지 않는다. 기본 화면에는 규칙 id·판정 라벨·전체 경로를 쓰지 않고, 상세 창의 "자세히"에 둔다.
@@ -1123,14 +1123,14 @@ sha256(canonical_json(bucketed payload as sent)
 - 〔GUI 구현 결정〕 창은 `QStyleHints.colorSchemeChanged`에 바운드 메서드로 연결하고, 닫힐 때 연결을 끊는다.
 - 〔GUI 구현 결정〕 창이 좁으면(1120 px 미만) 탐색 레일이 아이콘만 남긴다(이름은 툴팁). 상세 창은 1200 px 미만에서 320 px로 줄어든다. 최소 크기는 900 × 620이다.
 - 〔GUI 구현 결정〕 화면 구성은 다음과 같다(2026-11-11 개편).
-  - 왼쪽 탐색 레일: Storage Advisor 표지, 드라이브 검사 / 검사 결과 / 정리 기록 / 진단 및 정보, 아래쪽 안내("확인한 항목만 휴지통으로 옮겨요. 영구 삭제는 하지 않아요."). 스캔과 이동 중에는 레일이 잠긴다. 결과가 없으면 "검사 결과"는 꺼져 있다.
+  - 왼쪽 탐색 레일: WhereDidMyGBGo 표지, 드라이브 검사 / 검사 결과 / 정리 기록 / 진단 및 정보, 아래쪽 안내("확인한 항목만 휴지통으로 옮겨요. 영구 삭제는 하지 않아요."). 스캔과 이동 중에는 레일이 잠긴다. 결과가 없으면 "검사 결과"는 꺼져 있다.
   - 드라이브: 드라이브 카드(이름, SSD/HDD, Windows 설치 드라이브, 남은 공간, 사용 막대와 "N GB 중 M GB 사용", 공간 부족, 마지막 검사), 동기화 폴더·USB·네트워크 드라이브를 검사하지 않는다는 안내, "특정 폴더만 검사…", "지난 검사 결과 보기", "드라이브 N개 검사 시작".
   - 검사 중: 드라이브마다 카드(진행 막대, 확인한 폴더·파일·크기, 지금 폴더, 단계 "파일 목록 읽기 → 규칙으로 등급 매기기", 대기·완료·실패 상태), "검사 취소".
   - 검사 결과: 제목 "공간을 많이 쓰는 항목 N개를 찾았어요"와 부제(드라이브, 미리 고른 수, 검사 시각), 드라이브 탭(남은 공간, 밑줄 탭), 등급 칸 셋(크기, 개수, 뜻; 누르면 필터), 알림(읽지 못한 폴더 수, 겹친 스캔, 목록에 넣지 않은 수), 크기순 목록(체크 상자 또는 자물쇠, 세부 분류 아이콘, 제목, "등급 · 세부 분류" 표시(아이콘 + 색 글자, 배경 없음)와 한 줄 설명, 크기와 비례 막대), 상세 창(무엇인가요 / 왜 이 등급인가요 / 이렇게 정리하세요, 복사할 명령, 폴더 열기, 안에서 큰 것 보기, 경로, 자세히), 아래 고정 막대("N개 선택 · 확보 예상 X", "휴지통으로 옮겨요. 휴지통을 비우면 공간이 생겨요.", "휴지통으로 옮기기").
   - 확인 창(위).
   - 이동 진행·결과: 진행 막대, 옮긴 항목과 옮기지 않은 항목의 개수·크기, 항목마다 결과 칩과 쉬운 말의 사유, 경보와 "휴지통 확인" 배너, 정리 기록 바로 가기.
   - 정리 기록: 시각·결과·크기·원래 위치·휴지통에 있음(시각·결과·크기 열은 내용에 맞춰 잘리지 않음), 저장소 센스 줄.
-  - 진단 및 정보: 버전, Qt/PySide6 LGPL 고지와 라이선스 버튼, "진단 실행", 구역마다 카드(구역 제목, 상태 칩 정상/주의/문제/정보와 항목, 값, 힌트). 항목 이름은 GUI 전용의 쉬운 이름(`gui.doctor.<id>`: "긴 경로 지원", "관리자 권한으로 실행 중인지", "Visual C++ 런타임")이고, CLI `stadv doctor`의 이름은 그대로다.
+  - 진단 및 정보: 버전, Qt/PySide6 LGPL 고지와 라이선스 버튼, "진단 실행", 구역마다 카드(구역 제목, 상태 칩 정상/주의/문제/정보와 항목, 값, 힌트). 항목 이름은 GUI 전용의 쉬운 이름(`gui.doctor.<id>`: "긴 경로 지원", "관리자 권한으로 실행 중인지", "Visual C++ 런타임")이고, CLI `wheremygb doctor`의 이름은 그대로다.
 - 〔GUI 구현 결정〕 문구는 모두 `locales`의 `gui.*`(ko/en)다. 한국어는 해요체, 영어는 자연스러운 문장이다. GUI에서만 쓰는 `space.*`, `drives.*` 설명도 해요체로 바꿨다(CLI는 이 키를 쓰지 않는다). CLI의 `reason.*` 중 기술 용어가 든 것(`--select`, reparse point, file ID 등)은 `gui.reason.*`가 쉬운 말로 대신한다.
 
 
@@ -1198,19 +1198,20 @@ sha256(canonical_json(bucketed payload as sent)
     - SmartScreen: "추가 정보 → 실행"으로 진행 가능.
     - **Smart App Control**: 강제 모드에서는 우회 방법이 없다. 서명되지 않은 exe는 실행되지 않는다. 이 경우 PyPI 설치를 쓰고, 엔진은 Ollama 연동으로 대체한다.
 - **Windows 설치 프로그램** (ADR-0010, 2026-11-08) 〔설치 프로그램 구현 결정〕
-  - 〔설치 프로그램 구현 결정〕 `packaging/pyinstaller/storage-advisor.spec`이 onedir 폴더 하나(`dist/pyinstaller/StorageAdvisor/`)에 exe 두 개를 만든다. 창 모드 `StorageAdvisor.exe`(console=False, 앱 아이콘, 버전 리소스)와 콘솔 `stadv.exe`가 `_internal/`을 함께 쓴다. exe마다 PYZ 아카이브가 따로 있고, `stadv.exe`의 분석은 `stadv.spec`과 같다(GUI_EXCLUDES). 따라서 Qt DLL이 옆에 있어도 `stadv.exe`는 Qt를 import하지 않는다. `check_exe.py`가 `stadv.exe` 아카이브에 `PySide6`·`shiboken6`·`storage_advisor.gui` 모듈이 없는지 확인한다. 독립 콘솔 zip은 지금처럼 `stadv.spec`으로 따로 만들며 Qt가 전혀 없다. 설치 사용자도 `stadv`를 쓸 수 있게 하려고 한 폴더에 묶었다.
+  - 〔설치 프로그램 구현 결정〕 `packaging/pyinstaller/wheredidmygbgo.spec`이 onedir 폴더 하나(`dist/pyinstaller/WhereDidMyGBGo/`)에 exe 두 개를 만든다. 창 모드 `WhereDidMyGBGo.exe`(console=False, 앱 아이콘, 버전 리소스)와 콘솔 `wheremygb.exe`가 `_internal/`을 함께 쓴다. exe마다 PYZ 아카이브가 따로 있고, `wheremygb.exe`의 분석은 `wheremygb.spec`과 같다(GUI_EXCLUDES). 따라서 Qt DLL이 옆에 있어도 `wheremygb.exe`는 Qt를 import하지 않는다. `check_exe.py`가 `wheremygb.exe` 아카이브에 `PySide6`·`shiboken6`·`wheremygb.gui` 모듈이 없는지 확인한다. 독립 콘솔 zip은 지금처럼 `wheremygb.spec`으로 따로 만들며 Qt가 전혀 없다. 설치 사용자도 `wheremygb`를 쓸 수 있게 하려고 한 폴더에 묶었다.
   - 〔설치 프로그램 구현 결정〕 Qt는 QtCore/QtGui/QtWidgets만 남긴다(`spec_common.trim_qt`). 플러그인은 `platforms/qwindows`(실제 창), `platforms/qoffscreen`(빌드 스모크 테스트), `imageformats/qico`(창 아이콘)뿐이다. Fusion 스타일은 QtWidgets에 들어 있어 `styles/`가 필요 없다. 앱이 Qt 번역을 불러오지 않으므로(문구는 `locales`, 폴더 선택은 Windows 기본 대화 상자) `translations/`도 뺀다. `opengl32sw.dll`, Qt 도구, QML도 뺀다. 실측: onedir 75.9 MiB(79,603,325바이트, 파일 213개; Qt6Core 10.0 MB, Qt6Gui 9.2 MB, Qt6Widgets 6.2 MB, PySide6 바인딩 11.8 MB). 같은 파일을 LZMA2(solid, 최대)로 압축하면 22.8 MiB이므로 설치 프로그램은 약 23–25 MB로 예상한다(ISCC 실측은 CI에서).
-  - 〔설치 프로그램 구현 결정〕 Inno Setup 6(`packaging/installer/storage-advisor.iss`). `PrivilegesRequired=lowest`(권한 선택 창 없음), `{autopf}\Storage Advisor`(= `%LOCALAPPDATA%\Programs\Storage Advisor`), x64compatible, Windows 10 이상, 영어·한국어·일본어. 시작 메뉴 바로 가기(AppUserModelID = 앱의 `APP_ID`), 바탕 화면 아이콘과 "`stadv`를 PATH에 추가(현재 사용자)"는 체크 해제된 선택 작업이다. 설치가 끝나면 앱을 연다. AppId GUID는 고정이며 테스트로 지킨다.
+  - 〔설치 프로그램 구현 결정〕 Inno Setup 6(`packaging/installer/wheredidmygbgo.iss`). `PrivilegesRequired=lowest`(권한 선택 창 없음), `{autopf}\WhereDidMyGBGo`(= `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`), x64compatible, Windows 10 이상, 영어·한국어·일본어. 시작 메뉴 바로 가기(AppUserModelID = 앱의 `APP_ID`), 바탕 화면 아이콘과 "`wheremygb`를 PATH에 추가(현재 사용자)"는 체크 해제된 선택 작업이다. 설치가 끝나면 앱을 연다. AppId GUID는 고정이며 테스트로 지킨다.
   - 〔설치 프로그램 구현 결정〕 레지스트리는 Inno의 HKCU 제거 항목과, 사용자가 고른 경우 `HKCU\Environment`의 `Path`뿐이다. PATH는 `[Registry]`가 아니라 `[Code]`에서 항목 단위로 다룬다(값 전체를 지우는 `uninsdeletevalue`를 쓰면 사용자의 PATH가 사라진다). 설치 때 `{app}` 항목을 더하고, 제거할 때 그 항목만 빼고 나머지는 그대로 다시 쓴 뒤 `WM_SETTINGCHANGE`를 보낸다(설치 때는 `ChangesEnvironment=yes`). 〔설치 프로그램 구현 결정〕(리뷰 반영, 2026-11-09) `{app}`이 유일한 항목이어서 남는 것이 없으면(`Kept = ''`) 빈 문자열을 쓰지 않는다. 대신 `RegDeleteValue(HKCU, 'Environment', 'Path')`로 값을 지운다. 빈 사용자 `Path` 값이 제거 뒤에 남지 않게 하려는 것이다. `{app}` 항목이 없었으면 아무것도 쓰거나 지우지 않는다. HKLM은 쓰지 않는다.
-  - 〔설치 프로그램 구현 결정〕 제거는 `{app}`에 설치한 파일만 지운다. `[UninstallDelete]`가 없고, `{app}` 밖의 것은 지우지 않는다. 데이터 폴더(`%LOCALAPPDATA%\stadv`: scan.db, audit.jsonl)는 §9.2 계약대로 남기고, 제거 프로그램이 그 위치를 알려 준다. 업그레이드 때는 `CloseApplications`(Restart Manager)로 실행 중인 앱을 닫고, `{app}\StorageAdvisor.exe`가 이미 있을 때만 `{app}\_internal`을 먼저 지워 예전 번들 파일이 남지 않게 한다. 〔설치 프로그램 구현 결정〕(리뷰 반영, 2026-11-09) 이동 중에는 업그레이드·제거를 하지 않는다. 앱은 이동하는 동안 세션 뮤텍스 `StorageAdvisor.MoveInProgress`를 쥔다(§10.5, `.iss`의 `#define MoveMutex`와 같음을 테스트가 확인). `AppMutex`로 설치·제거 프로그램이 시작할 때 확인하고, 있으면 "항목을 휴지통으로 옮기는 중" 문구(`SetupAppRunningError`·`UninstallAppRunningError`를 en/ko/ja로 바꿈)와 확인(다시 시도)·취소를 보여 준다. 마법사를 여는 동안 이동이 시작될 수 있으므로 `PrepareToInstall`에서 `CheckForMutexes`로 다시 확인하고, 있으면 "끝날 때까지 기다린 다음 설치 프로그램을 다시 실행하세요"(`MoveInProgress`, en/ko/ja)로 설치 준비 페이지에서 멈춘다. 이 함수는 Inno 문서대로 `CloseApplications`의 사용 중 파일 검사보다 먼저 불리므로 `[InstallDelete]`보다 앞선다. 제거는 `InitializeUninstall`에서 같은 확인을 하고, 있으면 `SuppressibleMsgBox`(`MoveInProgressUninstall`)를 띄운 뒤 False를 돌려준다.
+  - 〔설치 프로그램 구현 결정〕 제거는 `{app}`에 설치한 파일만 지운다. `[UninstallDelete]`가 없고, `{app}` 밖의 것은 지우지 않는다. 데이터 폴더(`%LOCALAPPDATA%\WhereDidMyGBGo`: scan.db, audit.jsonl)는 §9.2 계약대로 남기고, 제거 프로그램이 그 위치를 알려 준다. 업그레이드 때는 `CloseApplications`(Restart Manager)로 실행 중인 앱을 닫고, `{app}\WhereDidMyGBGo.exe`가 이미 있을 때만 `{app}\_internal`을 먼저 지워 예전 번들 파일이 남지 않게 한다. 〔설치 프로그램 구현 결정〕(리뷰 반영, 2026-11-09) 이동 중에는 업그레이드·제거를 하지 않는다. 앱은 이동하는 동안 세션 뮤텍스 `WhereDidMyGBGo.MoveInProgress`를 쥔다(§10.5, `.iss`의 `#define MoveMutex`와 같음을 테스트가 확인). `AppMutex`로 설치·제거 프로그램이 시작할 때 확인하고, 있으면 "항목을 휴지통으로 옮기는 중" 문구(`SetupAppRunningError`·`UninstallAppRunningError`를 en/ko/ja로 바꿈)와 확인(다시 시도)·취소를 보여 준다. 마법사를 여는 동안 이동이 시작될 수 있으므로 `PrepareToInstall`에서 `CheckForMutexes`로 다시 확인하고, 있으면 "끝날 때까지 기다린 다음 설치 프로그램을 다시 실행하세요"(`MoveInProgress`, en/ko/ja)로 설치 준비 페이지에서 멈춘다. 이 함수는 Inno 문서대로 `CloseApplications`의 사용 중 파일 검사보다 먼저 불리므로 `[InstallDelete]`보다 앞선다. 제거는 `InitializeUninstall`에서 같은 확인을 하고, 있으면 `SuppressibleMsgBox`(`MoveInProgressUninstall`)를 띄운 뒤 False를 돌려준다.
+  - 〔설치 프로그램 구현 결정〕(2026-11-12, ADR-0012) 이전 이름으로 설치된 것을 업그레이드할 때: `AppId`는 그대로라 같은 앱으로 보고 옆에 따로 설치하지 않는다. `UsePreviousAppDir=not IsLegacyInstall`로 그 경우에만 이전 폴더 대신 `{autopf}\WhereDidMyGBGo`에 설치한다(이후 업그레이드는 폴더를 그대로 쓴다). 이전 폴더는 Inno가 이 AppId로 HKCU에 쓴 제거 키의 `Inno Setup: App Path`에서 읽기만 하고, 그 안에 예전 exe가 있을 때만 인정한다. `[InstallDelete]`는 그 폴더의 예전 앱 파일(두 exe, `_internal\`, `unins000.exe`/`.dat`)만 이름으로 지우고, 폴더는 비었을 때만 지운다(`dirifempty`). 바로 가기는 예전 이름의 시작 메뉴·바탕 화면 `.lnk` 두 파일만 지운다. 예전 폴더의 PATH 항목도 빼고, `AppMutex`·`MoveInProgress`는 예전 앱의 뮤텍스도 확인한다. 예전 데이터 폴더는 건드리지 않고 마침 화면이 그 위치를 알려 준다. 새 앱은 스캔 결과와 기록 없이 시작한다. 이름과 경로의 대응표는 ADR-0012에 있다.
   - 〔설치 프로그램 구현 결정〕 마법사 순서: 언어 → 환영(현재 사용자만, 관리자 불필요, 휴지통 이동만, 네트워크 전송 없음) → 라이선스 → 설치 전 안내 → 설치 위치(필요한 디스크 공간 표시) → 추가 작업 → 설치 준비 → 완료(앱 실행). 라이선스와 안내문은 언어마다 `packaging/installer/docs/`의 파일이다(UTF-8 BOM, `[Languages]`의 `LicenseFile`·`InfoBeforeFile`).
     - 라이선스 페이지(`license-<lang>.txt`): 해당 언어의 MIT 요약(법적 효력은 영어 원문), 함께 설치되는 제3자 구성요소와 라이선스(Qt/PySide6/shiboken6 LGPL-3.0과 소스 위치, Python, pywin32, MSVC 런타임, PyInstaller 부트로더, Inno Setup), 그리고 `LICENSE`와 같은 MIT 원문. 원문이 같은지는 테스트가 확인한다.
     - 설치 전 안내(`info-before-<lang>.txt`): 하는 일·하지 않는 일, 개인정보(전송·텔레메트리·자동 업데이트 없음, 파일 내용은 `CACHEDIR.TAG` 앞부분만 읽음), 권한, 설치 내용과 위치(약 76 MB), 레지스트리(HKCU만), 데이터 폴더, 제거, 요구 사항과 알림(저장소 센스, 서명 없음/SmartScreen, 일본어판은 앱 화면이 영어·한국어뿐임). 필수 항목은 테스트가 확인한다.
     - LGPL-3.0·GPL-3.0 전문, THIRD_PARTY_NOTICES, PySide6/shiboken6 `.dist-info`는 `_internal/`에 들어가며 앱의 진단·정보 화면이 그 파일을 연다.
-  - 〔설치 프로그램 구현 결정〕 앱 아이콘은 `packaging/icon/make_icon.py`가 순수 Python(SDF + 1픽셀 안티에일리어싱)으로 그린다. 16–128 px는 32비트 DIB, 256 px는 PNG 프레임이다. 결과 `src/storage_advisor/gui/storage-advisor.ico`를 커밋하고, 테스트가 픽셀 단위로 스크립트 출력과 같은지 확인한다(PNG의 zlib 바이트는 zlib 빌드마다 다를 수 있어서).
-  - 〔설치 프로그램 구현 결정〕 `StorageAdvisor.exe --smoke [--smoke-out FILE]`(또는 `STADV_GUI_SMOKE=1`)은 `SmokeBackend`(폴더 추천 없음, scan.db 열지 않음) 위에 창을 offscreen으로 만들고 JSON 한 줄(버전, Qt/PySide6 버전, frozen, 플랫폼, 아이콘 크기, 번들 문서)을 쓴 뒤 0으로 끝난다. 아무것도 나열·스캔·기록하지 않는다. `packaging/smoke_gui_exe.py`가 빌드된 exe에 이를 돌려 검사한다.
+  - 〔설치 프로그램 구현 결정〕(ADR-0012로 바꿈) 앱 아이콘은 "도망가는 유령"이다. 모양은 `src/wheremygb/gui/mark.py` 한 곳에 있고(64 격자 원본, 64 px 미만은 픽셀 격자에 맞추고 16·20·24 px는 속도선 둘·사각 눈·두 이빨 밑단의 전용 배치), `packaging/make_icon.py`가 `QPainter`/`QPainterPath`(안티에일리어싱, QtSvg 없음)로 `QImage`에 그린다. 16–128 px는 32비트 DIB, 256 px는 PNG 프레임이다. 결과 `src/wheremygb/gui/wheremygb.ico`를 커밋하고, 테스트가 픽셀 단위로 스크립트 출력과 같은지 확인한다. PNG의 zlib 바이트는 zlib 빌드마다, Qt의 래스터 혼합은 CPU마다 반올림이 다를 수 있어 채널당 3까지의 차이는 허용한다. 같은 기계·같은 Qt에서는 매번 바이트까지 같다. 탐색 레일의 표지와 대체 창 아이콘도 같은 `mark.paint_mark`로 그린다.
+  - 〔설치 프로그램 구현 결정〕 `WhereDidMyGBGo.exe --smoke [--smoke-out FILE]`(또는 `WHEREMYGB_GUI_SMOKE=1`)은 `SmokeBackend`(폴더 추천 없음, scan.db 열지 않음) 위에 창을 offscreen으로 만들고 JSON 한 줄(버전, Qt/PySide6 버전, frozen, 플랫폼, 아이콘 크기, 번들 문서)을 쓴 뒤 0으로 끝난다. 아무것도 나열·스캔·기록하지 않는다. `packaging/smoke_gui_exe.py`가 빌드된 exe에 이를 돌려 검사한다.
   - 〔설치 프로그램 구현 결정〕 빌드는 `packaging/build_installer.py`(PyInstaller → `check_exe.py` → `smoke_gui_exe.py` → ISCC, 크기와 SHA-256 출력)다. CI(`ci.yml`의 `installer` job)는 매 push마다 러너 이미지에 깔린 Inno Setup 6으로 컴파일까지 한다. 릴리스(`release.yml`의 `installer` job)는 Inno Setup 6.7.4를 SHA-256(`a549929319f9…0e8c`)과 Authenticode 서명(Pyrsys B.V.)을 확인한 뒤 설치해 쓰고, setup.exe를 SHA256SUMS, 빌드 출처 증명, 초안 릴리스에 넣는다. 설치 프로그램은 어디서도 실행하지 않는다.
-  - 〔설치 프로그램 구현 결정〕 로컬에서 Inno 설치 프로그램을 실행하지 않고 ISCC를 얻으려고 innoextract 1.9(최신 릴리스, GPG·SHA-256 확인)를 시험했지만 Inno Setup 6.7.x를 읽지 못했다("Could not determine setup data version", 6.2.x까지 지원). 대신 Inno Setup 자체의 포터블 모드(`/PORTABLE=1 /CURRENTUSER`)로 `build/tools/innosetup/`에 설치해 컴파일한다. 전후 HKCU 비교에서 변화 없음(RELEASING.md). 첫 컴파일에서 Inno 6.7이 `HWND_BROADCAST` 등을 미리 정의해 중복 식별자 오류가 나서, `[Code]`의 상수와 외부 함수 이름에 `STADV_`/`Stadv` 접두어를 붙였다.
+  - 〔설치 프로그램 구현 결정〕 로컬에서 Inno 설치 프로그램을 실행하지 않고 ISCC를 얻으려고 innoextract 1.9(최신 릴리스, GPG·SHA-256 확인)를 시험했지만 Inno Setup 6.7.x를 읽지 못했다("Could not determine setup data version", 6.2.x까지 지원). 대신 Inno Setup 자체의 포터블 모드(`/PORTABLE=1 /CURRENTUSER`)로 `build/tools/innosetup/`에 설치해 컴파일한다. 전후 HKCU 비교에서 변화 없음(RELEASING.md). 첫 컴파일에서 Inno 6.7이 `HWND_BROADCAST` 등을 미리 정의해 중복 식별자 오류가 나서, `[Code]`의 상수와 외부 함수 이름에 `WHEREMYGB_`/`WhereMyGB` 접두어를 붙였다.
 - **PyPI**: Trusted Publishing을 쓰고 build와 publish job을 분리한다. 엔진 wheel도 PyPI에 올린다(extra-index-url을 쓰지 않음).
 - **저장소 위생**: README(영문)와 README.ko.md, CONTRIBUTING, SECURITY.md(위험한 제안은 보안 이슈로 취급), CoC 3.0, 이슈 폼, Conventional Commits와 git-cliff, SemVer 0.x, THIRD_PARTY_NOTICES.
 

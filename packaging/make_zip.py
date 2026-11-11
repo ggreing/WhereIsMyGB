@@ -1,10 +1,10 @@
-r"""Zip the onedir bundle as ``dist/stadv-<version>-win-x64.zip`` (DESIGN §12).
+r"""Zip the onedir bundle as ``dist/wheremygb-<version>-win-x64.zip`` (DESIGN §12).
 
 Usage::
 
-    python packaging/make_zip.py dist/pyinstaller/stadv --out dist
+    python packaging/make_zip.py dist/pyinstaller/wheremygb --out dist
 
-The archive holds one top folder ``stadv-<version>-win-x64/`` with ``stadv.exe``,
+The archive holds one top folder ``wheremygb-<version>-win-x64/`` with ``wheremygb.exe``,
 ``_internal/``, ``LICENSE``, ``THIRD_PARTY_NOTICES.md`` and ``README.txt``. Entries are
 sorted and stamped with ``SOURCE_DATE_EPOCH`` (default 1980-01-01) so the archive layout
 does not depend on the build machine.
@@ -23,23 +23,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EXTRA_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 README_TXT = """\
-Storage Advisor (stadv) {version} - UNSIGNED PREVIEW for Windows x64
+WhereDidMyGBGo (wheremygb) {version} - UNSIGNED PREVIEW for Windows x64
 
-Run from this folder in a terminal:   .\\stadv.exe --help
-Keep stadv.exe next to the _internal folder.
+Run from this folder in a terminal:   .\\wheremygb.exe --help
+Keep wheremygb.exe next to the _internal folder.
 
 This build is not code-signed. SmartScreen may warn ("More info" -> "Run anyway").
 With Smart App Control in enforced mode it will not run at all; use the Python
 package instead (see the README; once it is on PyPI):
-    uv tool install storage-advisor      (or: pipx install storage-advisor)
+    uv tool install wheremygb      (or: pipx install wheremygb)
 
 Verify the download against SHA256SUMS and the GitHub build provenance:
-    https://github.com/ggreing/storage-advisor/releases
+    https://github.com/ggreing/WhereDidMyGBGo/releases
 """
 
 
 def source_version() -> str:
-    about = (ROOT / "src" / "storage_advisor" / "__about__.py").read_text(encoding="utf-8")
+    about = (ROOT / "src" / "wheremygb" / "__about__.py").read_text(encoding="utf-8")
     match = re.search(r'^__version__ = "([^"]+)"$', about, re.MULTILINE)
     if match is None:
         raise SystemExit("cannot read __version__ from __about__.py")
@@ -48,19 +48,19 @@ def source_version() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("bundle", type=Path, help="onedir folder containing stadv.exe")
+    parser.add_argument("bundle", type=Path, help="onedir folder containing wheremygb.exe")
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="output folder")
     parser.add_argument("--version", default=None, help="version (default: source)")
     args = parser.parse_args(argv)
     version = args.version or source_version()
     bundle: Path = args.bundle
-    if not (bundle / "stadv.exe").is_file():
-        print(f"FAIL: {bundle / 'stadv.exe'} not found", file=sys.stderr)
+    if not (bundle / "wheremygb.exe").is_file():
+        print(f"FAIL: {bundle / 'wheremygb.exe'} not found", file=sys.stderr)
         return 1
 
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", "315532800"))  # 1980-01-01
     stamp = time.gmtime(max(epoch, 315532800))[:6]
-    top = f"stadv-{version}-win-x64"
+    top = f"wheremygb-{version}-win-x64"
     args.out.mkdir(parents=True, exist_ok=True)
     target = args.out / f"{top}.zip"
 

@@ -28,15 +28,15 @@ import pytest
 from fixtures.scandb import Spec, write_scan
 from fixtures.system import make_ctx
 from fixtures.trash import BIN, NOW_S, FakeFs, FakeRecycler, item, runtime, volume_probe
-from storage_advisor.core.errors import ExitCode
-from storage_advisor.rules.loader import load_builtin_rules
-from storage_advisor.store import queries
-from storage_advisor.store.schema import open_scan_db
-from storage_advisor.trash import service
-from storage_advisor.trash.audit import AUDIT_FILE_NAME, AuditLog, read_records
-from storage_advisor.trash.guard import Guard
-from storage_advisor.trash.history import ORPHANED, is_bin_item_path, load_history
-from storage_advisor.trash.model import (
+from wheremygb.core.errors import ExitCode
+from wheremygb.rules.loader import load_builtin_rules
+from wheremygb.store import queries
+from wheremygb.store.schema import open_scan_db
+from wheremygb.trash import service
+from wheremygb.trash.audit import AUDIT_FILE_NAME, AuditLog, read_records
+from wheremygb.trash.guard import Guard
+from wheremygb.trash.history import ORPHANED, is_bin_item_path, load_history
+from wheremygb.trash.model import (
     MAX_PATH_CHARS,
     Item,
     ItemResult,
@@ -44,21 +44,21 @@ from storage_advisor.trash.model import (
     Reason,
     utf16_len,
 )
-from storage_advisor.trash.selection import Choice, apply_selection
-from storage_advisor.trash.service import (
+from wheremygb.trash.selection import Choice, apply_selection
+from wheremygb.trash.service import (
     CleanRequest,
     CleanUsageError,
     build_plan,
     execute,
     scan_gate_for,
 )
-from storage_advisor.trash.shellop import (
+from wheremygb.trash.shellop import (
     ComApi,
     RecycleTimeoutError,
     ShellRecycler,
     ShellResult,
 )
-from storage_advisor.trash.volume import VolumeGate
+from wheremygb.trash.volume import VolumeGate
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
 
@@ -367,7 +367,7 @@ def test_history_skips_malformed_lines(tmp_path: Path) -> None:
 
 
 def test_history_default_drive_check() -> None:
-    from storage_advisor.trash import history
+    from wheremygb.trash import history
 
     assert history._drive_fixed("C:\\") is True
 

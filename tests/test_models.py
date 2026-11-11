@@ -7,7 +7,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from storage_advisor.core.models import (
+from wheremygb.core.models import (
     DirFlags,
     DirRecord,
     FileFlags,
@@ -16,8 +16,8 @@ from storage_advisor.core.models import (
     ScanStats,
     ext_of,
 )
-from storage_advisor.core.sizes import NTFS_RESIDENT_MAX, estimate_alloc, format_size
-from storage_advisor.store.schema import SCHEMA_VERSION, apply_schema
+from wheremygb.core.sizes import NTFS_RESIDENT_MAX, estimate_alloc, format_size
+from wheremygb.store.schema import SCHEMA_VERSION, apply_schema
 
 
 @pytest.mark.parametrize(

@@ -17,13 +17,13 @@ import pytest
 
 from fixtures.gui import GB, UID_C, UID_D, FakeBackend, drive_choices, space_data
 from fixtures.trash import NOW_S, item
-from storage_advisor.core.errors import StadvError
-from storage_advisor.core.models import DriveType, ScanProgress
-from storage_advisor.doctor.checks import Check, DoctorReport, Status
-from storage_advisor.gui import backend as gui_backend
-from storage_advisor.gui import icons, theme
-from storage_advisor.gui.backend import CleanStatus, MoveReport, Suggestion
-from storage_advisor.gui.presenter import (
+from wheremygb.core.errors import WhereMyGBError
+from wheremygb.core.models import DriveType, ScanProgress
+from wheremygb.doctor.checks import Check, DoctorReport, Status
+from wheremygb.gui import backend as gui_backend
+from wheremygb.gui import icons, theme
+from wheremygb.gui.backend import CleanStatus, MoveReport, Suggestion
+from wheremygb.gui.presenter import (
     LOW_SPACE_RATIO,
     ExecutionView,
     ResultsModel,
@@ -49,13 +49,13 @@ from storage_advisor.gui.presenter import (
     suggestion_label,
     warning_text,
 )
-from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.session.clean import CleanSummary, MultiSummary, ScanRun
-from storage_advisor.session.explain import Grade
-from storage_advisor.session.space import Inside, InsideEntry
-from storage_advisor.trash.history import History, HistoryEntry
-from storage_advisor.trash.model import ItemResult, Outcome, Reason
-from storage_advisor.trash.service import Excluded, VolumePlan
+from wheremygb.platform.recycle import StorageSense
+from wheremygb.session.clean import CleanSummary, MultiSummary, ScanRun
+from wheremygb.session.explain import Grade
+from wheremygb.session.space import Inside, InsideEntry
+from wheremygb.trash.history import History, HistoryEntry
+from wheremygb.trash.model import ItemResult, Outcome, Reason
+from wheremygb.trash.service import Excluded, VolumePlan
 
 OK = CleanStatus(platform_ok=True, elevated=False)
 
@@ -261,7 +261,7 @@ def test_notices() -> None:
     assert m.notices() == ["C:: 3 folders could not be read; their size is not counted."]
     import dataclasses
 
-    from storage_advisor.session.space import SpaceNotice
+    from wheremygb.session.space import SpaceNotice
 
     view = dataclasses.replace(
         m.view,
@@ -288,7 +288,7 @@ def test_detail_pane_texts() -> None:
     assert ("Rule", "game.steam") in game.details and ("Rule verdict", "REVIEW") in game.details
     win = m.detail(row_key(m, "Windows system folder"))
     assert win is not None and win.open_path is None  # structural: not offered
-    assert win.command == "cleanmgr" and win.note == "Storage Advisor never moves this."
+    assert win.command == "cleanmgr" and win.note == "WhereDidMyGBGo never moves this."
     hib = m.detail(row_key(m, "Hibernation file"))
     assert hib is not None and hib.inside is None and hib.command == "powercfg /h off"
     sync = next(r for r in m.rows if r.items[0].block_code == "sync_root")
@@ -299,7 +299,7 @@ def test_detail_pane_texts() -> None:
     assert safe is not None and safe.note == "" and safe.why_title == "Why is it safe?"
     assert m.detail("nope") is None
     folder = m.detail(row_key(m, "old-builds"))
-    assert folder is not None and folder.note.startswith("Storage Advisor does not move")
+    assert folder is not None and folder.note.startswith("WhereDidMyGBGo does not move")
     assert ("Sorted by", "nothing yet (unknown)") in folder.details
 
 
@@ -535,7 +535,7 @@ def test_finish_counts_every_item_that_did_not_move() -> None:
     assert done.tiles == (("Moved", "0 items · about 0 B to free"), ("Not moved", "3 items"))
     assert done.lines == ("3 item(s) were not reached before the move stopped.",)
     refused = ExecutionView("en", total=2)
-    r = refused.finish(MoveReport(MultiSummary(()), StadvError("x", code="elevated")))
+    r = refused.finish(MoveReport(MultiSummary(()), WhereMyGBError("x", code="elevated")))
     assert r.title == "Not finished" and r.tiles[1] == ("Not moved", "2 items")
     died = ExecutionView("ko", total=3, sizes={a.handle: 4096})
     died.add(ItemResult(a, Outcome.RECYCLED))
@@ -549,9 +549,9 @@ def test_finish_counts_every_item_that_did_not_move() -> None:
 
 
 def test_error_texts() -> None:
-    assert error_text(StadvError("x", code="remote"), "en").startswith("Network")
-    assert error_text(StadvError("x", code="not_one_scan"), "ko").startswith("선택한 항목이")
-    assert error_text(StadvError("bad\u0007 thing", code="other"), "en") == "bad? thing"
+    assert error_text(WhereMyGBError("x", code="remote"), "en").startswith("Network")
+    assert error_text(WhereMyGBError("x", code="not_one_scan"), "ko").startswith("선택한 항목이")
+    assert error_text(WhereMyGBError("bad\u0007 thing", code="other"), "en") == "bad? thing"
     assert error_text(OSError(5, "Access is denied"), "en") == "Access is denied"
     assert error_text(RuntimeError(), "en") == "RuntimeError"
     assert reason_label("en", "app_running") == "the app that uses it is running"
@@ -819,11 +819,11 @@ def test_known_folder_errors_are_tolerated(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_document_locations(tmp_path: Path) -> None:
-    from storage_advisor import __version__
+    from wheremygb import __version__
 
     url = gui_backend.document_location("lgpl", frozen=False)
     assert url == (
-        f"https://github.com/ggreing/storage-advisor/blob/v{__version__}/"
+        f"https://github.com/ggreing/WhereDidMyGBGo/blob/v{__version__}/"
         "packaging/licenses/LGPL-3.0.txt"
     )
     assert "/blob/main/" not in gui_backend.document_location("notices")
@@ -843,7 +843,7 @@ def test_fake_backend_matches_the_protocol() -> None:
 
 
 def test_shutdown_block_registers_and_removes_one_reason() -> None:
-    from storage_advisor.gui.shutdown import ShutdownBlock
+    from wheremygb.gui.shutdown import ShutdownBlock
 
     calls: list[tuple[object, ...]] = []
     block = ShutdownBlock(
@@ -875,9 +875,9 @@ def test_shutdown_block_registers_and_removes_one_reason() -> None:
 
 
 def test_move_mutex_creates_and_closes_one_named_mutex() -> None:
-    from storage_advisor.gui.shutdown import MOVE_MUTEX_NAME, MoveMutex
+    from wheremygb.gui.shutdown import MOVE_MUTEX_NAME, MoveMutex
 
-    assert MOVE_MUTEX_NAME == "StorageAdvisor.MoveInProgress"  # the .iss uses it too
+    assert MOVE_MUTEX_NAME == "WhereDidMyGBGo.MoveInProgress"  # the .iss uses it too
     calls: list[tuple[object, ...]] = []
     handles = iter((41, 42))
     mutex = MoveMutex(
@@ -911,7 +911,7 @@ def test_move_mutex_creates_and_closes_one_named_mutex() -> None:
 def test_query_end_session_is_refused_only_while_moving() -> None:
     import ctypes
 
-    from storage_advisor.gui.shutdown import (
+    from wheremygb.gui.shutdown import (
         NATIVE_WINDOW_MESSAGE,
         WM_QUERYENDSESSION,
         blocks_query_end_session,

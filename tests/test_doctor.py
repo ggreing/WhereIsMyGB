@@ -1,4 +1,4 @@
-r"""``stadv doctor`` checks (DESIGN §10.1): every check with fakes for its OK / WARN / FAIL /
+r"""``wheremygb doctor`` checks (DESIGN §10.1): every check with fakes for its OK / WARN / FAIL /
 INFO paths, ``run_doctor`` as a whole and the CLI. Nothing reads the real registry, token
 or Recycle Bin: the probes are fakes and the conftest replaces the registry readers."""
 
@@ -19,19 +19,19 @@ from fixtures.doctor import TEMP
 from fixtures.doctor import fake_probes as probes
 from fixtures.scandb import Spec, write_scan
 from fixtures.trash import volume_probe
-from storage_advisor.cli import doctor_cmd
-from storage_advisor.cli.app import app
-from storage_advisor.core.appdirs import MARKER_NAME, ensure_dirs, resolve_dirs
-from storage_advisor.core.lock import LOCK_FILE_NAME, DataDirLock
-from storage_advisor.core.models import DriveType, FsType, VolumeInfo
-from storage_advisor.doctor import checks
-from storage_advisor.doctor.checks import DoctorProbes, Status, run_doctor
-from storage_advisor.platform import recycle, sysinfo
-from storage_advisor.platform.recycle import BinSettings, StorageSense
-from storage_advisor.platform.sysinfo import OsInfo
-from storage_advisor.rules import context
-from storage_advisor.rules.loader import USER_RULES_DIR, RuleSet, load_rules
-from storage_advisor.store.schema import SCAN_DB_NAME, SCHEMA_VERSION
+from wheremygb.cli import doctor_cmd
+from wheremygb.cli.app import app
+from wheremygb.core.appdirs import MARKER_NAME, ensure_dirs, resolve_dirs
+from wheremygb.core.lock import LOCK_FILE_NAME, DataDirLock
+from wheremygb.core.models import DriveType, FsType, VolumeInfo
+from wheremygb.doctor import checks
+from wheremygb.doctor.checks import DoctorProbes, Status, run_doctor
+from wheremygb.platform import recycle, sysinfo
+from wheremygb.platform.recycle import BinSettings, StorageSense
+from wheremygb.platform.sysinfo import OsInfo
+from wheremygb.rules import context
+from wheremygb.rules.loader import USER_RULES_DIR, RuleSet, load_rules
+from wheremygb.store.schema import SCAN_DB_NAME, SCHEMA_VERSION
 
 runner = CliRunner()
 WIN = sys.platform == "win32"
@@ -243,7 +243,7 @@ def test_volume_roots_and_normalize() -> None:
 
 
 def write_scan_row(root: str) -> Any:
-    from storage_advisor.core.models import Media, ScanRow, ScanStatus
+    from wheremygb.core.models import Media, ScanRow, ScanStatus
 
     return ScanRow(1, "abcdef01", root, root.casefold(), 1, 2, ScanStatus.COMPLETED, "s", Media.SSD,
                    "NTFS", 1, 4096, 10, 0)  # fmt: skip
@@ -320,7 +320,7 @@ def test_data_dirs_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert c.status is Status.INFO and c.data["states"]["data"] == "missing"
     ensure_dirs(dirs)
     c = checks.check_data_dirs("en", dirs, None, env)
-    assert c.status is Status.OK and "(STADV_HOME)" in c.value
+    assert c.status is Status.OK and "(WHEREMYGB_HOME)" in c.value
     synced = {**env, "OneDrive": str(dirs.override_root)}
     c = checks.check_data_dirs("en", dirs, None, synced)
     assert c.status is Status.WARN and "sync folder" in c.hint
@@ -331,9 +331,9 @@ def test_data_dirs_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     (dirs.log / "foreign.txt").unlink()
     c = checks.check_data_dirs("en", dirs, None, env)
     assert c.status is Status.OK and c.data["states"]["log"] == "empty"
-    from storage_advisor.core.errors import UnsafeLocationError
+    from wheremygb.core.errors import UnsafeLocationError
 
-    err = UnsafeLocationError("STADV_HOME must be an absolute path: x", code="not_absolute")
+    err = UnsafeLocationError("WHEREMYGB_HOME must be an absolute path: x", code="not_absolute")
     c = checks.check_data_dirs("en", None, err, env)
     assert c.status is Status.FAIL and "absolute" in c.value
 
@@ -419,7 +419,7 @@ def test_run_doctor_volumes_and_failures() -> None:
     vp = dataclasses.replace(
         volume_probe(nuke=True), drive_type=drive_type, volume_path_name=lambda p: p[:3]
     )
-    env = {**os.environ, "SystemDrive": "C:"}  # keeps the test STADV_HOME
+    env = {**os.environ, "SystemDrive": "C:"}  # keeps the test WHEREMYGB_HOME
     report = run_doctor(probes(volume=vp), lang="en", env=env)
     vols = [c for c in report.checks if c.id == "recycle_volume"]
     assert [c.title for c in vols] == ["Recycle Bin C:\\", "Recycle Bin D:\\"]
@@ -457,7 +457,7 @@ def test_run_doctor_non_windows_and_guarded_errors(monkeypatch: pytest.MonkeyPat
 
 
 def test_run_doctor_refused_home() -> None:
-    report = run_doctor(probes(), lang="en", env={"STADV_HOME": "relative\\path"})
+    report = run_doctor(probes(), lang="en", env={"WHEREMYGB_HOME": "relative\\path"})
     c = by_id(report)
     assert c["data_dirs"].status is Status.FAIL and c["lock"].status is Status.INFO
     assert c["scan_db"].status is Status.INFO and report.failed
@@ -473,7 +473,7 @@ def test_run_doctor_scan_db_check_crash(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_default_probes_are_late_bound(monkeypatch: pytest.MonkeyPatch) -> None:
-    from storage_advisor.platform import win_env
+    from wheremygb.platform import win_env
 
     p = DoctorProbes()
     monkeypatch.setattr(win_env, "is_elevated", lambda: True)

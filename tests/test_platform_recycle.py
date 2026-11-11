@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core import paths
-from storage_advisor.core.attrs import FILE_ATTRIBUTE_DIRECTORY, is_directory
-from storage_advisor.platform import fileid, processes, recycle
-from storage_advisor.platform.recycle import (
+from wheremygb.core import paths
+from wheremygb.core.attrs import FILE_ATTRIBUTE_DIRECTORY, is_directory
+from wheremygb.platform import fileid, processes, recycle
+from wheremygb.platform.recycle import (
     BITBUCKET_KEY,
     HKCU,
     HKLM,

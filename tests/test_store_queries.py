@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core import paths
-from storage_advisor.core.models import DirFlags, DirRecord, FileFlags, FileRecord, ScanStatus
-from storage_advisor.store import queries
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.core import paths
+from wheremygb.core.models import DirFlags, DirRecord, FileFlags, FileRecord, ScanStatus
+from wheremygb.store import queries
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 ROOT = "C:\\data" if sys.platform == "win32" else "/data"
 

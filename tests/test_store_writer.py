@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core import paths
-from storage_advisor.core.errors import UnsafeLocationError, WriterError
-from storage_advisor.core.models import (
+from wheremygb.core import paths
+from wheremygb.core.errors import UnsafeLocationError, WriterError
+from wheremygb.core.models import (
     DirFlags,
     DirRecord,
     DriveType,
@@ -29,11 +29,11 @@ from storage_advisor.core.models import (
     ScanStatus,
     ScanStrategy,
 )
-from storage_advisor.store import queries as store_queries
-from storage_advisor.store import schema as schema_mod
-from storage_advisor.store import writer as writer_mod
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
-from storage_advisor.store.writer import IdAllocator, Writer, _Command
+from wheremygb.store import queries as store_queries
+from wheremygb.store import schema as schema_mod
+from wheremygb.store import writer as writer_mod
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.store.writer import IdAllocator, Writer, _Command
 
 ROOT = "C:\\data" if sys.platform == "win32" else "/data"
 PLAN = ScanPlan(strategy=ScanStrategy.SCANDIR_PARALLEL, workers=4)
@@ -215,7 +215,7 @@ def test_put_errors_are_counted(db_path: Path, caplog: pytest.LogCaptureFixture)
         assert w.error_count == 150
         row = w.finish_scan(stats(1, 0, errors=3))
     assert row.errors == 150
-    logged = [r for r in caplog.records if r.name == "storage_advisor.store.writer"]
+    logged = [r for r in caplog.records if r.name == "wheremygb.store.writer"]
     assert len([r for r in logged if "scan error" in r.getMessage()]) == 100
 
 
@@ -461,7 +461,7 @@ def test_invalid_arguments(db_path: Path) -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="UNC paths are Windows-only")
 def test_start_on_unc_location_keeps_error_type() -> None:
-    w = Writer(Path(r"\\server\share\stadv\scan.db"))
+    w = Writer(Path(r"\\server\share\wheremygb\scan.db"))
     try:
         with pytest.raises(UnsafeLocationError):
             w.start(preflight(), PLAN)
@@ -479,10 +479,10 @@ def _no_leaked_writer_threads() -> Iterator[None]:
     yield
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        if not any(t.name == "stadv-writer" for t in threading.enumerate()):
+        if not any(t.name == "wheremygb-writer" for t in threading.enumerate()):
             return
         time.sleep(0.02)
-    raise AssertionError("a stadv-writer thread is still running after the test")
+    raise AssertionError("a wheremygb-writer thread is still running after the test")
 
 
 # --- abort while finish_scan is draining (review finding) ----------------------------------------

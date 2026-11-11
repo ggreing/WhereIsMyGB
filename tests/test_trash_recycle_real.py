@@ -1,10 +1,10 @@
 r"""REAL Recycle Bin integration tests (DESIGN §7.1, §7.5). Skipped unless
-``STADV_TEST_RECYCLE=1``.
+``WHEREMYGB_TEST_RECYCLE=1``.
 
 Rules these tests follow:
 
 * Only dummy files and folders created here, under pytest's ``tmp_path`` on C:, are ever
-  handed to IFileOperation. Their names carry a fresh ``stadv-m3-dummy-<uuid>`` sentinel
+  handed to IFileOperation. Their names carry a fresh ``wheremygb-m3-dummy-<uuid>`` sentinel
   and the files hold that uuid.
 * The registry is not read: ``platform.recycle.registry_reader`` is replaced (a large
   ``MaxCapacity``, no NukeOnDelete, no policies). Volume APIs, the elevation check and
@@ -15,7 +15,7 @@ Rules these tests follow:
   the dummy's original path, and its content is exactly the sentinel. If any check fails
   the item stays in the Recycle Bin (the test then fails and says so).
 
-Run: ``STADV_TEST_RECYCLE=1 pytest -p no:cacheprovider tests/test_trash_recycle_real.py``.
+Run: ``WHEREMYGB_TEST_RECYCLE=1 pytest -p no:cacheprovider tests/test_trash_recycle_real.py``.
 """
 
 from __future__ import annotations
@@ -32,19 +32,19 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from storage_advisor.cli.app import app
-from storage_advisor.core import paths
-from storage_advisor.core.appdirs import HOME_ENV, resolve_dirs
-from storage_advisor.platform import recycle, win_env
-from storage_advisor.platform.recycle import BITBUCKET_KEY, HKCU
-from storage_advisor.trash import shellop
-from storage_advisor.trash.audit import read_records
-from storage_advisor.trash.shellop import E_ABORT, ShellRecycler
+from wheremygb.cli.app import app
+from wheremygb.core import paths
+from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
+from wheremygb.platform import recycle, win_env
+from wheremygb.platform.recycle import BITBUCKET_KEY, HKCU
+from wheremygb.trash import shellop
+from wheremygb.trash.audit import read_records
+from wheremygb.trash.shellop import E_ABORT, ShellRecycler
 
 pytestmark = [
     pytest.mark.skipif(sys.platform != "win32", reason="Windows Recycle Bin"),
     pytest.mark.skipif(
-        os.environ.get("STADV_TEST_RECYCLE") != "1", reason="set STADV_TEST_RECYCLE=1"
+        os.environ.get("WHEREMYGB_TEST_RECYCLE") != "1", reason="set WHEREMYGB_TEST_RECYCLE=1"
     ),
 ]
 
@@ -83,7 +83,7 @@ def _old(*items: Path) -> None:
 
 def _sentinel() -> tuple[str, bytes]:
     token = uuid.uuid4().hex
-    return f"stadv-m3-dummy-{token}", token.encode()
+    return f"wheremygb-m3-dummy-{token}", token.encode()
 
 
 def _scan(root: Path) -> dict[str, dict[str, Any]]:

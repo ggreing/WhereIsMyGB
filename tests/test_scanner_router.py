@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core import paths
-from storage_advisor.core.appdirs import HOME_ENV, OWNED_SUBDIR
-from storage_advisor.core.errors import ExitCode, ScanRefusedError
-from storage_advisor.core.models import DriveType, FsType, Media, Preflight, ScanStrategy
-from storage_advisor.scan import router
-from storage_advisor.scan.router import (
+from wheremygb.core import paths
+from wheremygb.core.appdirs import HOME_ENV, OWNED_SUBDIR
+from wheremygb.core.errors import ExitCode, ScanRefusedError
+from wheremygb.core.models import DriveType, FsType, Media, Preflight, ScanStrategy
+from wheremygb.scan import router
+from wheremygb.scan.router import (
     DEFAULT_EXCLUDE_NAMES,
     MAX_WORKERS,
     SEQUENTIAL_MEDIA_MAX_WORKERS,

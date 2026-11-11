@@ -12,13 +12,13 @@ import pytest
 
 from fixtures.system import NOW_NS, make_ctx
 from fixtures.trees import DAY_NS, TreeBuilder
-from storage_advisor.core.models import FindingAction, FindingRecord, Risk
-from storage_advisor.rules.engine import judge
-from storage_advisor.rules.loader import load_builtin_rules
-from storage_advisor.rules.matchers import compile_rules
-from storage_advisor.rules.model import Category, MatchKind, Rule, Unit
-from storage_advisor.rules.schema import RuleSchemaError, validate_document
-from storage_advisor.rules.tree import TreeView
+from wheremygb.core.models import FindingAction, FindingRecord, Risk
+from wheremygb.rules.engine import judge
+from wheremygb.rules.loader import load_builtin_rules
+from wheremygb.rules.matchers import compile_rules
+from wheremygb.rules.model import Category, MatchKind, Rule, Unit
+from wheremygb.rules.schema import RuleSchemaError, validate_document
+from wheremygb.rules.tree import TreeView
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 
@@ -323,7 +323,7 @@ def test_enabled_caches_match_their_folders() -> None:
 
 
 def _write_user(data: Any, name: str, text: str) -> None:
-    from storage_advisor.rules.loader import USER_RULES_DIR
+    from wheremygb.rules.loader import USER_RULES_DIR
 
     folder = data / USER_RULES_DIR
     folder.mkdir(parents=True, exist_ok=True)
@@ -331,7 +331,7 @@ def _write_user(data: Any, name: str, text: str) -> None:
 
 
 def test_overrides_are_validated_again(tmp_path: Any) -> None:
-    from storage_advisor.rules.loader import load_rules
+    from wheremygb.rules.loader import load_rules
 
     _write_user(
         tmp_path,
@@ -349,7 +349,7 @@ def test_overrides_are_validated_again(tmp_path: Any) -> None:
 
 
 def test_cachedir_child_dirs_in_a_user_file_keeps_the_file(tmp_path: Any) -> None:
-    from storage_advisor.rules.loader import load_rules
+    from wheremygb.rules.loader import load_rules
 
     _write_user(
         tmp_path,
@@ -433,7 +433,7 @@ def test_a_never_marker_rule_would_cover_a_root_holding_the_marker() -> None:
     """Defence in depth for ``_never_covers_root`` (the schema forbids such a rule)."""
     import dataclasses
 
-    from storage_advisor.rules.engine import _never_covers_root
+    from wheremygb.rules.engine import _never_covers_root
 
     ctx = make_ctx(PROFILE, scan_root="D:\\")
     (cr,), _ = compile_rules(user(), ctx)

@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core import paths
-from storage_advisor.core.attrs import (
+from wheremygb.core import paths
+from wheremygb.core.attrs import (
     FILE_ATTRIBUTE_ARCHIVE,
     FILE_ATTRIBUTE_COMPRESSED,
     FILE_ATTRIBUTE_DIRECTORY,
@@ -35,7 +35,7 @@ from storage_advisor.core.attrs import (
     IO_REPARSE_TAG_SYMLINK,
     IO_REPARSE_TAG_WOF,
 )
-from storage_advisor.core.models import (
+from wheremygb.core.models import (
     DirFlags,
     DirRecord,
     FileFlags,
@@ -47,10 +47,10 @@ from storage_advisor.core.models import (
     ScanStats,
     ScanStrategy,
 )
-from storage_advisor.core.sizes import estimate_alloc
-from storage_advisor.platform import fileid
-from storage_advisor.scan import scanner as scanner_mod
-from storage_advisor.scan.scanner import ScandirScanner
+from wheremygb.core.sizes import estimate_alloc
+from wheremygb.platform import fileid
+from wheremygb.scan import scanner as scanner_mod
+from wheremygb.scan.scanner import ScandirScanner
 
 CLUSTER = 4096
 BASE_ID = 1

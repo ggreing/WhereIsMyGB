@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core import paths
-from storage_advisor.core.attrs import FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM
-from storage_advisor.core.errors import WriterError
-from storage_advisor.core.models import (
+from wheremygb.core import paths
+from wheremygb.core.attrs import FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM
+from wheremygb.core.errors import WriterError
+from wheremygb.core.models import (
     DirFlags,
     DirRecord,
     FileFlags,
@@ -30,9 +30,9 @@ from storage_advisor.core.models import (
     ScanStats,
     ScanStrategy,
 )
-from storage_advisor.core.sizes import estimate_alloc
-from storage_advisor.scan import scanner as scanner_mod
-from storage_advisor.scan.scanner import ScandirScanner
+from wheremygb.core.sizes import estimate_alloc
+from wheremygb.scan import scanner as scanner_mod
+from wheremygb.scan.scanner import ScandirScanner
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only behaviour")
 

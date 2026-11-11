@@ -1,14 +1,17 @@
 [English](README.md) | **한국어** | [日本語](README.ja.md)
 
-# Storage Advisor
+# WhereDidMyGBGo
 
 > **상태: v0.0.1 프리뷰 (서명 없음).** Windows에서 스캔, 규칙 판정, 실행 계획, 휴지통 전용
 > 정리, 기록, `doctor`가 데스크톱 창과 명령줄 모두에서 동작한다. 프리뷰는 **서명되지 않은**
 > Windows 설치 프로그램, 명령줄 zip, Python 패키지로 배포한다([설치](#설치), [FAQ](#faq) 참고).
 > 서명된 빌드는 v0.1.0을 목표로 한다. `--execute`를 붙이기 전에 `clean` 미리보기를 꼭 확인할 것.
 
-Storage Advisor는 Windows 우선 오픈소스 데스크톱 앱이자 CLI 도구다. 로컬 디스크를 스캔해서 "무엇이 큰가"를 넘어
+WhereDidMyGBGo는 Windows 우선 오픈소스 데스크톱 앱이자 CLI 도구다. 로컬 디스크를 스캔해서 "무엇이 큰가"를 넘어
 "**이걸 지워도 되는가, 왜 그런가**"를 설명한다.
+
+이름은 이 앱이 답하는 질문 그대로다: *내 GB는 어디로 갔을까?* 명령은 `wheremygb`다.
+이름을 정한 이유와 바뀐 것은 [ADR-0012](docs/adr/0012-rename-to-wheredidmygbgo.md)에 있다.
 
 ## 앞으로 할 일
 
@@ -55,47 +58,47 @@ Storage Advisor는 Windows 우선 오픈소스 데스크톱 앱이자 CLI 도구
 
 ### Windows 앱 (권장)
 
-1. [릴리스 페이지](https://github.com/ggreing/storage-advisor/releases)에서
-   `StorageAdvisor-0.0.1-setup-x64.exe`를 내려받는다(*릴리스 후*).
+1. [릴리스 페이지](https://github.com/ggreing/WhereDidMyGBGo/releases)에서
+   `WhereDidMyGBGo-0.0.1-setup-x64.exe`를 내려받는다(*릴리스 후*).
 2. 실행한다. **관리자 권한이 필요 없다.** 현재 사용자에게만
-   `%LOCALAPPDATA%\Programs\Storage Advisor`로 설치하고 시작 메뉴에 Storage Advisor를 추가한다.
-   바탕 화면 아이콘과 `stadv` 명령의 PATH 추가는 선택 사항이다(기본은 체크 해제).
-3. 설치가 끝나면 Storage Advisor가 열린다. 폴더를 고르고, 스캔하고, 목록을 검토한 뒤 체크한
+   `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`로 설치하고 시작 메뉴에 WhereDidMyGBGo를 추가한다.
+   바탕 화면 아이콘과 `wheremygb` 명령의 PATH 추가는 선택 사항이다(기본은 체크 해제).
+3. 설치가 끝나면 WhereDidMyGBGo가 열린다. 폴더를 고르고, 스캔하고, 목록을 검토한 뒤 체크한
    항목을 휴지통으로 옮긴다.
 
 프리뷰는 **코드 서명이 없다**. SmartScreen이 "Windows의 PC 보호"를 띄우면 아래처럼 파일을
 검증한 뒤 **추가 정보** → **실행**을 누른다. 스마트 앱 컨트롤 강제 모드에서는 서명되지 않은
 프로그램이 막힌다. [FAQ](#faq)를 참고한다.
 
-**제거:** 설정 > 앱 > 설치된 앱 > Storage Advisor > 제거. 프로그램만 지운다. 스캔 데이터와
-정리 기록(`%LOCALAPPDATA%\stadv`)은 남으므로 필요 없으면 그 폴더를 직접 지운다. 이미 휴지통에
+**제거:** 설정 > 앱 > 설치된 앱 > WhereDidMyGBGo > 제거. 프로그램만 지운다. 스캔 데이터와
+정리 기록(`%LOCALAPPDATA%\WhereDidMyGBGo`)은 남으므로 필요 없으면 그 폴더를 직접 지운다. 이미 휴지통에
 있는 항목도 그대로 남는다. **업그레이드:** 새 버전 설치 프로그램을 실행하면 된다. 실행 중인
-Storage Advisor는 먼저 닫는다.
+WhereDidMyGBGo는 먼저 닫는다.
 
 ### 명령줄과 Python 패키지 (고급)
 
-설치 프로그램에는 명령줄 도구 `stadv.exe`도 들어 있다("stadv 명령을 PATH에 추가"를 체크하거나
+설치 프로그램에는 명령줄 도구 `wheremygb.exe`도 들어 있다("wheremygb 명령을 PATH에 추가"를 체크하거나
 설치 폴더에서 실행). 설치 프로그램 없이 쓰려면:
 
 **Python 패키지** (Python 3.12 이상, *릴리스 후*):
 
 ```console
-uv tool install storage-advisor        # 명령줄만; 또는: pipx install storage-advisor
-stadv --version
-pip install "storage-advisor[gui]"     # 창(Qt/PySide6) 포함; stadv-gui로 실행
+uv tool install wheremygb        # 명령줄만; 또는: pipx install wheremygb
+wheremygb --version
+pip install "wheremygb[gui]"     # 창(Qt/PySide6) 포함; wheremygb-gui로 실행
 ```
 
 v0.0.x 프리뷰는 PyPI가 아니라 TestPyPI에 먼저 올린다. PyPI에 올라가기 전까지는 해당
-[GitHub 릴리스](https://github.com/ggreing/storage-advisor/releases)에 첨부된 wheel을 설치한다
+[GitHub 릴리스](https://github.com/ggreing/WhereDidMyGBGo/releases)에 첨부된 wheel을 설치한다
 (의존성은 그대로 PyPI에서 받는다):
 
 ```console
-uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.0.1/storage_advisor-0.0.1-py3-none-any.whl
+uv tool install https://github.com/ggreing/WhereDidMyGBGo/releases/download/v0.0.1/wheremygb-0.0.1-py3-none-any.whl
 ```
 
-**명령줄 zip** (Python 불필요, *릴리스 후*): `stadv-0.0.1-win-x64.zip`을 내려받아 아래처럼
-검증한 뒤, 원하는 폴더에 압축을 풀고 그 폴더의 터미널에서 `.\stadv.exe`를 실행한다.
-`stadv.exe`는 `_internal` 폴더와 같은 위치에 둬야 한다. 이 zip에는 창과 Qt가 없다.
+**명령줄 zip** (Python 불필요, *릴리스 후*): `wheremygb-0.0.1-win-x64.zip`을 내려받아 아래처럼
+검증한 뒤, 원하는 폴더에 압축을 풀고 그 폴더의 터미널에서 `.\wheremygb.exe`를 실행한다.
+`wheremygb.exe`는 `_internal` 폴더와 같은 위치에 둬야 한다. 이 zip에는 창과 Qt가 없다.
 
 ### 내려받은 파일 검증
 
@@ -104,37 +107,37 @@ uv tool install https://github.com/ggreing/storage-advisor/releases/download/v0.
 
 ```console
 # PowerShell: SHA256SUMS에서 해당 파일의 줄과 비교
-Get-FileHash .\StorageAdvisor-0.0.1-setup-x64.exe -Algorithm SHA256
+Get-FileHash .\WhereDidMyGBGo-0.0.1-setup-x64.exe -Algorithm SHA256
 # Linux / macOS / Git Bash
 sha256sum -c SHA256SUMS --ignore-missing
 # GitHub CLI: 서명과, 이 저장소에서 빌드됐는지 확인
-gh attestation verify StorageAdvisor-0.0.1-setup-x64.exe --repo ggreing/storage-advisor
-gh attestation verify stadv-0.0.1-win-x64.zip --repo ggreing/storage-advisor
+gh attestation verify WhereDidMyGBGo-0.0.1-setup-x64.exe --repo ggreing/wheremygb
+gh attestation verify wheremygb-0.0.1-win-x64.zip --repo ggreing/wheremygb
 ```
 
 ## 사용법
 
-이 저장소의 사본에서 `uv run stadv`로 실행하는 예다(Python 3.12 이상과
+이 저장소의 사본에서 `uv run wheremygb`로 실행하는 예다(Python 3.12 이상과
 [uv](https://docs.astral.sh/uv/) 필요). 패키지나 exe를 설치했다면 `uv run`을 빼면 된다.
 
 ```console
-py -3.13 -m uv sync                 # .venv에 stadv 설치 (그 외 OS: uv sync)
-uv run stadv scan                   # 기본은 사용자 프로필, 또는: uv run stadv scan D:\work
-uv run stadv report                 # 공간을 차지하는 것, 규칙별 판정과 핸들 <스캔>:<번호>
-uv run stadv report --plan          # 순위표 하나: 휴지통 그룹 + 직접 실행할 명령
-uv run stadv clean                  # 미리보기만: 그룹 g1, g2, ..., 휴지통 한도, 제외 항목
-uv run stadv clean --select 7f3a9c:42,7f3a9c:43 --execute   # 이 항목을 휴지통으로 이동
-uv run stadv history                # 무엇을 옮겼는지, 휴지통 어디에 있는지
-uv run stadv doctor                 # 읽기 전용 진단, 버그 보고용은 --export diag.zip
+py -3.13 -m uv sync                 # .venv에 wheremygb 설치 (그 외 OS: uv sync)
+uv run wheremygb scan                   # 기본은 사용자 프로필, 또는: uv run wheremygb scan D:\work
+uv run wheremygb report                 # 공간을 차지하는 것, 규칙별 판정과 핸들 <스캔>:<번호>
+uv run wheremygb report --plan          # 순위표 하나: 휴지통 그룹 + 직접 실행할 명령
+uv run wheremygb clean                  # 미리보기만: 그룹 g1, g2, ..., 휴지통 한도, 제외 항목
+uv run wheremygb clean --select 7f3a9c:42,7f3a9c:43 --execute   # 이 항목을 휴지통으로 이동
+uv run wheremygb history                # 무엇을 옮겼는지, 휴지통 어디에 있는지
+uv run wheremygb doctor                 # 읽기 전용 진단, 버그 보고용은 --export diag.zip
 ```
 
 - `--execute` 없는 `clean`은 아무것도 옮기지 않는다. `--execute`는 선택(`1-5,8`, `g2`,
   `-g2.3`, `safe`, `none`, `?`)과 확인을 묻는다. `--yes`를 붙이면 묻지 않는 대신 `--select`
   핸들이 필요하다. REVIEW 항목은 핸들로만 고를 수 있다.
-- `ollama rm`, `docker system prune` 같은 명령은 텍스트로만 보여 준다. stadv는 실행하지 않는다.
+- `ollama rm`, `docker system prune` 같은 명령은 텍스트로만 보여 준다. wheremygb는 실행하지 않는다.
 - 모든 명령에 `--plain`이 있다. `report`, `clean`, `history`, `doctor`는 `--lang en|ko`
-  (또는 `STADV_LANG`)를, `scan`, `report`, `doctor`는 `--json`을 지원한다. `STADV_HOME`으로
-  stadv 자신의 데이터(스캔 DB, 감사 기록)를 다른 로컬 폴더로 옮길 수 있다.
+  (또는 `WHEREMYGB_LANG`)를, `scan`, `report`, `doctor`는 `--json`을 지원한다. `WHEREMYGB_HOME`으로
+  wheremygb 자신의 데이터(스캔 DB, 감사 기록)를 다른 로컬 폴더로 옮길 수 있다.
 
 ## FAQ
 
@@ -144,7 +147,7 @@ uv run stadv doctor                 # 읽기 전용 진단, 버그 보고용은 
 
 **스마트 앱 컨트롤(Smart App Control)이 설치 프로그램이나 exe를 막는다.** 강제 모드에서는 서명되지 않은
 프로그램을 막으며 예외로 허용할 방법이 없다. 대신 Python 패키지를 쓴다(`uv tool install
-storage-advisor` 또는 `pipx install storage-advisor`, 프리뷰가 TestPyPI에만 있는 동안은 릴리스
+wheremygb` 또는 `pipx install wheremygb`, 프리뷰가 TestPyPI에만 있는 동안은 릴리스
 wheel). 사용자의 Python에서 실행되며 기능은 같다.
 
 **exe가 파일 하나가 아니라 폴더인 이유는?** 단일 파일 exe는 실행할 때마다 `%TEMP%`에 압축을
@@ -152,9 +155,9 @@ wheel). 사용자의 Python에서 실행되며 기능은 같다.
 전문을 담고 있다([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 참고). 앱에서는 Qt
 라이브러리(LGPL-3.0)도 교체할 수 있는 별도 파일로 남는다.
 
-**데이터는 어디에 저장되나?** `%LOCALAPPDATA%\stadv`(스캔 데이터베이스, 모든 이동의 감사
-기록)에 저장되며, 프로그램 폴더 `%LOCALAPPDATA%\Programs\Storage Advisor`와 따로 있다. 제거하면
-프로그램 폴더만 지운다. `STADV_HOME`으로 데이터를 다른 로컬 폴더로 옮길 수 있다.
+**데이터는 어디에 저장되나?** `%LOCALAPPDATA%\WhereDidMyGBGo`(스캔 데이터베이스, 모든 이동의 감사
+기록)에 저장되며, 프로그램 폴더 `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`와 따로 있다. 제거하면
+프로그램 폴더만 지운다. `WHEREMYGB_HOME`으로 데이터를 다른 로컬 폴더로 옮길 수 있다.
 
 ## 개발 빠른 시작
 
@@ -163,8 +166,8 @@ wheel). 사용자의 Python에서 실행되며 기능은 같다.
 ```console
 py -3.13 -m uv sync          # Windows. 그 외: uv sync
 uv run pytest
-uv run stadv --version
-uv run stadv doctor
+uv run wheremygb --version
+uv run wheremygb doctor
 ```
 
 린트, 타입 검사, 규칙 리뷰 정책은 [CONTRIBUTING.md](CONTRIBUTING.md)(영문)를 참고한다.

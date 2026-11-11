@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from storage_advisor.trash.selection import (
+from wheremygb.trash.selection import (
     HELP,
     Choice,
     HelpRequested,

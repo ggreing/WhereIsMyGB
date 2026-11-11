@@ -1,6 +1,6 @@
-"""Shared pieces of ``storage-advisor.spec`` (the installer bundle; ADR-0010).
+"""Shared pieces of ``wheredidmygbgo.spec`` (the installer bundle; ADR-0010).
 
-``stadv.spec`` (the standalone console zip) deliberately does not import this module, so
+``wheremygb.spec`` (the standalone console zip) deliberately does not import this module, so
 the zip build stays exactly as released; ``tests/test_packaging.py`` checks that the two
 agree on the runtime distributions and the GUI exclusions.
 
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-ABOUT = (ROOT / "src" / "storage_advisor" / "__about__.py").read_text(encoding="utf-8")
+ABOUT = (ROOT / "src" / "wheremygb" / "__about__.py").read_text(encoding="utf-8")
 _match = re.search(r'^__version__ = "([^"]+)"$', ABOUT, re.MULTILINE)
 if _match is None:  # pragma: no cover - the source always has it
     raise SystemExit("cannot read __version__ from __about__.py")
@@ -25,12 +25,12 @@ VERSION = _match.group(1)
 _nums = [int(n) for n in re.findall(r"\d+", VERSION)[:3]]
 VERSION_TUPLE = tuple(_nums + [0] * (4 - len(_nums)))
 
-ICON = ROOT / "src" / "storage_advisor" / "gui" / "storage-advisor.ico"
+ICON = ROOT / "src" / "wheremygb" / "gui" / "wheremygb.ico"
 
-# The console exe never contains the window or Qt (same list as stadv.spec).
-GUI_EXCLUDES = ["storage_advisor.gui", "PySide6", "shiboken6"]
+# The console exe never contains the window or Qt (same list as wheremygb.spec).
+GUI_EXCLUDES = ["wheremygb.gui", "PySide6", "shiboken6"]
 
-# Runtime distributions whose .dist-info (licence texts) are bundled (as in stadv.spec).
+# Runtime distributions whose .dist-info (licence texts) are bundled (as in wheremygb.spec).
 RUNTIME_DISTS = [
     "typer",
     "rich",
@@ -64,7 +64,7 @@ PYWIN32_HIDDEN = [
 #     headless --smoke build check) and imageformats/qico (the .ico window icon);
 #     the Fusion style is built into QtWidgets, so no styles/ plugin is needed;
 #   * translations/*.qm (the app does not load Qt's own translations; its texts come from
-#     storage_advisor.locales, and the folder dialog is the native Windows one);
+#     wheremygb.locales, and the folder dialog is the native Windows one);
 #   * opengl32sw.dll (software OpenGL; widgets do not use OpenGL) and the Qt tools.
 QT_MODULES = ("QtCore", "QtGui", "QtWidgets")
 QT_DLLS = tuple(f"Qt6{m[2:]}.dll" for m in QT_MODULES)
@@ -164,7 +164,7 @@ def version_info(description: str, internal_name: str, filename: str) -> Any:
                                 "LegalCopyright", "Copyright (c) 2026 ggreing. MIT License."
                             ),
                             StringStruct("OriginalFilename", filename),
-                            StringStruct("ProductName", "Storage Advisor"),
+                            StringStruct("ProductName", "WhereDidMyGBGo"),
                             StringStruct("ProductVersion", VERSION),
                         ],
                     )
@@ -176,10 +176,10 @@ def version_info(description: str, internal_name: str, filename: str) -> Any:
 
 
 def console_datas() -> list[tuple[str, str]]:
-    """Rule catalog + licence texts of the console exe (same as stadv.spec)."""
+    """Rule catalog + licence texts of the console exe (same as wheremygb.spec)."""
     from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
-    datas = collect_data_files("storage_advisor", includes=["rules/catalog/*.yaml"])
+    datas = collect_data_files("wheremygb", includes=["rules/catalog/*.yaml"])
     for dist in RUNTIME_DISTS:
         datas += copy_metadata(dist)
     datas += collect_data_files("typer", includes=["_click/LICENSE.txt"])
@@ -192,7 +192,7 @@ def console_datas() -> list[tuple[str, str]]:
 
 def gui_datas() -> list[tuple[str, str]]:
     """Console datas + Qt/PySide6 metadata, the window icon and the documents the About
-    page opens (``storage_advisor.gui.backend.DOCUMENTS``): ``LICENSE`` and
+    page opens (``wheremygb.gui.backend.DOCUMENTS``): ``LICENSE`` and
     ``THIRD_PARTY_NOTICES.md`` at the top of ``_internal``, ``licenses/LGPL-3.0.txt`` and
     ``licenses/GPL-3.0.txt`` (LGPL-3.0 section 4 needs both texts)."""
     from PyInstaller.utils.hooks import copy_metadata
@@ -200,7 +200,7 @@ def gui_datas() -> list[tuple[str, str]]:
     datas = console_datas()
     for dist in GUI_DISTS:
         datas += copy_metadata(dist)
-    datas.append((str(ICON), "storage_advisor/gui"))
+    datas.append((str(ICON), "wheremygb/gui"))
     datas.append((str(ROOT / "LICENSE"), "."))
     datas.append((str(ROOT / "THIRD_PARTY_NOTICES.md"), "."))
     for name in ("LGPL-3.0.txt", "GPL-3.0.txt"):
@@ -211,14 +211,14 @@ def gui_datas() -> list[tuple[str, str]]:
 def console_hiddenimports() -> list[str]:
     from PyInstaller.utils.hooks import collect_submodules
 
-    mods = collect_submodules("storage_advisor")
-    return [m for m in mods if not m.startswith("storage_advisor.gui")] + PYWIN32_HIDDEN
+    mods = collect_submodules("wheremygb")
+    return [m for m in mods if not m.startswith("wheremygb.gui")] + PYWIN32_HIDDEN
 
 
 def gui_hiddenimports() -> list[str]:
-    """Every storage_advisor module except the Typer commands (the window does not need
+    """Every wheremygb module except the Typer commands (the window does not need
     them; what it does import is still found by the analysis)."""
     from PyInstaller.utils.hooks import collect_submodules
 
-    mods = collect_submodules("storage_advisor")
-    return [m for m in mods if not m.startswith("storage_advisor.cli")] + PYWIN32_HIDDEN
+    mods = collect_submodules("wheremygb")
+    return [m for m in mods if not m.startswith("wheremygb.cli")] + PYWIN32_HIDDEN

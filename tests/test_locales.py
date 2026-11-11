@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from storage_advisor import locales
-from storage_advisor.locales import MESSAGES, detect_lang, normalize_lang, tr
+from wheremygb import locales
+from wheremygb.locales import MESSAGES, detect_lang, normalize_lang, tr
 
 
 def test_normalize() -> None:
@@ -20,8 +20,8 @@ def test_normalize() -> None:
 def test_order_override_env_os(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(locales, "ui_language_provider", lambda: 0x412)  # ko-KR
     assert detect_lang(env={}) == "ko"
-    assert detect_lang(env={"STADV_LANG": "en"}) == "en"
-    assert detect_lang("ko", env={"STADV_LANG": "en"}) == "ko"
+    assert detect_lang(env={"WHEREMYGB_LANG": "en"}) == "en"
+    assert detect_lang("ko", env={"WHEREMYGB_LANG": "en"}) == "ko"
     monkeypatch.setattr(locales, "ui_language_provider", lambda: 0x409)  # en-US
     assert detect_lang(env={}) == "en"
     monkeypatch.setattr(locales, "ui_language_provider", lambda: None)

@@ -5,7 +5,7 @@ r"""Suite-wide guards: no test may reach the real profile, the real app folders 
 * Every test: known folders, ``HKCU\Environment`` TEMP/TMP, registered sync roots and the
   UI language are fakes derived from the isolated profile (``fixtures.system``); nothing
   reads the real registry.
-* Every test: ``STADV_HOME``, ``USERPROFILE``, ``HOME`` and ``LOCALAPPDATA`` point at a
+* Every test: ``WHEREMYGB_HOME``, ``USERPROFILE``, ``HOME`` and ``LOCALAPPDATA`` point at a
   fresh folder of their own, and the OneDrive variables at a folder that does not exist.
   ``default_scan_root()``, ``resolve_dirs()`` and the sync-root keys therefore never name a
   real location. Tests that need other values override them with ``monkeypatch``.
@@ -46,7 +46,7 @@ def _isolated_env(
     profile.mkdir()
     local = profile / "AppData" / "Local"
     local.mkdir(parents=True)
-    monkeypatch.setenv("STADV_HOME", str(base / "stadv-home"))
+    monkeypatch.setenv("WHEREMYGB_HOME", str(base / "wheremygb-home"))
     monkeypatch.setenv("USERPROFILE", str(profile))
     monkeypatch.setenv("HOME", str(profile))
     monkeypatch.setenv("LOCALAPPDATA", str(local))
@@ -59,12 +59,12 @@ def _fake_system_values(monkeypatch: pytest.MonkeyPatch) -> None:
     r"""Known folders, ``HKCU\Environment``, registered sync roots and the UI language come
     from fakes derived from the isolated profile: tests never read the real registry and
     the rule engine never sees the real user's folders. Tests override the providers in
-    ``storage_advisor.rules.context`` (or ``storage_advisor.locales``) when they need to."""
+    ``wheremygb.rules.context`` (or ``wheremygb.locales``) when they need to."""
     import os
 
     from fixtures.system import fake_known_folders
-    from storage_advisor import locales
-    from storage_advisor.rules import context
+    from wheremygb import locales
+    from wheremygb.rules import context
 
     def known() -> dict[str, str]:
         profile = os.environ["USERPROFILE"]
@@ -83,16 +83,16 @@ def _fake_system_values(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(context, "canonical_provider", lambda p: p)
     monkeypatch.setattr(context, "entry_exists_provider", lambda p: False)
     monkeypatch.setattr(locales, "ui_language_provider", lambda: None)
-    monkeypatch.delenv("STADV_LANG", raising=False)
+    monkeypatch.delenv("WHEREMYGB_LANG", raising=False)
     # Recycle Bin / Storage Sense registry values: nothing set unless a test says so.
-    from storage_advisor.platform import recycle
+    from wheremygb.platform import recycle
 
     monkeypatch.setattr(recycle, "registry_reader", lambda hive, sub, name: None)
     # Drive enumeration: tests inject a fake DriveApi. Every real call behind
     # drives.system_api (whenever that api was built, however it was imported) and
     # GetLogicalDrives itself fail, so no test can list or probe the machine's drives
     # (ADR-0011). The volume/media functions used by scans of tmp_path stay real.
-    from storage_advisor.platform import drives
+    from wheremygb.platform import drives
 
     def no_real_drive_call(*_a: object) -> object:
         raise AssertionError("tests must pass a fake DriveApi to platform.drives")
@@ -107,6 +107,6 @@ def _fake_system_values(monkeypatch: pytest.MonkeyPatch) -> None:
     ):
         monkeypatch.setattr(drives, name, no_real_drive_call)
     if sys.platform == "win32":
-        from storage_advisor.platform import _win32
+        from wheremygb.platform import _win32
 
         monkeypatch.setattr(_win32, "GetLogicalDrives", no_real_drive_call)

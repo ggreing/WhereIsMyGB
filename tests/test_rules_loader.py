@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core.models import Risk
-from storage_advisor.rules.loader import (
+from wheremygb.core.models import Risk
+from wheremygb.rules.loader import (
     MAX_RULE_FILE_BYTES,
     USER_RULES_DIR,
     load_builtin_rules,

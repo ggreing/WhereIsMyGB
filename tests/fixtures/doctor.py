@@ -1,4 +1,4 @@
-"""Fake system probes for ``stadv doctor`` tests (no real token, registry or Recycle Bin)."""
+"""Fake system probes for ``wheremygb doctor`` tests (no real token, registry or Recycle Bin)."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import dataclasses
 from typing import Any
 
 from fixtures.trash import volume_probe
-from storage_advisor.doctor.checks import DoctorProbes
-from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.platform.sysinfo import OsInfo
+from wheremygb.doctor.checks import DoctorProbes
+from wheremygb.platform.recycle import StorageSense
+from wheremygb.platform.sysinfo import OsInfo
 
 __all__ = ["TEMP", "fake_probes"]
 

@@ -5,7 +5,7 @@
   sqlite3 or printed as UTF-8.
 
 Every scan runs through the real ``Writer`` (``run_scan``) into a scan.db under the
-isolated ``STADV_HOME`` from ``conftest.py``; trees live under ``tmp_path``.
+isolated ``WHEREMYGB_HOME`` from ``conftest.py``; trees live under ``tmp_path``.
 """
 
 from __future__ import annotations
@@ -21,12 +21,12 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from storage_advisor.cli.app import app
-from storage_advisor.core import paths
-from storage_advisor.core.appdirs import resolve_dirs
-from storage_advisor.core.models import DirFlags, FileFlags, ScanStatus
-from storage_advisor.scan.service import ScanOutcome, run_scan
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.cli.app import app
+from wheremygb.core import paths
+from wheremygb.core.appdirs import resolve_dirs
+from wheremygb.core.models import DirFlags, FileFlags, ScanStatus
+from wheremygb.scan.service import ScanOutcome, run_scan
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 LONE = "\udc80"  # a lone low surrogate: invalid UTF-16 on NTFS, surrogateescape on POSIX
 

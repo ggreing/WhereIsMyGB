@@ -17,14 +17,14 @@ import pytest
 from typer.testing import CliRunner
 
 from fixtures.golden_rules import build_rules_golden
-from storage_advisor.cli.app import app
-from storage_advisor.core import appdirs
-from storage_advisor.rules import context
-from storage_advisor.rules.loader import RuleSet, load_rules
-from storage_advisor.scan.service import run_scan
-from storage_advisor.store import queries
-from storage_advisor.store.queries import FindingRow
-from storage_advisor.store.schema import open_scan_db
+from wheremygb.cli.app import app
+from wheremygb.core import appdirs
+from wheremygb.rules import context
+from wheremygb.rules.loader import RuleSet, load_rules
+from wheremygb.scan.service import run_scan
+from wheremygb.store import queries
+from wheremygb.store.queries import FindingRow
+from wheremygb.store.schema import open_scan_db
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows golden tree")
 

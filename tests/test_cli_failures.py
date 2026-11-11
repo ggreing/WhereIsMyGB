@@ -1,6 +1,6 @@
 """CLI failure paths: Ctrl+C, partial scans, I/O errors, unresolvable paths, unsafe text.
 
-Trees, scan.db and the data dirs live under ``tmp_path`` (``STADV_HOME`` from conftest).
+Trees, scan.db and the data dirs live under ``tmp_path`` (``WHEREMYGB_HOME`` from conftest).
 """
 
 from __future__ import annotations
@@ -16,19 +16,19 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
-from storage_advisor.cli import scan_cmd
-from storage_advisor.cli._text import clean
-from storage_advisor.cli.app import app
-from storage_advisor.core import paths
-from storage_advisor.core.appdirs import resolve_dirs
-from storage_advisor.core.errors import WriterError
-from storage_advisor.core.models import ScanStatus
-from storage_advisor.scan import scanner as scanner_mod
-from storage_advisor.scan import service
-from storage_advisor.scan.scanner import ScandirScanner
-from storage_advisor.scan.service import run_scan
-from storage_advisor.store import queries
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.cli import scan_cmd
+from wheremygb.cli._text import clean
+from wheremygb.cli.app import app
+from wheremygb.core import paths
+from wheremygb.core.appdirs import resolve_dirs
+from wheremygb.core.errors import WriterError
+from wheremygb.core.models import ScanStatus
+from wheremygb.scan import scanner as scanner_mod
+from wheremygb.scan import service
+from wheremygb.scan.scanner import ScandirScanner
+from wheremygb.scan.service import run_scan
+from wheremygb.store import queries
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 runner = CliRunner()
 

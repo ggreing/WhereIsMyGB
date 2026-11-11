@@ -9,10 +9,10 @@ import dataclasses
 import pytest
 
 from fixtures.trash import GUID, volume_probe
-from storage_advisor.core.models import DriveType, FsType, VolumeInfo
-from storage_advisor.platform.recycle import BinSettings
-from storage_advisor.trash.model import Reason
-from storage_advisor.trash.volume import BinState, VolumeGate, VolumeProbe
+from wheremygb.core.models import DriveType, FsType, VolumeInfo
+from wheremygb.platform.recycle import BinSettings
+from wheremygb.trash.model import Reason
+from wheremygb.trash.volume import BinState, VolumeGate, VolumeProbe
 
 MIB = 1024 * 1024
 P = r"C:\Users\alice\proj\__pycache__"
@@ -113,6 +113,6 @@ def test_default_probe_uses_platform_functions() -> None:
 
 
 def test_disk_total_reads_the_volume(tmp_path: object) -> None:
-    from storage_advisor.trash import volume as volume_mod
+    from wheremygb.trash import volume as volume_mod
 
     assert volume_mod._disk_total(str(tmp_path)) > 0

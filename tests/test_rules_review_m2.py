@@ -14,17 +14,17 @@ import pytest
 
 from fixtures.system import NOW_NS, fake_known_folders, make_ctx
 from fixtures.trees import DAY_NS, TreeBuilder
-from storage_advisor.core import paths
-from storage_advisor.core.models import FindingRecord
-from storage_advisor.rules import context, keys
-from storage_advisor.rules.context import JudgeContext, gather_context
-from storage_advisor.rules.engine import Judgement, judge
-from storage_advisor.rules.loader import load_builtin_rules
-from storage_advisor.rules.matchers import compile_rules
-from storage_advisor.rules.model import Rule
-from storage_advisor.rules.schema import validate_document
-from storage_advisor.rules.tree import TreeView
 from test_store_writer import preflight
+from wheremygb.core import paths
+from wheremygb.core.models import FindingRecord
+from wheremygb.rules import context, keys
+from wheremygb.rules.context import JudgeContext, gather_context
+from wheremygb.rules.engine import Judgement, judge
+from wheremygb.rules.loader import load_builtin_rules
+from wheremygb.rules.matchers import compile_rules
+from wheremygb.rules.model import Rule
+from wheremygb.rules.schema import validate_document
+from wheremygb.rules.tree import TreeView
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 
@@ -334,20 +334,20 @@ def test_install_folders_are_tool_folders() -> None:
     ctx = gather_context(now_ns=NOW_NS)
     for p in (sys.prefix, sys.base_prefix):
         assert keys.string_key(p) in ctx.tool_dir_keys
-    import storage_advisor
+    import wheremygb
 
-    pkg = keys.string_key(os.path.dirname(storage_advisor.__file__))  # noqa: PTH120
+    pkg = keys.string_key(os.path.dirname(wheremygb.__file__))  # noqa: PTH120
     assert pkg in ctx.tool_dir_keys
 
 
 def test_frozen_exe_folder_is_a_tool_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # PyInstaller onedir: stadv.exe sits one level above sys.prefix (<app>\_internal).
-    app = tmp_path / "stadv"
+    # PyInstaller onedir: wheremygb.exe sits one level above sys.prefix (<app>\_internal).
+    app = tmp_path / "wheremygb"
     (app / "_internal").mkdir(parents=True)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(app / "stadv.exe"))
+    monkeypatch.setattr(sys, "executable", str(app / "wheremygb.exe"))
     ctx = gather_context(now_ns=NOW_NS)
     canon = paths.canonical(str(app))
     assert keys.string_key(canon) in ctx.tool_dir_keys
@@ -448,8 +448,8 @@ def test_contents_child_is_counted_once() -> None:
 
 
 def test_protected_items_are_not_grouped_under_a_cache_rule() -> None:
-    from storage_advisor.cli.findings_view import group_findings
-    from storage_advisor.store.queries import FindingRow
+    from wheremygb.cli.findings_view import group_findings
+    from wheremygb.store.queries import FindingRow
 
     by_id = {r.id: r for r in CAT}
 

@@ -1,4 +1,4 @@
-"""Smoke tests for the ``stadv`` Typer application."""
+"""Smoke tests for the ``wheremygb`` Typer application."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import pytest
 from typer.testing import CliRunner
 
 from fixtures.doctor import fake_probes as probes
-from storage_advisor import __version__
-from storage_advisor.cli import doctor_cmd
-from storage_advisor.cli.app import app
+from wheremygb import __version__
+from wheremygb.cli import doctor_cmd
+from wheremygb.cli.app import app
 
 runner = CliRunner()
 
@@ -16,7 +16,7 @@ runner = CliRunner()
 def test_version_prints_package_version() -> None:
     result = runner.invoke(app, ["--version"])
     assert result.exit_code == 0, result.output
-    assert result.output.strip() == f"stadv {__version__}"
+    assert result.output.strip() == f"wheremygb {__version__}"
 
 
 def test_no_args_shows_help() -> None:

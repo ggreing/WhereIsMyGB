@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.cli import report_cmd, scan_cmd
-from storage_advisor.core.appdirs import HOME_ENV, ensure_dirs, resolve_dirs
-from storage_advisor.core.errors import ExitCode
-from storage_advisor.scan.service import run_scan
-from storage_advisor.store.queries import DirSummary
-from storage_advisor.store.schema import SCAN_DB_NAME
+from wheremygb.cli import report_cmd, scan_cmd
+from wheremygb.core.appdirs import HOME_ENV, ensure_dirs, resolve_dirs
+from wheremygb.core.errors import ExitCode
+from wheremygb.scan.service import run_scan
+from wheremygb.store.queries import DirSummary
+from wheremygb.store.schema import SCAN_DB_NAME
 
 
 def _d(did: int, parent: int | None, path: str, alloc: int) -> DirSummary:
@@ -57,7 +57,7 @@ def test_tool_footprint_counts_own_folders(tmp_path: Path) -> None:
     dirs = ensure_dirs(resolve_dirs({HOME_ENV: str(tmp_path)}))
     (dirs.cache / SCAN_DB_NAME).write_bytes(b"d" * 5000)
     (dirs.cache / "scan.db-wal").write_bytes(b"w" * 100)
-    (dirs.log / "stadv.log").write_bytes(b"l" * 300)
+    (dirs.log / "wheremygb.log").write_bytes(b"l" * 300)
     fp = report_cmd.tool_footprint(dirs)
     assert fp.db_bytes == 5100
     assert fp.total_bytes >= 5400  # markers add a few bytes
@@ -93,7 +93,7 @@ def test_scan_exit_code_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 def test_tool_footprint_skips_unmarked_roots(tmp_path: Path) -> None:
     dirs = resolve_dirs({HOME_ENV: str(tmp_path)})
     dirs.data.mkdir(parents=True)
-    (dirs.data / "foreign.bin").write_bytes(b"f" * 1000)  # exists, but no .stadv-owned
+    (dirs.data / "foreign.bin").write_bytes(b"f" * 1000)  # exists, but no .wheremygb-owned
     fp = report_cmd.tool_footprint(dirs)
     assert fp.roots == ()
     assert fp.total_bytes == 0
@@ -108,10 +108,10 @@ def test_tool_footprint_never_follows_a_junction_root(tmp_path: Path) -> None:
     (elsewhere / "big.bin").write_bytes(b"e" * 50_000)
     owned = ensure_dirs(resolve_dirs({HOME_ENV: str(tmp_path / "real")}))
     # Copy the marker so the target would look owned through the junction.
-    (elsewhere / ".stadv-owned").write_bytes((owned.data / ".stadv-owned").read_bytes())
+    (elsewhere / ".wheremygb-owned").write_bytes((owned.data / ".wheremygb-owned").read_bytes())
     home = tmp_path / "home"
     home.mkdir()
-    data = home / "stadv-data"
+    data = home / "wheremygb-data"
     _winapi.CreateJunction(str(elsewhere), str(data))
     try:
         dirs = resolve_dirs({HOME_ENV: str(home)})

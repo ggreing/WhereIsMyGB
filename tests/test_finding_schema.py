@@ -7,10 +7,10 @@ from collections.abc import Iterator
 
 import pytest
 
-from storage_advisor.core.models import FindingRecord
-from storage_advisor.rules.engine import InvariantError, validate_record
-from storage_advisor.store.schema import apply_schema
-from storage_advisor.store.writer import _FINDING_INSERT
+from wheremygb.core.models import FindingRecord
+from wheremygb.rules.engine import InvariantError, validate_record
+from wheremygb.store.schema import apply_schema
+from wheremygb.store.writer import _FINDING_INSERT
 
 GOOD = FindingRecord(
     scan_id=1,

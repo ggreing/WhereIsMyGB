@@ -8,6 +8,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **New name: WhereDidMyGBGo** (ADR-0012), the question the app answers: "where did my
+  GB go?". Everything is renamed; the project is unreleased, so nothing keeps the old
+  names:
+  - the app, window and installer: Storage Advisor -> WhereDidMyGBGo
+    (`WhereDidMyGBGo.exe`, `WhereDidMyGBGo-<version>-setup-x64.exe`, installed in
+    `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`);
+  - the Python package and command: `storage-advisor` / `stadv` / `stadv-gui` ->
+    `wheremygb` / `wheremygb` / `wheremygb-gui` (import package `wheremygb`; console exe
+    and zip `wheremygb.exe`, `wheremygb-<version>-win-x64.zip`);
+  - environment variables `STADV_*` -> `WHEREMYGB_*` (`WHEREMYGB_HOME`, `WHEREMYGB_LANG`,
+    `WHEREMYGB_THEME`, ...);
+  - the data folder `%LOCALAPPDATA%\stadv` -> `%LOCALAPPDATA%\WhereDidMyGBGo`
+    (`WHEREMYGB_HOME\wheremygb-data` with an override). **Previous scan results and
+    cleaning history are not carried over**: the app starts empty, and the old folder is
+    left as it is for you to delete.
+- The installer upgrades an existing Storage Advisor install (same AppId) instead of
+  installing a second copy: the app moves to the new folder, and the old program files,
+  uninstaller, Start menu and desktop shortcuts and PATH entry are removed (only those,
+  by name); the finish page says where the old data folder is. Later upgrades keep their
+  folder.
+- New app icon, the "fleeing ghost": a white ghost flying away from a blue tile, with
+  speed lines. Drawn with QPainter by `packaging/make_icon.py` from one shared shape
+  (`gui/mark.py`), with pixel-snapped 16, 20 and 24 px frames; the window's nav rail shows
+  the same mark instead of the trash can.
+
 ## [0.0.1] - 2026-11-06
 
 First public **preview** (unsigned; DESIGN §12). It contains the whole v0.1 feature set for

@@ -7,11 +7,11 @@ from typing import Any
 
 import pytest
 
-from storage_advisor.core.models import FindingAction, Risk
-from storage_advisor.rules.loader import load_builtin_rules
-from storage_advisor.rules.model import MatchKind, Target
-from storage_advisor.rules.native import NATIVE_COMMANDS
-from storage_advisor.rules.schema import RuleSchemaError, validate_document
+from wheremygb.core.models import FindingAction, Risk
+from wheremygb.rules.loader import load_builtin_rules
+from wheremygb.rules.model import MatchKind, Target
+from wheremygb.rules.native import NATIVE_COMMANDS
+from wheremygb.rules.schema import RuleSchemaError, validate_document
 
 BASE: dict[str, Any] = {
     "id": "dev.example",

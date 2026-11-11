@@ -28,7 +28,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from fixtures.trash import NOW_S, item
-from storage_advisor.core.models import (
+from wheremygb.core.models import (
     Media,
     ProgressCallback,
     ScanProgress,
@@ -36,19 +36,19 @@ from storage_advisor.core.models import (
     ScanStats,
     ScanStatus,
 )
-from storage_advisor.doctor.checks import Check, DoctorReport, Status
-from storage_advisor.gui.backend import CleanStatus, MoveReport, SpaceData, Suggestion
-from storage_advisor.platform.drives import DriveInfo, DriveStatus
-from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.scan.service import PhaseCallback, ScanOutcome
-from storage_advisor.session.clean import CleanSummary, Confirmed, MultiSummary, ScanRun
-from storage_advisor.session.drives import DriveChoice
-from storage_advisor.session.explain import Explanation, Grade, Guidance
-from storage_advisor.session.space import DriveSpace, Inside, InsideEntry, SpaceItem, SpaceView
-from storage_advisor.store.queries import FindingRow
-from storage_advisor.trash.history import History, HistoryEntry
-from storage_advisor.trash.model import Item, ItemResult, Outcome
-from storage_advisor.trash.service import Excluded, VolumePlan
+from wheremygb.doctor.checks import Check, DoctorReport, Status
+from wheremygb.gui.backend import CleanStatus, MoveReport, SpaceData, Suggestion
+from wheremygb.platform.drives import DriveInfo, DriveStatus
+from wheremygb.platform.recycle import StorageSense
+from wheremygb.scan.service import PhaseCallback, ScanOutcome
+from wheremygb.session.clean import CleanSummary, Confirmed, MultiSummary, ScanRun
+from wheremygb.session.drives import DriveChoice
+from wheremygb.session.explain import Explanation, Grade, Guidance
+from wheremygb.session.space import DriveSpace, Inside, InsideEntry, SpaceItem, SpaceView
+from wheremygb.store.queries import FindingRow
+from wheremygb.trash.history import History, HistoryEntry
+from wheremygb.trash.model import Item, ItemResult, Outcome
+from wheremygb.trash.service import Excluded, VolumePlan
 
 __all__ = [
     "BIG_GROUPS",

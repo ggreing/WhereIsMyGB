@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core import appdirs
-from storage_advisor.core.appdirs import (
+from wheremygb.core import appdirs
+from wheremygb.core.appdirs import (
     HOME_ENV,
     MARKER_NAME,
     OWNED_SUBDIR,
@@ -22,7 +22,7 @@ from storage_advisor.core.appdirs import (
     resolve_dirs,
     validate_override_root,
 )
-from storage_advisor.core.errors import ExitCode, UnsafeLocationError
+from wheremygb.core.errors import ExitCode, UnsafeLocationError
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows path semantics")
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX path semantics")
@@ -48,11 +48,11 @@ def test_default_dirs_use_platformdirs_without_creating(tmp_path: Path) -> None:
     assert dirs.override_root is None
     for p in (dirs.data, dirs.cache, dirs.log):
         assert p.is_absolute()
-        assert "stadv" in p.parts
-        assert "stadv" in str(p)
+        assert "WhereDidMyGBGo" in p.parts
     if sys.platform == "win32":
         # appauthor=False: no "<author>\<app>" nesting, Local (not Roaming) AppData.
-        assert dirs.data.name == "stadv"
+        assert dirs.data.name == "WhereDidMyGBGo"
+        assert dirs.data.parent.name == "Local"
         assert dirs.data.parent.name.casefold() == "local"
 
 
@@ -89,7 +89,7 @@ def test_override_drive_root_is_refused(tmp_path: Path, raw: str) -> None:
 
 
 @windows_only
-@pytest.mark.parametrize("raw", ["C:", "\\stadv", "C:stadv"])
+@pytest.mark.parametrize("raw", ["C:", "\\wheremygb", "C:wheremygb"])
 def test_override_drive_relative_is_refused(tmp_path: Path, raw: str) -> None:
     with pytest.raises(UnsafeLocationError) as exc:
         validate_override_root(raw, _env(tmp_path))
@@ -99,7 +99,7 @@ def test_override_drive_relative_is_refused(tmp_path: Path, raw: str) -> None:
 @windows_only
 @pytest.mark.parametrize(
     "raw",
-    ["\\\\server\\share\\stadv", "//server/share/stadv", "\\\\?\\C:\\x", "\\\\.\\C:\\x",
+    ["\\\\server\\share\\wheremygb", "//server/share/wheremygb", "\\\\?\\C:\\x", "\\\\.\\C:\\x",
      "\\\\?\\UNC\\server\\share"],
 )  # fmt: skip
 def test_override_unc_and_device_paths_are_refused(tmp_path: Path, raw: str) -> None:
@@ -208,7 +208,7 @@ def test_ensure_dirs_creates_marked_dirs(tmp_path: Path) -> None:
         assert d.is_dir()
         assert is_owned(d)
         payload = json.loads((d / MARKER_NAME).read_text(encoding="utf-8"))
-        assert payload["app"] == "stadv"
+        assert payload["app"] == "WhereDidMyGBGo"
         ids.add(payload["install_id"])
     assert len(ids) == 1
     # Only the owned subfolder is created under the override root.
@@ -249,7 +249,7 @@ def test_empty_existing_dir_is_adopted(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "content",
-    ['{"app": "other", "install_id": "x"}', "not json", '{"app": "stadv"}', "[]"],
+    ['{"app": "other", "install_id": "x"}', "not json", '{"app": "wheremygb"}', "[]"],
 )
 def test_invalid_marker_is_not_ownership(tmp_path: Path, content: str) -> None:
     d = tmp_path / "d"
@@ -304,7 +304,7 @@ def test_convenience_accessors_honor_env(tmp_path: Path, monkeypatch: pytest.Mon
 
 @windows_only
 def test_override_8dot3_alias_of_profile_is_refused(tmp_path: Path) -> None:
-    from storage_advisor.platform import _win32 as w
+    from wheremygb.platform import _win32 as w
 
     profile = tmp_path / "a long profile name"
     profile.mkdir()
@@ -345,9 +345,9 @@ def test_override_through_a_junction_into_a_known_folder_is_refused(tmp_path: Pa
 def test_override_that_resolves_to_unc_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from storage_advisor.core import paths
+    from wheremygb.core import paths
 
-    monkeypatch.setattr(paths, "canonical", lambda _p: "\\\\server.invalid\\share\\stadv")
+    monkeypatch.setattr(paths, "canonical", lambda _p: "\\\\server.invalid\\share\\wheremygb")
     with pytest.raises(UnsafeLocationError) as exc:
         validate_override_root(tmp_path / "via-link", _env(tmp_path))
     assert _code(exc) == "unc"
@@ -357,7 +357,7 @@ def test_override_that_resolves_to_unc_is_refused(
 def test_check_local_location_uses_the_resolved_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from storage_advisor.core import lock, paths
+    from wheremygb.core import lock, paths
 
     monkeypatch.setattr(paths, "canonical", lambda _p: "\\\\server.invalid\\share\\cache")
     with pytest.raises(UnsafeLocationError) as exc:
@@ -367,11 +367,11 @@ def test_check_local_location_uses_the_resolved_path(
 
 @windows_only
 def test_sync_root_warning(tmp_path: Path) -> None:
-    from storage_advisor.core.appdirs import sync_root_warning
+    from wheremygb.core.appdirs import sync_root_warning
 
     onedrive = tmp_path / "profile" / "OneDrive"
-    inside = AppDirs(data=onedrive / "tools" / "stadv-data", cache=tmp_path, log=tmp_path)
-    outside = AppDirs(data=tmp_path / "local" / "stadv-data", cache=tmp_path, log=tmp_path)
+    inside = AppDirs(data=onedrive / "tools" / "wheremygb-data", cache=tmp_path, log=tmp_path)
+    outside = AppDirs(data=tmp_path / "local" / "wheremygb-data", cache=tmp_path, log=tmp_path)
     env = {"OneDrive": str(onedrive), "OneDriveCommercial": "", "OneDriveConsumer": "rel"}
     message = sync_root_warning(inside, env)
     assert message is not None and str(onedrive) in message

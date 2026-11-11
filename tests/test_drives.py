@@ -14,9 +14,9 @@ import pytest
 from fixtures.drive_db import write_tree
 from fixtures.system import make_ctx
 from fixtures.trees import TreeBuilder
-from storage_advisor.core.models import DriveType, FsType, Media, VolumeInfo
-from storage_advisor.platform import drives
-from storage_advisor.platform.drives import (
+from wheremygb.core.models import DriveType, FsType, Media, VolumeInfo
+from wheremygb.platform import drives
+from wheremygb.platform.drives import (
     DriveApi,
     DriveInfo,
     DriveStatus,
@@ -25,8 +25,8 @@ from storage_advisor.platform.drives import (
     probe_drive,
     scannable_drives,
 )
-from storage_advisor.platform.drives import system_api as real_system_api
-from storage_advisor.session.drives import (
+from wheremygb.platform.drives import system_api as real_system_api
+from wheremygb.session.drives import (
     current_drive_scans,
     drive_choices,
     drive_name,
@@ -180,7 +180,7 @@ def test_a_hanging_drive_times_out_and_is_not_probed_twice() -> None:
     finally:
         release.set()
     for t in threading.enumerate():
-        if t.name == "stadv-drive-D":
+        if t.name == "wheremygb-drive-D":
             t.join(5)
     third = list_drives(api, timeout_s=5)
     assert third[1].status is DriveStatus.OK and calls.count("D:\\") == 2
@@ -210,7 +210,7 @@ def test_a_hanging_drive_type_query_is_bounded_by_the_deadline() -> None:
     finally:
         release.set()
     for t in threading.enumerate():
-        if t.name == "stadv-drive-V":
+        if t.name == "wheremygb-drive-V":
             t.join(5)
 
 
@@ -250,7 +250,7 @@ def test_system_api_is_built_without_calling_anything(monkeypatch: pytest.Monkey
         with pytest.raises(AssertionError, match="fake DriveApi"):
             call()
     if sys.platform == "win32":
-        from storage_advisor.platform import _win32
+        from wheremygb.platform import _win32
 
         with pytest.raises(AssertionError, match="fake DriveApi"):
             _win32.GetLogicalDrives()

@@ -87,20 +87,20 @@ jobs:
       - name: Check contents and run the wheel
         run: |
           set -euo pipefail
-          unzip -l dist/*.whl | grep -q "storage_advisor/rules/catalog/windows.yaml"
-          unzip -l dist/*.whl | grep -q "storage_advisor/py.typed"
+          unzip -l dist/*.whl | grep -q "wheremygb/rules/catalog/windows.yaml"
+          unzip -l dist/*.whl | grep -q "wheremygb/py.typed"
           if tar -tzf dist/*.tar.gz | grep -E "/(spikes|\.hypothesis|__pycache__)/"; then
             echo "::error::sdist contains spikes/, .hypothesis/ or __pycache__/"; exit 1
           fi
           uv venv "$RUNNER_TEMP/wheel-venv"
           VIRTUAL_ENV="$RUNNER_TEMP/wheel-venv" uv pip install dist/*.whl
-          "$RUNNER_TEMP/wheel-venv/bin/stadv" --version
-          "$RUNNER_TEMP/wheel-venv/bin/stadv" --help
+          "$RUNNER_TEMP/wheel-venv/bin/wheremygb" --version
+          "$RUNNER_TEMP/wheel-venv/bin/wheremygb" --help
 
   installer:
-    # The Windows installer on every push: the GUI onedir (storage-advisor.spec) builds,
-    # passes check_exe.py (windowed exe + icon, no Qt in stadv.exe, trimmed Qt as separate
-    # files, licence texts), starts headless (StorageAdvisor.exe --smoke), and the Inno Setup
+    # The Windows installer on every push: the GUI onedir (wheredidmygbgo.spec) builds,
+    # passes check_exe.py (windowed exe + icon, no Qt in wheremygb.exe, trimmed Qt as separate
+    # files, licence texts), starts headless (WhereDidMyGBGo.exe --smoke), and the Inno Setup
     # script compiles. This uses the Inno Setup 6 preinstalled on the runner image to stay
     # cheap; release.yml compiles release installers with a pinned, hash-checked build.
     # The installer is never run here.
@@ -144,6 +144,6 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer-ci
-          path: dist/StorageAdvisor-*-setup-x64.exe
+          path: dist/WhereDidMyGBGo-*-setup-x64.exe
           if-no-files-found: error
           retention-days: 7

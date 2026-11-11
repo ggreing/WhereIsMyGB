@@ -795,61 +795,6 @@ wheels = [
 ]
 
 [[package]]
-name = "storage-advisor"
-source = { editable = "." }
-dependencies = [
-    { name = "platformdirs" },
-    { name = "pywin32", marker = "sys_platform == 'win32'" },
-    { name = "pyyaml" },
-    { name = "rich" },
-    { name = "typer" },
-]
-
-[package.optional-dependencies]
-gui = [
-    { name = "pyside6-essentials" },
-]
-
-[package.dev-dependencies]
-build = [
-    { name = "pyinstaller" },
-]
-dev = [
-    { name = "hypothesis" },
-    { name = "mypy" },
-    { name = "pyfakefs" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "storage-advisor", extra = ["gui"] },
-    { name = "types-pyyaml" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "platformdirs", specifier = ">=4.14" },
-    { name = "pyside6-essentials", marker = "extra == 'gui'", specifier = "==6.12.0" },
-    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = "==312" },
-    { name = "pyyaml", specifier = ">=6.0.2" },
-    { name = "rich", specifier = ">=15" },
-    { name = "typer", specifier = ">=0.27,<0.28" },
-]
-provides-extras = ["gui"]
-
-[package.metadata.requires-dev]
-build = [{ name = "pyinstaller", specifier = "==6.22.3" }]
-dev = [
-    { name = "hypothesis", specifier = ">=6.170" },
-    { name = "mypy", specifier = ">=2.4" },
-    { name = "pyfakefs", specifier = ">=6.2" },
-    { name = "pytest", specifier = ">=9.2" },
-    { name = "pytest-cov", specifier = ">=7.1" },
-    { name = "ruff", specifier = ">=0.17.3,<0.18" },
-    { name = "storage-advisor", extras = ["gui"] },
-    { name = "types-pyyaml", specifier = ">=6.0.12" },
-]
-
-[[package]]
 name = "typer"
 version = "0.27.3"
 source = { registry = "https://pypi.org/simple" }
@@ -880,4 +825,59 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3306cebfbda2c520f545d36b5be2c7255cc528bb45d6/typing_extensions-4.16.0.tar.gz", hash = "sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5", size = 113555, upload-time = "2026-07-02T08:40:05.92Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", size = 45571, upload-time = "2026-07-02T08:40:04.659Z" },
+]
+
+[[package]]
+name = "wheremygb"
+source = { editable = "." }
+dependencies = [
+    { name = "platformdirs" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
+    { name = "pyyaml" },
+    { name = "rich" },
+    { name = "typer" },
+]
+
+[package.optional-dependencies]
+gui = [
+    { name = "pyside6-essentials" },
+]
+
+[package.dev-dependencies]
+build = [
+    { name = "pyinstaller" },
+]
+dev = [
+    { name = "hypothesis" },
+    { name = "mypy" },
+    { name = "pyfakefs" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "types-pyyaml" },
+    { name = "wheremygb", extra = ["gui"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "platformdirs", specifier = ">=4.14" },
+    { name = "pyside6-essentials", marker = "extra == 'gui'", specifier = "==6.12.0" },
+    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = "==312" },
+    { name = "pyyaml", specifier = ">=6.0.2" },
+    { name = "rich", specifier = ">=15" },
+    { name = "typer", specifier = ">=0.27,<0.28" },
+]
+provides-extras = ["gui"]
+
+[package.metadata.requires-dev]
+build = [{ name = "pyinstaller", specifier = "==6.22.3" }]
+dev = [
+    { name = "hypothesis", specifier = ">=6.170" },
+    { name = "mypy", specifier = ">=2.4" },
+    { name = "pyfakefs", specifier = ">=6.2" },
+    { name = "pytest", specifier = ">=9.2" },
+    { name = "pytest-cov", specifier = ">=7.1" },
+    { name = "ruff", specifier = ">=0.17.3,<0.18" },
+    { name = "types-pyyaml", specifier = ">=6.0.12" },
+    { name = "wheremygb", extras = ["gui"] },
 ]

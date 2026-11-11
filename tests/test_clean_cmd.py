@@ -1,4 +1,4 @@
-r"""``stadv clean`` and ``stadv history`` through CliRunner (DESIGN §7.3).
+r"""``wheremygb clean`` and ``wheremygb history`` through CliRunner (DESIGN §7.3).
 
 Each test scans a small tree under ``tmp_path`` for real, then runs ``clean`` with a fake
 runtime: the volume/registry probes, process list and elevation are fakes, and the
@@ -22,15 +22,15 @@ import pytest
 from typer.testing import CliRunner
 
 from fixtures.trash import volume_probe
-from storage_advisor.cli import clean_cmd, history_cmd
-from storage_advisor.cli.app import app
-from storage_advisor.core.appdirs import HOME_ENV, resolve_dirs
-from storage_advisor.core.lock import DataDirLock
-from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.trash.audit import read_records
-from storage_advisor.trash.guard import FsProbe, path_lexists
-from storage_advisor.trash.service import CleanRuntime
-from storage_advisor.trash.shellop import ShellResult
+from wheremygb.cli import clean_cmd, history_cmd
+from wheremygb.cli.app import app
+from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
+from wheremygb.core.lock import DataDirLock
+from wheremygb.platform.recycle import StorageSense
+from wheremygb.trash.audit import read_records
+from wheremygb.trash.guard import FsProbe, path_lexists
+from wheremygb.trash.service import CleanRuntime
+from wheremygb.trash.shellop import ShellResult
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="clean is Windows-only")
 
@@ -108,9 +108,9 @@ def tree(tmp_path: Path) -> Path:
     for name in ("a", "b"):
         pyc = root / name / "__pycache__"
         pyc.mkdir(parents=True)
-        (pyc / f"stadv-m3-{name}.pyc").write_bytes(b"x" * 100)
+        (pyc / f"wheremygb-m3-{name}.pyc").write_bytes(b"x" * 100)
         (root / name / "m.py").write_text("x = 1\n")
-        _old(pyc / f"stadv-m3-{name}.pyc", pyc)
+        _old(pyc / f"wheremygb-m3-{name}.pyc", pyc)
     return root
 
 
@@ -288,11 +288,11 @@ def test_interactive_reconfirms_changed_items(tree: Path, rec: MovingRecycler) -
 
 def test_no_scan_and_lock(tree: Path, rec: MovingRecycler) -> None:
     result = clean()
-    assert result.exit_code == 1 and "stadv scan" in result.output
+    assert result.exit_code == 1 and "wheremygb scan" in result.output
     scan(tree)
     with DataDirLock(resolve_dirs().data):
         result = clean()
-    assert result.exit_code == 1 and "another stadv process" in result.output
+    assert result.exit_code == 1 and "another wheremygb process" in result.output
 
 
 def test_history_empty_and_storage_sense_text(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -320,18 +320,18 @@ def test_temp_file_target(home: Path, rec: MovingRecycler) -> None:
     file is lock-probed and re-checked for its age before it moves."""
     temp = Path(os.environ["USERPROFILE"], "AppData", "Local", "Temp")
     temp.mkdir(parents=True, exist_ok=True)
-    f = temp / "stadv-m3-old.tmp"
+    f = temp / "wheremygb-m3-old.tmp"
     f.write_bytes(b"old")
     _old(f)
-    young = temp / "stadv-m3-young.tmp"
+    young = temp / "wheremygb-m3-young.tmp"
     young.write_bytes(b"new")
     result = runner.invoke(app, ["scan", str(temp), "--plain"])
     assert result.exit_code == 0, result.output
     report = json.loads(runner.invoke(app, ["report", "--json", "--top", "1000"]).output)
     items = {Path(i["path"]).name: i for i in report["findings"]["items"]}
-    assert "stadv-m3-young.tmp" not in items  # younger than 48 h: no finding at all
-    handle = items["stadv-m3-old.tmp"]["handle"]
-    assert items["stadv-m3-old.tmp"]["target_kind"] == "file"
+    assert "wheremygb-m3-young.tmp" not in items  # younger than 48 h: no finding at all
+    handle = items["wheremygb-m3-old.tmp"]["handle"]
+    assert items["wheremygb-m3-old.tmp"]["target_kind"] == "file"
     result = clean("--select", handle, "--execute", "--yes")
     assert result.exit_code == 0, result.output
     assert rec.calls == [str(f)] and not f.exists() and young.exists()
@@ -379,7 +379,7 @@ def test_ctrl_c_during_the_shell_call(tree: Path, rec: MovingRecycler) -> None:
     result = clean("--select", handles["a"], "--execute", "--yes")
     out = " ".join(result.output.split())
     assert result.exit_code == 1 and "INTERRUPTED" in out and "check the Recycle Bin" in out
-    assert "stadv history" in out
+    assert "wheremygb history" in out
     recs = list(read_records(resolve_dirs().data))
     assert [r["event"] for r in recs] == ["before", "after"] and recs[1]["outcome"] == "interrupted"
     with DataDirLock(resolve_dirs().data):  # the lock was released
@@ -389,7 +389,7 @@ def test_ctrl_c_during_the_shell_call(tree: Path, rec: MovingRecycler) -> None:
 
 
 def test_timeout_exit_code(tree: Path, rec: MovingRecycler) -> None:
-    from storage_advisor.trash.shellop import RecycleTimeoutError
+    from wheremygb.trash.shellop import RecycleTimeoutError
 
     handles = scan(tree)
 

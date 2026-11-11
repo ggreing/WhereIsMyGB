@@ -10,8 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from storage_advisor.core import paths
-from storage_advisor.core.models import (
+from wheremygb.core import paths
+from wheremygb.core.models import (
     DirFlags,
     DirRecord,
     DriveType,
@@ -25,7 +25,7 @@ from storage_advisor.core.models import (
     ScanStats,
     ScanStrategy,
 )
-from storage_advisor.store.writer import Writer
+from wheremygb.store.writer import Writer
 
 __all__ = ["Spec", "write_scan"]
 

@@ -1,6 +1,6 @@
-"""End to end on the golden tree: ``stadv scan`` -> ``stadv report --json`` via CliRunner.
+"""End to end on the golden tree: ``wheremygb scan`` -> ``wheremygb report --json`` via CliRunner.
 
-``STADV_HOME`` points at ``tmp_path``; the scanned tree is built under ``tmp_path`` by
+``WHEREMYGB_HOME`` points at ``tmp_path``; the scanned tree is built under ``tmp_path`` by
 ``fixtures.golden``. Windows only, and only when ``tmp_path`` is on the C: volume.
 """
 
@@ -26,12 +26,12 @@ from fixtures.golden import (
     build_golden,
     remove_golden,
 )
-from storage_advisor.cli.app import app
-from storage_advisor.core import paths
-from storage_advisor.core.appdirs import HOME_ENV, resolve_dirs
-from storage_advisor.core.models import DirFlags
-from storage_advisor.store import queries
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.cli.app import app
+from wheremygb.core import paths
+from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
+from wheremygb.core.models import DirFlags
+from wheremygb.store import queries
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows golden tree")
 
@@ -200,5 +200,5 @@ def test_golden_plain_output(golden: GoldenTree) -> None:
     report = runner.invoke(app, ["report", "--plain", "--top", "15"])
     assert report.exit_code == 0, report.output
     assert "Largest folders" in report.output
-    assert "stadv data" in report.output
+    assert "wheremygb data" in report.output
     assert KOREAN_PHOTO in report.output

@@ -1,4 +1,4 @@
-"""``stadv report`` (size view) on synthetic scan.db contents. Everything stays in tmp_path."""
+"""``wheremygb report`` (size view) on synthetic scan.db contents. Everything stays in tmp_path."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from storage_advisor.cli import report_cmd
-from storage_advisor.cli.app import app
-from storage_advisor.core import paths
-from storage_advisor.core.appdirs import HOME_ENV, resolve_dirs
-from storage_advisor.core.models import (
+from wheremygb.cli import report_cmd
+from wheremygb.cli.app import app
+from wheremygb.core import paths
+from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
+from wheremygb.core.models import (
     DirFlags,
     DirRecord,
     DriveType,
@@ -26,8 +26,8 @@ from storage_advisor.core.models import (
     ScanStats,
     ScanStrategy,
 )
-from storage_advisor.store.schema import SCAN_DB_NAME
-from storage_advisor.store.writer import Writer
+from wheremygb.store.schema import SCAN_DB_NAME
+from wheremygb.store.writer import Writer
 
 runner = CliRunner()
 
@@ -102,8 +102,8 @@ def _write_scan(root: str) -> ScanRow:
 def test_no_database_exits_1_with_hint(home: Path) -> None:
     result = runner.invoke(app, ["report"])
     assert result.exit_code == 1
-    assert "stadv scan" in result.output
-    assert not (home / "stadv-data").exists()  # report never creates the owned dirs
+    assert "wheremygb scan" in result.output
+    assert not (home / "wheremygb-data").exists()  # report never creates the owned dirs
 
 
 def test_no_database_json(home: Path) -> None:
@@ -220,4 +220,4 @@ def test_report_text_lists_not_scanned(home: Path, scan_root: str) -> None:
     result = runner.invoke(app, ["report", "--plain"])
     assert result.exit_code == 0, result.output
     assert "Not scanned" in result.output
-    assert "stadv data" in result.output
+    assert "wheremygb data" in result.output

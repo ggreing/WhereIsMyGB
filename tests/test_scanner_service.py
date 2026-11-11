@@ -1,4 +1,5 @@
-"""``scan.service.run_scan`` and ``stadv scan`` end to end. Roots, data and DB live in tmp_path."""
+"""``scan.service.run_scan`` and ``wheremygb scan`` end to end. Roots, data and DB live in
+tmp_path."""
 
 from __future__ import annotations
 
@@ -9,16 +10,16 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from storage_advisor.cli import scan_cmd
-from storage_advisor.cli.app import app
-from storage_advisor.core import paths
-from storage_advisor.core.appdirs import HOME_ENV, AppDirs, ensure_dirs, resolve_dirs
-from storage_advisor.core.errors import LockBusyError, PreflightError, WriterError
-from storage_advisor.core.lock import DataDirLock
-from storage_advisor.core.models import DirFlags, ScanProgress, ScanStatus
-from storage_advisor.scan.service import run_scan
-from storage_advisor.store import queries
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.cli import scan_cmd
+from wheremygb.cli.app import app
+from wheremygb.core import paths
+from wheremygb.core.appdirs import HOME_ENV, AppDirs, ensure_dirs, resolve_dirs
+from wheremygb.core.errors import LockBusyError, PreflightError, WriterError
+from wheremygb.core.lock import DataDirLock
+from wheremygb.core.models import DirFlags, ScanProgress, ScanStatus
+from wheremygb.scan.service import run_scan
+from wheremygb.store import queries
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 runner = CliRunner()
 
@@ -130,7 +131,7 @@ def test_cli_scan_plain_summary(tree: Path, home: Path) -> None:
     result = runner.invoke(app, ["scan", str(tree), "--plain", "--workers", "1"])
     assert result.exit_code == 0, result.output
     assert "Files" in result.output
-    assert "stadv report" in result.output
+    assert "wheremygb report" in result.output
 
 
 def test_cli_scan_missing_path(tmp_path: Path, home: Path) -> None:
@@ -149,12 +150,12 @@ def test_supplied_dirs_are_created_and_excluded(tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     (tree / "docs").mkdir(parents=True)
     (tree / "docs" / "a.txt").write_bytes(b"x" * 10)
-    # Not created yet, and not the STADV_HOME of the environment: run_scan must claim them
+    # Not created yet, and not the WHEREMYGB_HOME of the environment: run_scan must claim them
     # (markers) and exclude exactly these folders from the walk.
     dirs = resolve_dirs({HOME_ENV: str(tree / "home")})
     outcome = run_scan(tree, dirs=dirs, workers=1)
-    assert (dirs.data / ".stadv-owned").is_file()
-    assert (dirs.cache / ".stadv-owned").is_file()
+    assert (dirs.data / ".wheremygb-owned").is_file()
+    assert (dirs.cache / ".wheremygb-owned").is_file()
     own_key = paths.path_key(dirs.data)
     assert own_key in outcome.plan.exclude_keys
     conn = open_scan_db(dirs.cache / SCAN_DB_NAME, readonly=True)

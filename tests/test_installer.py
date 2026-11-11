@@ -14,7 +14,7 @@ from types import ModuleType
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-ISS_PATH = ROOT / "packaging" / "installer" / "storage-advisor.iss"
+ISS_PATH = ROOT / "packaging" / "installer" / "wheredidmygbgo.iss"
 APP_ID = "{{C133E468-B666-45E8-B5C7-4E703DD73951}"
 
 
@@ -86,14 +86,14 @@ def test_iss_installs_per_user_without_elevation() -> None:
     assert setup["MinVersion"] == "10.0"
     assert setup["WizardStyle"] == "modern"
     assert setup["CloseApplications"] == "yes"
-    assert setup["OutputBaseFilename"] == "StorageAdvisor-{#AppVersion}-setup-x64"
+    assert setup["OutputBaseFilename"] == "WhereDidMyGBGo-{#AppVersion}-setup-x64"
     assert setup["AppPublisher"] == "ggreing"
     assert setup["AppVersion"] == "{#AppVersion}"
     assert setup["UninstallDisplayIcon"] == "{app}\\{#AppExe}"
     text = ISS_PATH.read_text(encoding="utf-8-sig")
-    assert '#define AppName "Storage Advisor"' in text
-    assert '#define AppExe "StorageAdvisor.exe"' in text
-    assert '#define RepoUrl "https://github.com/ggreing/storage-advisor"' in text
+    assert '#define AppName "WhereDidMyGBGo"' in text
+    assert '#define AppExe "WhereDidMyGBGo.exe"' in text
+    assert '#define RepoUrl "https://github.com/ggreing/WhereDidMyGBGo"' in text
 
 
 def test_iss_app_id_never_changes() -> None:
@@ -109,13 +109,29 @@ def test_iss_never_touches_hklm_or_anything_outside_app() -> None:
     assert "registry" not in sections  # PATH is edited in [Code], entry by entry
     assert "uninstalldelete" not in sections
     for entry in iss_entries("installdelete"):
-        assert entry["name"].startswith("{app}\\"), entry
-        assert entry.get("check") == "IsUpgrade", entry
+        assert "*" not in entry["name"] and "?" not in entry["name"], entry
+        assert entry["name"] in ALLOWED_INSTALL_DELETE, entry
+        assert (entry["type"], entry.get("check")) == ALLOWED_INSTALL_DELETE[entry["name"]], entry
     code = "\n".join(sections["code"])
     writes = [ln for ln in code.splitlines() if re.search(r"\bReg(Write|Delete)\w*\(", ln)]
     assert writes and all("(HKCU, EnvironmentKey, 'Path'" in ln for ln in writes), writes
     for call in ("DelTree", "DeleteFile", "RemoveDir", "RenameFile", "Exec("):
         assert call not in code, call
+
+
+# Everything [InstallDelete] may remove: (type, check) per name. {app}\_internal on an
+# upgrade, and the old-name ("Storage Advisor", ADR-0012) install's own files and shortcuts.
+ALLOWED_INSTALL_DELETE = {
+    "{app}\\_internal": ("filesandordirs", "IsUpgrade"),
+    "{code:LegacyAppDir}\\_internal": ("filesandordirs", "IsLegacyUpgrade"),
+    "{code:LegacyAppDir}\\{#LegacyExe}": ("files", "IsLegacyUpgrade"),
+    "{code:LegacyAppDir}\\{#LegacyCliExe}": ("files", "IsLegacyUpgrade"),
+    "{code:LegacyAppDir}\\unins000.exe": ("files", "IsLegacyUpgrade"),
+    "{code:LegacyAppDir}\\unins000.dat": ("files", "IsLegacyUpgrade"),
+    "{code:LegacyAppDir}": ("dirifempty", "IsLegacyUpgrade"),
+    "{autoprograms}\\{#LegacyName}.lnk": ("files", "IsLegacyInstall"),
+    "{autodesktop}\\{#LegacyName}.lnk": ("files", "IsLegacyInstall"),
+}
 
 
 def iss_function(name: str) -> str:
@@ -130,7 +146,7 @@ def test_iss_uninstall_deletes_an_empty_user_path() -> None:
     """Removing the only PATH entry deletes HKCU\\Environment\\Path instead of leaving an
     empty value (also when only ';' and spaces are left); otherwise the rest of the PATH is
     written back."""
-    body = iss_function("RemoveAppFromPath")
+    body = iss_function("RemovePathEntry")
     lines = [ln.strip() for ln in body.splitlines()]
     i = lines.index("if NoEntries(Kept) then")
     assert lines[i + 1] == "Result := RegDeleteValue(HKCU, EnvironmentKey, 'Path')"
@@ -138,7 +154,7 @@ def test_iss_uninstall_deletes_an_empty_user_path() -> None:
     assert (
         lines[i + 3] == "Result := RegWriteExpandStringValue(HKCU, EnvironmentKey, 'Path', Kept);"
     )
-    # nothing is written or deleted unless the {app} entry was really there
+    # nothing is written or deleted unless the entry was really there
     assert (
         lines.index("if not Removed then") < i
         and lines[lines.index("if not Removed then") + 1] == "Exit;"
@@ -152,6 +168,61 @@ def test_iss_uninstall_deletes_an_empty_user_path() -> None:
     assert (
         "if RemoveAppFromPath() then" in uninstall and "BroadcastEnvironmentChange();" in uninstall
     )
+
+
+def test_iss_upgrades_the_old_name_install_into_the_new_folder() -> None:
+    """ADR-0012: same AppId (an upgrade, not a second install), but a "Storage Advisor"
+    install moves to {autopf}\\WhereDidMyGBGo and leaves no old exe, uninstaller or
+    shortcut behind; later upgrades keep their folder."""
+    setup = iss_setup()
+    assert setup["AppId"] == APP_ID
+    assert setup["UsePreviousAppDir"] == "not IsLegacyInstall"
+    assert setup["DisableDirPage"] == "auto"
+    assert "UninstallFilesDir" not in setup  # {app}: the uninstaller moves with the app
+    text = ISS_PATH.read_text(encoding="utf-8-sig")
+    for define in (
+        '#define LegacyName "Storage Advisor"',
+        '#define LegacyExe "StorageAdvisor.exe"',
+        '#define LegacyCliExe "stadv.exe"',
+        '#define LegacyMoveMutex "StorageAdvisor.MoveInProgress"',
+        '#define LegacyDataDir "stadv"',
+    ):
+        assert define in text, define
+    # The old folder comes from Inno's own uninstall key of this AppId, read only, once.
+    guid = APP_ID.strip("{}")
+    assert f"Uninstall\\{{{guid}}}_is1';" in text
+    legacy = [ln.strip() for ln in iss_function("GetLegacyDir").splitlines()]
+    assert "if not LegacyChecked then" in legacy
+    assert "if RegQueryStringValue(HKCU, UninstallKey, 'Inno Setup: App Path', Dir) then" in legacy
+    assert "if (Dir <> '') and FileExists(AddBackslash(Dir) + '{#LegacyExe}') then" in legacy
+    upgrade = iss_function("IsLegacyUpgrade")
+    assert "not SameDir(GetLegacyDir(), ExpandConstant('{app}'))" in upgrade
+    # Without an old folder the {code:} constant never names a real folder.
+    folder = [ln.strip() for ln in iss_function("LegacyAppDir").splitlines()]
+    i = folder.index("if IsLegacyUpgrade() then")
+    assert folder[i + 1] == "Result := GetLegacyDir()"
+    assert folder[i + 3] == "Result := ExpandConstant('{tmp}\\no-legacy-install');"
+    assert "IsLegacyInstall()" in iss_function("InitializeSetup")  # cached before installing
+    # Its PATH entry goes; the finish page says where its data still is.
+    post = iss_function("CurStepChanged")
+    assert "if IsLegacyUpgrade() then" in post and "RemovePathEntry(GetLegacyDir());" in post
+    page = iss_function("CurPageChanged")
+    assert "CustomMessage('LegacyUpgraded')" in page and "{#LegacyDataDir}" in page
+    assert "WizardForm.RunList.Top := WizardForm.RunList.Top + Grown;" in page
+    custom = {ln.partition("=")[0]: ln.partition("=")[2] for ln in iss_sections()["custommessages"]}
+    for lang in ("en", "ko", "ja"):
+        assert (
+            "%1" in custom[f"{lang}.LegacyUpgraded"]
+            and "WhereDidMyGBGo" in custom[f"{lang}.LegacyUpgraded"]
+        )
+
+
+def test_iss_data_folder_is_the_apps() -> None:
+    from wheremygb.core.appdirs import APP_NAME
+
+    text = ISS_PATH.read_text(encoding="utf-8-sig")
+    assert f'#define AppName "{APP_NAME}"' in text
+    assert "ExpandConstant('{localappdata}\\{#AppName}')" in iss_function("CurUninstallStepChanged")
 
 
 def test_iss_files_icons_run_and_tasks() -> None:
@@ -177,7 +248,7 @@ def test_iss_files_icons_run_and_tasks() -> None:
 
 
 def test_iss_app_user_model_id_matches_the_app() -> None:
-    from storage_advisor.gui.app import APP_ID as RUNTIME_ID
+    from wheremygb.gui.app import APP_ID as RUNTIME_ID
 
     text = ISS_PATH.read_text(encoding="utf-8-sig")
     assert f'#define AppUserModelID "{RUNTIME_ID}"' in text
@@ -199,7 +270,14 @@ def test_iss_languages_and_messages() -> None:
         keys["en"]
         == keys["ko"]
         == keys["ja"]
-        == {"CommandLine", "AddToPath", "DataKept", "MoveInProgress", "MoveInProgressUninstall"}
+        == {
+            "CommandLine",
+            "AddToPath",
+            "DataKept",
+            "MoveInProgress",
+            "MoveInProgressUninstall",
+            "LegacyUpgraded",
+        }
     )
     messages: dict[str, set[str]] = {}
     for line in iss_sections()["messages"]:
@@ -256,12 +334,12 @@ def test_installer_info_page_covers_required_topics(lang: str) -> None:
     text = raw.decode("utf-8-sig")
     # Where it installs, where data lives, registry scope, and the project page.
     for needle in (
-        "%LOCALAPPDATA%\\Programs\\Storage Advisor",
-        "%LOCALAPPDATA%\\stadv",
+        "%LOCALAPPDATA%\\Programs\\WhereDidMyGBGo",
+        "%LOCALAPPDATA%\\WhereDidMyGBGo",
         "HKCU",
         "HKLM",
         "SmartScreen",
-        "https://github.com/ggreing/storage-advisor",
+        "https://github.com/ggreing/WhereDidMyGBGo",
     ):
         assert needle in text
     # does / never does / privacy / permissions / installed / uninstall / notes
@@ -287,7 +365,7 @@ def test_build_installer_helpers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert build.numeric_version("0.1.0rc1") == "0.1.0.0"
     with pytest.raises(ValueError, match="release version"):
         build.numeric_version("dev")
-    assert build.setup_name("0.0.1") == "StorageAdvisor-0.0.1-setup-x64.exe"
+    assert build.setup_name("0.0.1") == "WhereDidMyGBGo-0.0.1-setup-x64.exe"
     iscc = tmp_path / "Inno Setup 6" / "ISCC.exe"
     iscc.parent.mkdir()
     iscc.write_bytes(b"")
@@ -314,14 +392,14 @@ def spec_list(text: str, name: str) -> list[str]:
 
 
 def test_gui_spec_is_windowed_onedir_with_icon_and_licences() -> None:
-    text = (ROOT / "packaging" / "pyinstaller" / "storage-advisor.spec").read_text(encoding="utf-8")
+    text = (ROOT / "packaging" / "pyinstaller" / "wheredidmygbgo.spec").read_text(encoding="utf-8")
     assert text.count("exclude_binaries=True") == 2  # both exes are onedir
-    assert "COLLECT(" in text and 'name="StorageAdvisor",' in text
+    assert "COLLECT(" in text and 'name="WhereDidMyGBGo",' in text
     gui = text[text.index("gui_exe = EXE(") : text.index("cli = Analysis(")]
     cli = text[text.index("cli_exe = EXE(") : text.index("coll = COLLECT(")]
-    assert "console=False" in gui and 'name="StorageAdvisor"' in gui
+    assert "console=False" in gui and 'name="WhereDidMyGBGo"' in gui
     assert "icon=str(c.ICON)" in gui and "uac_admin=False" in gui
-    assert "console=True" in cli and 'name="stadv"' in cli and "uac_admin=False" in cli
+    assert "console=True" in cli and 'name="wheremygb"' in cli and "uac_admin=False" in cli
     assert "upx=True" not in text and "upx=False" in text
     assert "datas=c.gui_datas()" in text
     assert "c.trim_qt(gui.binaries)" in text and "c.trim_qt(gui.datas)" in text
@@ -332,15 +410,15 @@ def test_gui_spec_is_windowed_onedir_with_icon_and_licences() -> None:
 
 def test_console_spec_and_shared_pieces_agree() -> None:
     common = load("pyinstaller/spec_common.py")
-    stadv = (ROOT / "packaging" / "pyinstaller" / "stadv.spec").read_text(encoding="utf-8")
-    assert spec_list(stadv, "GUI_EXCLUDES") == common.GUI_EXCLUDES
-    assert spec_list(stadv, "RUNTIME_DISTS") == common.RUNTIME_DISTS
+    wheremygb = (ROOT / "packaging" / "pyinstaller" / "wheremygb.spec").read_text(encoding="utf-8")
+    assert spec_list(wheremygb, "GUI_EXCLUDES") == common.GUI_EXCLUDES
+    assert spec_list(wheremygb, "RUNTIME_DISTS") == common.RUNTIME_DISTS
     assert common.ICON.is_file()
     assert common.QT_DLLS == ("Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll")
 
 
 def test_about_page_finds_the_documents_the_spec_bundles(tmp_path: Path) -> None:
-    from storage_advisor.gui.backend import DOCUMENTS, document_location
+    from wheremygb.gui.backend import DOCUMENTS, document_location
 
     # Where gui_datas() puts them, relative to _internal/.
     placed = ("LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/LGPL-3.0.txt", "licenses/GPL-3.0.txt")
@@ -385,9 +463,9 @@ def test_qt_trimming(dest: str, keep: bool) -> None:
 def test_check_exe_gui_helpers(tmp_path: Path) -> None:
     check_exe = load("check_exe.py")
     assert check_exe.forbidden_modules(
-        {"storage_advisor", "storage_advisor.guide", "PySide6.QtCore", "shiboken6", "typer"}
+        {"wheremygb", "wheremygb.guide", "PySide6.QtCore", "shiboken6", "typer"}
     ) == ["PySide6.QtCore", "shiboken6"]
-    assert check_exe.forbidden_modules({"storage_advisor.gui.app"}) == ["storage_advisor.gui.app"]
+    assert check_exe.forbidden_modules({"wheremygb.gui.app"}) == ["wheremygb.gui.app"]
     internal = tmp_path / "_internal"
     for rel in [
         *check_exe.QT_REQUIRED,
@@ -421,7 +499,7 @@ def test_smoke_gui_check_info() -> None:
         "platform": "offscreen",
         "pyside": qt,
         "qt": qt,
-        "window_title": "Storage Advisor",
+        "window_title": "WhereDidMyGBGo",
         "icon_file": True,
         "icon_sizes": [16, 20, 24, 32, 40, 48, 64, 128, 256],
         "documents_found": ["lgpl", "license", "notices"],
@@ -435,7 +513,8 @@ def test_smoke_gui_check_info() -> None:
 
 
 def test_icon_is_a_valid_multi_size_ico_matching_its_generator() -> None:
-    make_icon = load("icon/make_icon.py")
+    pytest.importorskip("PySide6.QtGui", exc_type=ImportError)
+    make_icon = load("make_icon.py")
     frames = make_icon.read_ico(make_icon.ICON_PATH.read_bytes())
     assert set(frames) == {16, 20, 24, 32, 40, 48, 64, 128, 256}
     assert frames[256][0] == "png"
@@ -449,8 +528,57 @@ def test_icon_is_a_valid_multi_size_ico_matching_its_generator() -> None:
     assert make_icon.main(["--check"]) == 0
 
 
+def test_icon_generator_is_deterministic(tmp_path: Path) -> None:
+    pytest.importorskip("PySide6.QtGui", exc_type=ImportError)
+    make_icon = load("make_icon.py")
+    assert make_icon.SIZES == (16, 20, 24, 32, 40, 48, 64, 128, 256)
+    first = make_icon.build_ico()
+    assert make_icon.read_ico(first) == make_icon.read_ico(make_icon.build_ico())
+    out = tmp_path / "icon.ico"
+    assert make_icon.main(["--out", str(out)]) == 0
+    assert make_icon.read_ico(out.read_bytes()) == make_icon.read_ico(first)
+    assert make_icon.main(["--out", str(out), "--check"]) == 0
+    # a different drawing is reported as stale
+    frames = make_icon.read_ico(first)
+    size, (fmt, rgba) = 16, frames[16]
+    assert fmt == "dib"
+    flipped = bytearray(rgba)
+    centre = (size // 2 * size + size // 2) * 4
+    flipped[centre] ^= 0xFF
+    frames[16] = (fmt, bytes(flipped))
+    assert make_icon.max_difference(make_icon.read_ico(first), frames) > make_icon.CHECK_TOLERANCE
+    previews = make_icon.write_preview(tmp_path / "preview", sizes=(16, 256))
+    assert [p.name for p in previews] == ["ghost-16.png", "ghost-16-x16.png", "ghost-256.png"]
+    assert make_icon._read_png(previews[1].read_bytes())[0] == 16 * make_icon.PREVIEW_ZOOM
+
+
+def test_icon_has_the_ghost_colours() -> None:
+    """Tile blue in a corner of the tile, white ghost body, dark eyes, light speed lines
+    (checked on the decoded frames, so a different drawing cannot slip in)."""
+    pytest.importorskip("PySide6.QtGui", exc_type=ImportError)
+    make_icon = load("make_icon.py")
+    from wheremygb.gui import mark
+
+    frames = make_icon.read_ico(make_icon.ICON_PATH.read_bytes())
+
+    def pixel(size: int, x: float, y: float) -> str:
+        rgba = frames[size][1]
+        i = (int(y) * size + int(x)) * 4
+        return "#{:02X}{:02X}{:02X}".format(*rgba[i : i + 3])
+
+    for size in make_icon.SIZES:
+        g = mark.geometry(size)
+        x0, y0, x1, y1 = g.ghost
+        assert pixel(size, (x0 + x1) / 2, y1 - g.tooth - 1) == mark.GHOST, size
+        ex0, ey0, ex1, ey1 = g.eyes[0]
+        assert pixel(size, (ex0 + ex1) / 2, (ey0 + ey1) / 2) == mark.EYES, size
+        lx0, ly0, lx1, ly1 = g.lines[1]
+        assert pixel(size, (lx0 + lx1) / 2, (ly0 + ly1) / 2) == mark.SPEED, size
+        assert pixel(size, size / 2, g.tile[1] + 1) == mark.TILE, size
+
+
 def test_icon_reader_rejects_garbage() -> None:
-    make_icon = load("icon/make_icon.py")
+    make_icon = load("make_icon.py")
     with pytest.raises(ValueError, match="not an icon"):
         make_icon.read_ico(b"\0\0\2\0\0\0")
 
@@ -459,14 +587,15 @@ def test_iss_never_upgrades_or_uninstalls_during_a_move() -> None:
     """The app holds MOVE_MUTEX_NAME while it moves items; Setup and Uninstall refuse to
     run while it exists (AppMutex at start-up, PrepareToInstall before [InstallDelete] and
     the in-use check, InitializeUninstall)."""
-    from storage_advisor.gui.shutdown import MOVE_MUTEX_NAME
+    from wheremygb.gui.shutdown import MOVE_MUTEX_NAME
 
     text = ISS_PATH.read_text(encoding="utf-8-sig")
     assert f'#define MoveMutex "{MOVE_MUTEX_NAME}"' in text
     assert "Global\\" not in MOVE_MUTEX_NAME and "," not in MOVE_MUTEX_NAME
-    assert iss_setup()["AppMutex"] == "{#MoveMutex}"
+    # also the mutex of an old-name ("Storage Advisor") app that is still running (ADR-0012)
+    assert iss_setup()["AppMutex"] == "{#MoveMutex},{#LegacyMoveMutex}"
     check = [ln.strip() for ln in iss_function("MoveInProgress").splitlines()]
-    assert "Result := CheckForMutexes('{#MoveMutex}');" in check
+    assert "Result := CheckForMutexes('{#MoveMutex},{#LegacyMoveMutex}');" in check
     prepare = [ln.strip() for ln in iss_function("PrepareToInstall").splitlines()]
     assert prepare[0] == "function PrepareToInstall(var NeedsRestart: Boolean): String;"
     i = prepare.index("if MoveInProgress() then")

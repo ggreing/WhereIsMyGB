@@ -14,18 +14,18 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core.appdirs import HOME_ENV, resolve_dirs
-from storage_advisor.core.errors import ExitCode
-from storage_advisor.rules.loader import load_rules
-from storage_advisor.session.clean import Confirmed, MultiSummary, ScanRun, clean_session
-from storage_advisor.session.space import SpaceView, load_space
-from storage_advisor.store import queries
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
-from storage_advisor.trash.audit import read_records
-from storage_advisor.trash.model import Outcome, Reason
-from storage_advisor.trash.service import CleanRefusedError, CleanRequest, Excluded
-from storage_advisor.trash.shellop import ShellResult
 from test_clean_cmd import MovingRecycler, _old, make_runtime, scan
+from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
+from wheremygb.core.errors import ExitCode
+from wheremygb.rules.loader import load_rules
+from wheremygb.session.clean import Confirmed, MultiSummary, ScanRun, clean_session
+from wheremygb.session.space import SpaceView, load_space
+from wheremygb.store import queries
+from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+from wheremygb.trash.audit import read_records
+from wheremygb.trash.model import Outcome, Reason
+from wheremygb.trash.service import CleanRefusedError, CleanRequest, Excluded
+from wheremygb.trash.shellop import ShellResult
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="clean is Windows-only")
 
@@ -51,9 +51,9 @@ def make_tree(base: Path, *names: str) -> Path:
     for name in names:
         pyc = base / name / "__pycache__"
         pyc.mkdir(parents=True)
-        (pyc / f"stadv-multi-{name}.pyc").write_bytes(b"x" * 100)
+        (pyc / f"wheremygb-multi-{name}.pyc").write_bytes(b"x" * 100)
         (base / name / "m.py").write_text("x = 1\n")
-        _old(pyc / f"stadv-multi-{name}.pyc", pyc)
+        _old(pyc / f"wheremygb-multi-{name}.pyc", pyc)
     return base
 
 
@@ -148,7 +148,7 @@ def _scan_two_first(items: list[Confirmed], two: str) -> list[Confirmed]:
 def test_an_audit_failure_on_the_last_item_stops_the_next_scans(
     two_scans: tuple[str, str], rec: MovingRecycler, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from storage_advisor.trash.audit import AuditLog
+    from wheremygb.trash.audit import AuditLog
 
     def fail_after(self: AuditLog, *_a: object) -> None:
         raise OSError(28, "No space left on device")
@@ -231,7 +231,7 @@ def test_an_executor_that_cannot_start_reports_the_rest(
 ) -> None:
     from contextlib import contextmanager
 
-    from storage_advisor.core.errors import StadvError
+    from wheremygb.core.errors import WhereMyGBError
 
     rec = MovingRecycler(tmp_path / "fake-bin")
     starts: list[int] = []
@@ -248,7 +248,7 @@ def test_an_executor_that_cannot_start_reports_the_rest(
     excluded: list[Excluded] = []
     with (
         clean_session(CleanRequest(), dataclasses.replace(make_runtime(rec), recycler=flaky)) as s,
-        pytest.raises(StadvError) as ei,
+        pytest.raises(WhereMyGBError) as ei,
     ):
         s.run_confirmed(items, on_excluded=excluded.append)
     assert ei.value.code == "executor_unavailable"
@@ -290,7 +290,7 @@ def test_empty_selection_and_summary_helpers() -> None:
 
 
 def test_unknown_refusal_codes_map_to_not_current() -> None:
-    from storage_advisor.session.clean import _refusal_reason
+    from wheremygb.session.clean import _refusal_reason
 
     assert _refusal_reason("scan_too_old") is Reason.SCAN_TOO_OLD
     assert _refusal_reason("something_else") is Reason.SCAN_NOT_CURRENT

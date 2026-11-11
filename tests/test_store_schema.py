@@ -10,9 +10,9 @@ from typing import Any
 
 import pytest
 
-from storage_advisor.core.appdirs import AppDirs, ensure_dirs
-from storage_advisor.core.errors import ScanDbUnavailableError, UnsafeLocationError
-from storage_advisor.store.schema import SCAN_DB_NAME, SCHEMA_VERSION, open_scan_db
+from wheremygb.core.appdirs import AppDirs, ensure_dirs
+from wheremygb.core.errors import ScanDbUnavailableError, UnsafeLocationError
+from wheremygb.store.schema import SCAN_DB_NAME, SCHEMA_VERSION, open_scan_db
 
 
 @pytest.fixture
@@ -176,7 +176,7 @@ def test_readonly_connection_cannot_write(tmp_path: Path) -> None:
 def test_unc_location_refused() -> None:
     # Refused by a pure string check before anything touches the path.
     with pytest.raises(UnsafeLocationError) as info:
-        open_scan_db(Path(r"\\server\share\stadv\scan.db"))
+        open_scan_db(Path(r"\\server\share\wheremygb\scan.db"))
     assert info.value.code == "unc"
 
 

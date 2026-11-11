@@ -1,7 +1,7 @@
 """The UI-neutral ``session`` package and the GUI's real backend over it (DESIGN §10.5).
 
-``session.clean`` drives the same ``trash.service`` gates for ``stadv clean`` and the GUI;
-``gui.backend.SystemBackend.execute`` is ``stadv clean --select <handles> --execute``
+``session.clean`` drives the same ``trash.service`` gates for ``wheremygb clean`` and the GUI;
+``gui.backend.SystemBackend.execute`` is ``wheremygb clean --select <handles> --execute``
 with changed items skipped. Every tree here is a few files under ``tmp_path``; the
 runtime is the fake of ``test_clean_cmd`` (the "recycler" renames into ``tmp_path``).
 """
@@ -17,16 +17,17 @@ import pytest
 
 from fixtures.doctor import fake_probes
 from fixtures.trash import item
-from storage_advisor.core.appdirs import HOME_ENV, resolve_dirs
-from storage_advisor.core.errors import ExitCode, LockBusyError, StadvError
-from storage_advisor.core.lock import DataDirLock
-from storage_advisor.core.models import ScanRow
-from storage_advisor.gui.backend import CleanStatus, SmokeBackend, SystemBackend
-from storage_advisor.gui.presenter import ResultsModel
-from storage_advisor.platform.drives import DriveApi
-from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.session import clean as session_clean
-from storage_advisor.session.clean import (
+from test_clean_cmd import MovingRecycler, _old, make_runtime, scan
+from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
+from wheremygb.core.errors import ExitCode, LockBusyError, WhereMyGBError
+from wheremygb.core.lock import DataDirLock
+from wheremygb.core.models import ScanRow
+from wheremygb.gui.backend import CleanStatus, SmokeBackend, SystemBackend
+from wheremygb.gui.presenter import ResultsModel
+from wheremygb.platform.drives import DriveApi
+from wheremygb.platform.recycle import StorageSense
+from wheremygb.session import clean as session_clean
+from wheremygb.session.clean import (
     CleanSession,
     CleanSummary,
     Confirmed,
@@ -37,16 +38,15 @@ from storage_advisor.session.clean import (
     never_confirm,
     total_size,
 )
-from storage_advisor.session.plan import recoverable_days
-from storage_advisor.trash.audit import read_records
-from storage_advisor.trash.model import Item, ItemResult, Outcome, Reason
-from storage_advisor.trash.service import (
+from wheremygb.session.plan import recoverable_days
+from wheremygb.trash.audit import read_records
+from wheremygb.trash.model import Item, ItemResult, Outcome, Reason
+from wheremygb.trash.service import (
     CleanRefusedError,
     CleanRequest,
     CleanUsageError,
     Excluded,
 )
-from test_clean_cmd import MovingRecycler, _old, make_runtime, scan
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="clean is Windows-only")
 OK_STATUS = CleanStatus(platform_ok=True, elevated=False)
@@ -75,9 +75,9 @@ def tree(tmp_path: Path) -> Path:
     for name in ("a", "b"):
         pyc = root / name / "__pycache__"
         pyc.mkdir(parents=True)
-        (pyc / f"stadv-gui-{name}.pyc").write_bytes(b"x" * 100)
+        (pyc / f"wheremygb-gui-{name}.pyc").write_bytes(b"x" * 100)
         (root / name / "m.py").write_text("x = 1\n")
-        _old(pyc / f"stadv-gui-{name}.pyc", pyc)
+        _old(pyc / f"wheremygb-gui-{name}.pyc", pyc)
     return root
 
 
@@ -181,7 +181,7 @@ def _backend(rec: MovingRecycler, **kw: object) -> SystemBackend:
 
 def _one_drive_api() -> DriveApi:
     """A fake ``C:`` only (no real drive is ever listed in tests)."""
-    from storage_advisor.core.models import DriveType, FsType, Media, VolumeInfo
+    from wheremygb.core.models import DriveType, FsType, Media, VolumeInfo
 
     return DriveApi(
         logical_drives=lambda: 1 << 2,
@@ -242,7 +242,7 @@ def _age_scan(by_s: int) -> None:
     """Move the recorded times of every scan ``by_s`` seconds into the past."""
     import sqlite3
 
-    from storage_advisor.store.schema import SCAN_DB_NAME
+    from wheremygb.store.schema import SCAN_DB_NAME
 
     conn = sqlite3.connect(resolve_dirs().cache / SCAN_DB_NAME)
     try:
@@ -341,12 +341,12 @@ def test_backend_reports_last_run_when_the_executor_fails(
     model = _scanned(_backend(rec), tree)
 
     def broken(*_a: object, **_k: object) -> object:
-        raise StadvError("the executor cannot start", code="executor_unavailable")
+        raise WhereMyGBError("the executor cannot start", code="executor_unavailable")
 
     monkeypatch.setattr(session_clean, "execute", broken)
     excluded: list[Excluded] = []
     report = _backend(rec).execute(model.confirmed(), lambda r: None, excluded.append)
-    assert isinstance(report.error, StadvError) and report.error.code == "executor_unavailable"
+    assert isinstance(report.error, WhereMyGBError) and report.error.code == "executor_unavailable"
     assert report.summary.runs and report.summary.results == () and rec.calls == []
 
 
@@ -372,7 +372,7 @@ def test_backend_status_and_empty_data(home: Path, rec: MovingRecycler) -> None:
 
 
 def test_backend_suggestions_and_sync_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    from storage_advisor.gui import backend as gui_backend
+    from wheremygb.gui import backend as gui_backend
 
     calls: list[object] = []
     monkeypatch.setattr(gui_backend, "suggest_folders", lambda: calls.append(1) or [])
@@ -389,12 +389,12 @@ def test_backend_suggestions_and_sync_check(monkeypatch: pytest.MonkeyPatch) -> 
 def test_cli_never_imports_qt() -> None:
     code = (
         "import sys\n"
-        "import storage_advisor.cli.app\n"
-        "import storage_advisor.gui.app\n"
-        "import storage_advisor.gui.backend\n"
-        "import storage_advisor.gui.presenter\n"
-        "import storage_advisor.gui.theme\n"
-        "import storage_advisor.gui.icons\n"
+        "import wheremygb.cli.app\n"
+        "import wheremygb.gui.app\n"
+        "import wheremygb.gui.backend\n"
+        "import wheremygb.gui.presenter\n"
+        "import wheremygb.gui.theme\n"
+        "import wheremygb.gui.icons\n"
         "bad = [m for m in sys.modules if m.split('.')[0] in ('PySide6', 'shiboken6')]\n"
         "raise SystemExit(1 if bad else 0)\n"
     )
@@ -411,8 +411,8 @@ class _Pool:
 
 
 def _latest() -> ScanRow | None:
-    from storage_advisor.store import queries
-    from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+    from wheremygb.store import queries
+    from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
 
     db = resolve_dirs().cache / SCAN_DB_NAME
     if not db.exists():
@@ -437,7 +437,7 @@ def test_gui_main_without_pyside6(
 ) -> None:
     import builtins
 
-    from storage_advisor.gui import app as gui_app
+    from wheremygb.gui import app as gui_app
 
     real_import = builtins.__import__
 
@@ -448,14 +448,14 @@ def test_gui_main_without_pyside6(
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
     assert gui_app.main([]) == 1
-    assert 'pip install "storage-advisor[gui]"' in capsys.readouterr().err
+    assert 'pip install "wheremygb[gui]"' in capsys.readouterr().err
 
 
-def test_stadv_gui_command(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_wheremygb_gui_command(monkeypatch: pytest.MonkeyPatch) -> None:
     from typer.testing import CliRunner
 
-    from storage_advisor.cli.app import app
-    from storage_advisor.gui import app as gui_app
+    from wheremygb.cli.app import app
+    from wheremygb.gui import app as gui_app
 
     seen: list[list[str]] = []
     monkeypatch.setattr(gui_app, "main", lambda argv=None: seen.append(list(argv or [])) or 0)
@@ -466,16 +466,16 @@ def test_stadv_gui_command(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_session_module_is_used_by_the_cli() -> None:
-    from storage_advisor.cli import clean_cmd
+    from wheremygb.cli import clean_cmd
 
     assert clean_cmd.clean_session is session_clean.clean_session
 
 
 def test_finding_helpers_and_admin_rows() -> None:
     from fixtures.gui import finding
-    from storage_advisor.rules.loader import load_rules
-    from storage_advisor.session import plan as session_plan
-    from storage_advisor.session.findings import risk_totals
+    from wheremygb.rules.loader import load_rules
+    from wheremygb.session import plan as session_plan
+    from wheremygb.session.findings import risk_totals
 
     rows = [
         finding(1, "C:\\a", default_selected=True, bulk_ok=True, reclaim=10),
@@ -503,49 +503,49 @@ def test_finding_helpers_and_admin_rows() -> None:
     assert cmds == [] and excluded == []  # admin-only, but not a rule/protected finding
 
 
-def test_stadv_gui_without_the_gui_package(
+def test_wheremygb_gui_without_the_gui_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A console exe that does not bundle storage_advisor.gui (or a pip install without the
+    """A console exe that does not bundle wheremygb.gui (or a pip install without the
     extra) says what to do instead of failing with a traceback."""
     import builtins
 
     from typer.testing import CliRunner
 
-    from storage_advisor.cli.app import app
-    from storage_advisor.gui import app as gui_app
+    from wheremygb.cli.app import app
+    from wheremygb.gui import app as gui_app
 
     real_import = builtins.__import__
 
     def fake_import(name: str, *args: object, **kwargs: object) -> object:
-        if name.startswith("storage_advisor.gui"):
-            raise ImportError("No module named 'storage_advisor.gui'")
+        if name.startswith("wheremygb.gui"):
+            raise ImportError("No module named 'wheremygb.gui'")
         return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
     result = CliRunner().invoke(app, ["gui", "--lang", "en"])
-    assert result.exit_code == 1 and 'pip install "storage-advisor[gui]"' in result.output
+    assert result.exit_code == 1 and 'pip install "wheremygb[gui]"' in result.output
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     result = CliRunner().invoke(app, ["gui", "--lang", "ko"])
-    assert result.exit_code == 1 and "StorageAdvisor.exe" in result.output
+    assert result.exit_code == 1 and "WhereDidMyGBGo.exe" in result.output
     result = CliRunner().invoke(app, ["gui", "--lang", "xx"])
-    assert result.exit_code == 1 and "StorageAdvisor.exe" in result.output
+    assert result.exit_code == 1 and "WhereDidMyGBGo.exe" in result.output
     monkeypatch.setattr(builtins, "__import__", real_import)
     assert "Start menu" in gui_app.unavailable_text("en", frozen=True)
     assert "pip install" in gui_app.unavailable_text("en", frozen=False)
 
 
 def test_console_spec_keeps_qt_out() -> None:
-    spec = (Path(__file__).parents[1] / "packaging" / "pyinstaller" / "stadv.spec").read_text(
+    spec = (Path(__file__).parents[1] / "packaging" / "pyinstaller" / "wheremygb.spec").read_text(
         encoding="utf-8"
     )
-    assert 'GUI_EXCLUDES = ["storage_advisor.gui", "PySide6", "shiboken6"]' in spec
+    assert 'GUI_EXCLUDES = ["wheremygb.gui", "PySide6", "shiboken6"]' in spec
     assert "*GUI_EXCLUDES" in spec
-    assert 'not m.startswith("storage_advisor.gui")' in spec
+    assert 'not m.startswith("wheremygb.gui")' in spec
 
 
 def test_unfinished_and_alarm_helpers() -> None:
-    from storage_advisor.session.clean import is_alarm, is_unfinished
+    from wheremygb.session.clean import is_alarm, is_unfinished
 
     a = item("C:\\x\\a", fid=1)
     timeout_gone = ItemResult(a, Outcome.TIMEOUT, Reason.TIMEOUT, target_present=False)
@@ -566,7 +566,7 @@ def test_run_scan_honours_a_cancel_during_judging(
 ) -> None:
     """Cancel pressed while the rules run: the scan is aborted (code "cancelled") and
     nothing of it is kept."""
-    from storage_advisor.scan import service
+    from wheremygb.scan import service
 
     cancel = threading.Event()
     real_judge = service._judge
@@ -577,7 +577,7 @@ def test_run_scan_honours_a_cancel_during_judging(
         return out
 
     monkeypatch.setattr(service, "_judge", judge_then_cancel)
-    with pytest.raises(StadvError) as exc:
+    with pytest.raises(WhereMyGBError) as exc:
         service.run_scan(tree, cancel=cancel)
     assert exc.value.code == "cancelled"
     assert _latest() is None
@@ -589,7 +589,7 @@ def test_run_scan_honours_a_cancel_during_judging(
 def _set_scan_uid(old: str, new: str) -> None:
     import sqlite3
 
-    from storage_advisor.store.schema import SCAN_DB_NAME
+    from wheremygb.store.schema import SCAN_DB_NAME
 
     conn = sqlite3.connect(resolve_dirs().cache / SCAN_DB_NAME)
     try:
@@ -603,9 +603,9 @@ def _second_tree(tmp_path: Path) -> Path:
     root = tmp_path / "other"
     pyc = root / "c" / "__pycache__"
     pyc.mkdir(parents=True)
-    (pyc / "stadv-gui-c.pyc").write_bytes(b"z" * 100)
+    (pyc / "wheremygb-gui-c.pyc").write_bytes(b"z" * 100)
     (root / "c" / "m.py").write_text("x = 1\n")
-    _old(pyc / "stadv-gui-c.pyc", pyc)
+    _old(pyc / "wheremygb-gui-c.pyc", pyc)
     return root
 
 
@@ -705,7 +705,7 @@ def test_confirmed_scan_with_a_shared_prefix_is_planned_exactly(
             assert confirmed.plan.scan.scan_uid == items[0].scan_uid
             assert [i.handle for i in confirmed.items] == [i.handle for i in items]
             assert confirmed.excluded == [] and s.floor is ExitCode.OK
-    # stadv clean --select <short handle> keeps its prefix semantics: ambiguous, not found
+    # wheremygb clean --select <short handle> keeps its prefix semantics: ambiguous, not found
     with clean_session(CleanRequest(select=(first[0].handle,)), make_runtime(rec)) as s:
         plan = s.open()
     assert [e.reason for e in plan.excluded if e.handle == first[0].handle] == [

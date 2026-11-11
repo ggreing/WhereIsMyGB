@@ -1,12 +1,12 @@
-r"""Smoke-test a built ``StorageAdvisor.exe`` headless (ADR-0010, DESIGN §12).
+r"""Smoke-test a built ``WhereDidMyGBGo.exe`` headless (ADR-0010, DESIGN §12).
 
 Usage::
 
-    python packaging/smoke_gui_exe.py dist/pyinstaller/StorageAdvisor/StorageAdvisor.exe
+    python packaging/smoke_gui_exe.py dist/pyinstaller/WhereDidMyGBGo/WhereDidMyGBGo.exe
 
-Runs ``StorageAdvisor.exe --smoke --smoke-out <tmp>/smoke.json`` with
-``QT_QPA_PLATFORM=offscreen``, ``STADV_HOME`` in a fresh temporary folder and
-``STADV_LANG=en``. In smoke mode the window is built over a backend that offers no folder
+Runs ``WhereDidMyGBGo.exe --smoke --smoke-out <tmp>/smoke.json`` with
+``QT_QPA_PLATFORM=offscreen``, ``WHEREMYGB_HOME`` in a fresh temporary folder and
+``WHEREMYGB_LANG=en``. In smoke mode the window is built over a backend that offers no folder
 suggestions and opens no scan database, so nothing on disk is listed, scanned or written.
 The JSON line must say:
 
@@ -15,7 +15,7 @@ The JSON line must say:
 * the window icon was loaded from the bundled ``.ico`` with the 16-256 px frames;
 * all three documents of the About page (notices, LGPL-3.0, licence) are bundled files.
 
-When ``stadv.exe`` sits next to it (the installer bundle), ``stadv.exe --version`` must
+When ``wheremygb.exe`` sits next to it (the installer bundle), ``wheremygb.exe --version`` must
 print the same version.
 """
 
@@ -38,7 +38,7 @@ DOCUMENTS = ("lgpl", "license", "notices")
 
 
 def source_version() -> str:
-    about = (ROOT / "src" / "storage_advisor" / "__about__.py").read_text(encoding="utf-8")
+    about = (ROOT / "src" / "wheremygb" / "__about__.py").read_text(encoding="utf-8")
     match = re.search(r'^__version__ = "([^"]+)"$', about, re.MULTILINE)
     if match is None:
         raise SystemExit("cannot read __version__ from __about__.py")
@@ -62,7 +62,7 @@ def check_info(info: dict[str, Any], version: str, qt: str) -> list[str]:
         "frozen": True,
         "platform": "offscreen",
         "pyside": qt,
-        "window_title": "Storage Advisor",
+        "window_title": "WhereDidMyGBGo",
         "icon_file": True,
     }
     for key, want in expect.items():
@@ -81,7 +81,7 @@ def check_info(info: dict[str, Any], version: str, qt: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("exe", type=Path, help="path to StorageAdvisor.exe")
+    parser.add_argument("exe", type=Path, help="path to WhereDidMyGBGo.exe")
     parser.add_argument("--version", default=None, help="expected version (default: source)")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args(argv)
@@ -92,10 +92,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     problems: list[str] = []
-    home = tempfile.mkdtemp(prefix="stadv-gui-smoke-")
+    home = tempfile.mkdtemp(prefix="wheremygb-gui-smoke-")
     out = Path(home) / "smoke.json"
-    env = dict(os.environ, STADV_HOME=home, STADV_LANG="en", QT_QPA_PLATFORM="offscreen")
-    env.pop("STADV_TEST_RECYCLE", None)
+    env = dict(os.environ, WHEREMYGB_HOME=home, WHEREMYGB_LANG="en", QT_QPA_PLATFORM="offscreen")
+    env.pop("WHEREMYGB_TEST_RECYCLE", None)
     try:
         proc = subprocess.run(  # noqa: S603 (fixed argument list, no shell)
             [str(exe), "--smoke", "--smoke-out", str(out)],
@@ -114,22 +114,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"    {line}")
             problems += check_info(json.loads(line), version, pinned_qt_version())
 
-        cli = exe.with_name("stadv.exe")
+        cli = exe.with_name("wheremygb.exe")
         if cli.is_file():
             res = subprocess.run(  # noqa: S603
                 [str(cli), "--version"], env=env, capture_output=True, timeout=60, check=False
             )
             text = res.stdout.decode("utf-8", "replace").strip()
-            print(f"$ stadv.exe --version  -> exit {res.returncode}: {text}")
-            if res.returncode != 0 or text != f"stadv {version}":
-                problems.append(f"stadv.exe --version: exit {res.returncode}, {text!r}")
+            print(f"$ wheremygb.exe --version  -> exit {res.returncode}: {text}")
+            if res.returncode != 0 or text != f"wheremygb {version}":
+                problems.append(f"wheremygb.exe --version: exit {res.returncode}, {text!r}")
     finally:
         shutil.rmtree(home, ignore_errors=True)
 
     for p in problems:
         print(f"FAIL: {p}", file=sys.stderr)
     if not problems:
-        print(f"OK: GUI smoke test passed for Storage Advisor {version}")
+        print(f"OK: GUI smoke test passed for WhereDidMyGBGo {version}")
     return 1 if problems else 0
 
 

@@ -13,18 +13,18 @@ from hypothesis import strategies as st
 
 from fixtures.system import NOW_NS, make_ctx
 from fixtures.trees import DAY_NS, TreeBuilder
-from storage_advisor.core.models import DirFlags, FileFlags, FindingRecord
-from storage_advisor.rules import keys
-from storage_advisor.rules.engine import judge
-from storage_advisor.rules.loader import load_builtin_rules
-from storage_advisor.rules.matchers import compile_rules
-from storage_advisor.rules.model import Rule
-from storage_advisor.rules.protected import build_protected, dir_protection, file_protection
-from storage_advisor.rules.schema import validate_document
-from storage_advisor.rules.structural import marker_sync_roots, structural_dirs
-from storage_advisor.rules.tree import TreeView
-from storage_advisor.store.schema import apply_schema
-from storage_advisor.store.writer import _FINDING_INSERT
+from wheremygb.core.models import DirFlags, FileFlags, FindingRecord
+from wheremygb.rules import keys
+from wheremygb.rules.engine import judge
+from wheremygb.rules.loader import load_builtin_rules
+from wheremygb.rules.matchers import compile_rules
+from wheremygb.rules.model import Rule
+from wheremygb.rules.protected import build_protected, dir_protection, file_protection
+from wheremygb.rules.schema import validate_document
+from wheremygb.rules.structural import marker_sync_roots, structural_dirs
+from wheremygb.rules.tree import TreeView
+from wheremygb.store.schema import apply_schema
+from wheremygb.store.writer import _FINDING_INSERT
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 
@@ -67,7 +67,7 @@ HOSTILE_DIRS = [
     "User Data",
     "Default",
     "OneDrive",
-    "stadv",
+    "wheremygb",
     "bin",
     "obj",
     ".yarn",
@@ -231,7 +231,7 @@ EVIL = hostile_user_rules(
         "Temp",
         "hub",
         "Protect",
-        "stadv",
+        "wheremygb",
         ".stfolder",
     ]
 )

@@ -16,27 +16,27 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = "ggreing/storage-advisor"
+REPO = "ggreing/wheremygb"
 
 BANNER = """\
 > [!WARNING]
 > **Unsigned preview ({version}).** The Windows installer and exe are **not code-signed**
 > yet. SmartScreen may warn ("More info" -> "Run anyway"); with Smart App Control in
 > enforced mode they will not run at all - use the Python package instead
-> (`uv tool install storage-advisor` or `pipx install storage-advisor`{pypi_note}).
-> Read the preview of every `stadv clean` before you add `--execute`.
+> (`uv tool install wheremygb` or `pipx install wheremygb`{pypi_note}).
+> Read the preview of every `wheremygb clean` before you add `--execute`.
 
-**Windows app:** download `StorageAdvisor-{version}-setup-x64.exe`, run it (no administrator
-rights needed; it installs for your account only) and Storage Advisor opens. Uninstall it
-from Settings -> Apps; your scan data and history in `%LOCALAPPDATA%\\stadv` are kept.
-The command-line tool alone is in `stadv-{version}-win-x64.zip`.
+**Windows app:** download `WhereDidMyGBGo-{version}-setup-x64.exe`, run it (no administrator
+rights needed; it installs for your account only) and WhereDidMyGBGo opens. Uninstall it
+from Settings -> Apps; your scan data and history in `%LOCALAPPDATA%\\WhereDidMyGBGo` are kept.
+The command-line tool alone is in `wheremygb-{version}-win-x64.zip`.
 
 ### Verify the download
 
 ```console
 sha256sum -c SHA256SUMS --ignore-missing          # or PowerShell: Get-FileHash <file>
-gh attestation verify StorageAdvisor-{version}-setup-x64.exe --repo {repo}
-gh attestation verify stadv-{version}-win-x64.zip --repo {repo}
+gh attestation verify WhereDidMyGBGo-{version}-setup-x64.exe --repo {repo}
+gh attestation verify wheremygb-{version}-win-x64.zip --repo {repo}
 ```
 
 """
@@ -74,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     wheel = (
         f"https://github.com/{REPO}/releases/download/v{args.version}/"
-        f"storage_advisor-{args.version}-py3-none-any.whl"
+        f"wheremygb-{args.version}-py3-none-any.whl"
     )
     where = {
         "pypi": "",

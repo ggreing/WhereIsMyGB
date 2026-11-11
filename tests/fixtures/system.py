@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from storage_advisor.rules import keys
-from storage_advisor.rules.context import JudgeContext
-from storage_advisor.rules.templates import TemplateContext
+from wheremygb.rules import keys
+from wheremygb.rules.context import JudgeContext
+from wheremygb.rules.templates import TemplateContext
 
 __all__ = ["NOW_NS", "fake_known_folders", "make_ctx"]
 

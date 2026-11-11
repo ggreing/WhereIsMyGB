@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from storage_advisor.core.errors import LockBusyError, UnsafeLocationError
-from storage_advisor.core.lock import LOCK_FILE_NAME, DataDirLock
+from wheremygb.core.errors import LockBusyError, UnsafeLocationError
+from wheremygb.core.lock import LOCK_FILE_NAME, DataDirLock
 
 _CHILD = """
 import sys
 from pathlib import Path
-from storage_advisor.core.lock import DataDirLock
+from wheremygb.core.lock import DataDirLock
 with DataDirLock(Path(sys.argv[1])):
     print("locked", flush=True)
     sys.stdin.readline()
@@ -97,5 +97,5 @@ def test_child_blocked_while_parent_holds(tmp_path: Path) -> None:
 @pytest.mark.skipif(sys.platform != "win32", reason="UNC paths are Windows-only")
 def test_unc_data_dir_refused() -> None:
     with pytest.raises(UnsafeLocationError) as info:
-        DataDirLock(Path(r"\\server\share\stadv")).__enter__()
+        DataDirLock(Path(r"\\server\share\wheremygb")).__enter__()
     assert info.value.code == "unc"

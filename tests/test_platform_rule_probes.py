@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from storage_advisor.platform import known_folders, win_env
+from wheremygb.platform import known_folders, win_env
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows registry API")
 

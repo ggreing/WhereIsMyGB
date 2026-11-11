@@ -1,7 +1,7 @@
 r"""Fakes for the recycle-bin executor tests: nothing here touches the real Recycle Bin,
 the registry or any COM object.
 
-* :func:`item` builds an :class:`~storage_advisor.trash.model.Item` without a database.
+* :func:`item` builds an :class:`~wheremygb.trash.model.Item` without a database.
 * :class:`FakeFs` is an in-memory tree for ``trash.guard.FsProbe`` (Windows-style paths).
 * :func:`volume_probe` returns a ``trash.volume.VolumeProbe`` describing a healthy C: NTFS
   volume; tests override single fields with ``dataclasses.replace``.
@@ -16,21 +16,21 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from storage_advisor.core import paths
-from storage_advisor.core.attrs import (
+from wheremygb.core import paths
+from wheremygb.core.attrs import (
     FILE_ATTRIBUTE_ARCHIVE,
     FILE_ATTRIBUTE_DIRECTORY,
 )
-from storage_advisor.core.models import DriveType, FsType, VolumeInfo
-from storage_advisor.platform.fileid import ListedEntry
-from storage_advisor.platform.recycle import BinSettings
-from storage_advisor.rules import keys
-from storage_advisor.store.queries import FindingRow, TargetRow
-from storage_advisor.trash.guard import FsProbe
-from storage_advisor.trash.model import Item
-from storage_advisor.trash.service import CleanRuntime
-from storage_advisor.trash.shellop import ShellResult
-from storage_advisor.trash.volume import VolumeProbe
+from wheremygb.core.models import DriveType, FsType, VolumeInfo
+from wheremygb.platform.fileid import ListedEntry
+from wheremygb.platform.recycle import BinSettings
+from wheremygb.rules import keys
+from wheremygb.store.queries import FindingRow, TargetRow
+from wheremygb.trash.guard import FsProbe
+from wheremygb.trash.model import Item
+from wheremygb.trash.service import CleanRuntime
+from wheremygb.trash.shellop import ShellResult
+from wheremygb.trash.volume import VolumeProbe
 
 __all__ = [
     "BIN",

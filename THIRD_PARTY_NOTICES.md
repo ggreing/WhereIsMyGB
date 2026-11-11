@@ -1,14 +1,14 @@
 # Third-party notices
 
-Storage Advisor (`storage-advisor`, command `stadv`) is MIT-licensed (see [LICENSE](LICENSE)).
+WhereDidMyGBGo (`wheremygb`, command `wheremygb`) is MIT-licensed (see [LICENSE](LICENSE)).
 It depends on the open-source components below. The **Python package** (wheel/sdist on
-PyPI) contains only Storage Advisor's own code; pip/uv installs these dependencies
-separately under their own licences. The **Windows exe** (`stadv-<version>-win-x64.zip`,
+PyPI) contains only WhereDidMyGBGo's own code; pip/uv installs these dependencies
+separately under their own licences. The **Windows exe** (`wheremygb-<version>-win-x64.zip`,
 built with PyInstaller) bundles all of them, plus the CPython runtime. The **Windows
-installer** (`StorageAdvisor-<version>-setup-x64.exe`) installs the same components plus
+installer** (`WhereDidMyGBGo-<version>-setup-x64.exe`) installs the same components plus
 the desktop window's Qt/PySide6 libraries (see "Desktop GUI" below).
 
-In the exe zip and in the install folder (`%LOCALAPPDATA%\Programs\Storage Advisor`), the
+In the exe zip and in the install folder (`%LOCALAPPDATA%\Programs\WhereDidMyGBGo`), the
 full licence texts are in `_internal/`:
 
 - `_internal/<name>-<version>.dist-info/` (`licenses/`, `LICENSE*`) for each Python
@@ -57,11 +57,11 @@ Versions are those pinned in `uv.lock` for the v0.0.1 build.
 | SQLite (`sqlite3.dll`) | Public domain | shipped with CPython |
 | xz / liblzma (in `_lzma.pyd`) | 0BSD / public domain | shipped with CPython |
 | Microsoft Visual C++ runtime (`VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`) and Universal C Runtime (`ucrtbase.dll`, `api-ms-win-*.dll`) | Microsoft Distributable Code | redistributed as part of CPython's Windows build under the conditions quoted in `_internal/python/LICENSE.txt` ("Additional Conditions for this Windows binary build") |
-| PyInstaller bootloader (`stadv.exe` launcher) and runtime hooks | GPL-2.0-or-later **with the PyInstaller bootloader exception** | see below |
+| PyInstaller bootloader (`wheremygb.exe` launcher) and runtime hooks | GPL-2.0-or-later **with the PyInstaller bootloader exception** | see below |
 
 ### PyInstaller
 
-`stadv.exe` is built with [PyInstaller](https://pyinstaller.org) 6.22.3. PyInstaller is
+`wheremygb.exe` is built with [PyInstaller](https://pyinstaller.org) 6.22.3. PyInstaller is
 distributed under the GNU General Public License version 2 or later, with an exception
 that allows the bootloader (and the run-time hooks/loaders it embeds) to be combined and
 distributed with programs under any licence:
@@ -75,16 +75,16 @@ distributed with programs under any licence:
 
 The full text is in PyInstaller's
 [COPYING.txt](https://github.com/pyinstaller/pyinstaller/blob/develop/COPYING.txt).
-Storage Advisor does not modify PyInstaller or its bootloader.
+WhereDidMyGBGo does not modify PyInstaller or its bootloader.
 
 ## Desktop GUI: Windows installer and extra `gui` (ADR-0010)
 
-The window (`StorageAdvisor.exe`, or `stadv-gui` from pip) uses Qt through PySide6. These
+The window (`WhereDidMyGBGo.exe`, or `wheremygb-gui` from pip) uses Qt through PySide6. These
 components are bundled in the Windows installer and installed by
-`pip install "storage-advisor[gui]"`; the plain `storage-advisor` package and the console
-exe zip do not contain or load them. The installer's `stadv.exe` does not load them either.
+`pip install "wheremygb[gui]"`; the plain `wheremygb` package and the console
+exe zip do not contain or load them. The installer's `wheremygb.exe` does not load them either.
 
-| Component | Version | Licence (as used by Storage Advisor) | Project / source |
+| Component | Version | Licence (as used by WhereDidMyGBGo) | Project / source |
 |---|---|---|---|
 | PySide6-Essentials (Qt for Python bindings) | 6.12.0 | LGPL-3.0-only (offered as LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only) | https://doc.qt.io/qtforpython-6/ , source: https://code.qt.io/cgit/pyside/pyside-setup.git/ (tag `v6.12.0`) |
 | shiboken6 (binding runtime) | 6.12.0 | LGPL-3.0-only (same choice as PySide6) | same repository as PySide6 |
@@ -94,23 +94,23 @@ exe zip do not contain or load them. The installer's `stadv.exe` does not load t
 
 How the LGPL-3.0 is met:
 
-- Storage Advisor only **links dynamically** to unmodified Qt, PySide6 and shiboken6. In
+- WhereDidMyGBGo only **links dynamically** to unmodified Qt, PySide6 and shiboken6. In
   the Python package they are separate distributions that pip installs and that you can
   replace with any compatible build.
 - The Windows installer ships them as **separate files** in a PyInstaller onedir layout
   (never onefile, never statically linked), in the install folder
-  `%LOCALAPPDATA%\Programs\Storage Advisor\_internal\`:
+  `%LOCALAPPDATA%\Programs\WhereDidMyGBGo\_internal\`:
   - `PySide6\Qt6Core.dll`, `PySide6\Qt6Gui.dll`, `PySide6\Qt6Widgets.dll` (Qt 6.12.0),
   - `PySide6\plugins\platforms\qwindows.dll`, `qoffscreen.dll`,
     `PySide6\plugins\imageformats\qico.dll`,
   - `PySide6\QtCore.pyd`, `QtGui.pyd`, `QtWidgets.pyd`, `PySide6\pyside6.abi3.dll`
     (PySide6 6.12.0) and `shiboken6\Shiboken.pyd`, `shiboken6\shiboken6.abi3.dll`.
 
-  **Replacing them:** close Storage Advisor, then overwrite these files with your own
+  **Replacing them:** close WhereDidMyGBGo, then overwrite these files with your own
   build of Qt 6.12 / PySide6 6.12 for 64-bit Windows built with MSVC (the same ABI as the
   official wheels, e.g. from `pip download PySide6-Essentials==6.12.0` or built from the
-  sources above), keeping the file names and folders. Storage Advisor's Python code is in
-  the archive inside `StorageAdvisor.exe` and does not need to change; to relink against a
+  sources above), keeping the file names and folders. WhereDidMyGBGo's Python code is in
+  the archive inside `WhereDidMyGBGo.exe` and does not need to change; to relink against a
   different PySide6 version, build the app from this repository with
   `packaging/build_installer.py` (it takes the PySide6 version from `pyproject.toml`).
   Other Qt components (QML, networking, OpenGL software rendering, translations, image
@@ -120,27 +120,27 @@ How the LGPL-3.0 is met:
   [`packaging/licenses/LGPL-3.0.txt`](packaging/licenses/LGPL-3.0.txt) and
   [`packaging/licenses/GPL-3.0.txt`](packaging/licenses/GPL-3.0.txt) and are installed as
   `_internal\licenses\LGPL-3.0.txt` and `GPL-3.0.txt`, next to this file
-  (`_internal\THIRD_PARTY_NOTICES.md`) and Storage Advisor's `_internal\LICENSE`. (The
+  (`_internal\THIRD_PARTY_NOTICES.md`) and WhereDidMyGBGo's `_internal\LICENSE`. (The
   PySide6 wheels themselves only carry a commercial licence file in `licenses/`; their
   `.dist-info` metadata is installed too.) The window's "Diagnostics and about" page names
   the Qt and PySide6 versions in use and opens these files.
 - The corresponding source code of these exact versions is available from the links
-  above. Storage Advisor's own licence (MIT) does not restrict modification or reverse
+  above. WhereDidMyGBGo's own licence (MIT) does not restrict modification or reverse
   engineering for debugging such modifications.
 
 ## Windows installer (Inno Setup)
 
-`StorageAdvisor-<version>-setup-x64.exe` and the uninstaller it installs
+`WhereDidMyGBGo-<version>-setup-x64.exe` and the uninstaller it installs
 (`unins000.exe`) are built with [Inno Setup](https://jrsoftware.org/isinfo.php) 6.7.4.
 Inno Setup is free software under its own licence ("Copyright (C) 1997-2026 Jordan
 Russell. All rights reserved. Portions Copyright (C) 2000-2026 Martijn Laan. All rights
 reserved."); redistributions in binary form must keep its copyright notice and web site
-addresses where they are, which the setup program does in its "About Setup" box. Storage
-Advisor does not modify Inno Setup. Full text:
+addresses where they are, which the setup program does in its "About Setup" box.
+WhereDidMyGBGo does not modify Inno Setup. Full text:
 https://github.com/jrsoftware/issrc/blob/is-6_7_4/license.txt
 
 ## Development-only tools (not distributed)
 
 pytest, pytest-cov, pyfakefs, ruff, mypy, hypothesis, types-PyYAML, PyInstaller (build
-tool), pefile, the Inno Setup compiler and their dependencies are used to develop, test and build Storage Advisor
-and are not part of the wheel, the sdist or the exe.
+tool), pefile, the Inno Setup compiler and their dependencies are used to develop, test and
+build WhereDidMyGBGo and are not part of the wheel, the sdist or the exe.
