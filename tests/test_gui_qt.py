@@ -38,7 +38,15 @@ from PySide6.QtGui import QFontMetrics, QGuiApplication  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
-from fixtures.gui import UID_C, UID_D, FakeBackend, drive_choices, space_data  # noqa: E402
+from fixtures.gui import (  # noqa: E402
+    BIG_GROUPS,
+    UID_C,
+    UID_D,
+    FakeBackend,
+    big_space_data,
+    drive_choices,
+    space_data,
+)
 from storage_advisor.core.errors import LockBusyError, StadvError  # noqa: E402
 from storage_advisor.gui import app as gui_app  # noqa: E402
 from storage_advisor.gui import theme  # noqa: E402
@@ -427,15 +435,34 @@ def test_group_members_are_checked_one_by_one(qapp: QApplication) -> None:
     assert model is not None
     tox = next(r.key for r in page.list_model.rows if r.title == "Tox environments")
     page.select_key(tox)
-    boxes = page.detail.member_boxes
-    assert len(boxes) == 2 and not any(b.isChecked() for b in boxes.values())
+    members = page.detail.members
+    ids = [m.item_id for m in members.rows]
+    check = Qt.ItemDataRole.CheckStateRole
+    assert len(ids) == 2 and page.detail.member_list is not None
+    assert all(members.data(members.index(n), check) == Qt.CheckState.Unchecked for n in (0, 1))
     page.toggle_row(tox)  # no bulk add of CHECK items
-    assert not any(model.is_checked(i) for i in boxes)
-    first = next(iter(boxes))
-    boxes[first].setChecked(True)
-    assert model.is_checked(first) and model.row_state(tox) == "some"
-    page.toggle_row(tox)  # clears the row and the member check boxes
-    assert not boxes[first].isChecked()
+    assert not any(model.is_checked(i) for i in ids)
+    w.show()
+    QCoreApplication.processEvents()
+    view = page.detail.member_list
+    view.scrollTo(members.index(0))
+    QTest.mouseClick(
+        view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(members.index(0)).center()
+    )
+    assert model.is_checked(ids[0]) and model.row_state(tox) == "some"
+    assert members.data(members.index(0), check) == Qt.CheckState.Checked
+    assert members.data(members.index(0), Qt.ItemDataRole.AccessibleTextRole).endswith(", checked")
+    view.setCurrentIndex(members.index(1))
+    QTest.keyClick(view, Qt.Key.Key_Space)  # the keyboard picks a member too
+    assert model.is_checked(ids[1]) and model.row_state(tox) == "all"
+    assert members.setData(members.index(1), Qt.CheckState.Unchecked, check)  # a11y toggle
+    assert not model.is_checked(ids[1])
+    assert members.setData(members.index(1), Qt.CheckState.Checked, check)
+    assert model.is_checked(ids[1])
+    assert not members.setData(members.index(1), "x", Qt.ItemDataRole.EditRole)
+    page.toggle_row(tox)  # clears the row and the member check marks
+    assert members.data(members.index(0), check) == Qt.CheckState.Unchecked
+    assert not model.is_checked(ids[1])
     w.close()
 
 
@@ -520,8 +547,12 @@ def test_long_confirm_lists_scroll(qapp: QApplication) -> None:
     content = model.confirm([], None)
     assert len(content.rows) == 7 and content.review_note
     dlg = ConfirmDialog(content, w)
-    scroll = dlg.findChild(QtWidgets.QScrollArea)
-    assert scroll is not None and scroll.height() == 6 * (ConfirmDialog.ROW_HEIGHT + 1) + 2
+    view = dlg.rows_view
+    assert view.height() == 6 * (ConfirmDialog.ROW_HEIGHT + 1) + 2
+    assert dlg.rows_model.rowCount() == 7
+    first = dlg.rows_model.index(0)
+    assert dlg.rows_model.data(first, Qt.ItemDataRole.ToolTipRole).startswith("<qt>")
+    assert view.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOn
     assert dlg.review_label is not None
     dlg.deleteLater()
     w.close()
@@ -1527,8 +1558,8 @@ def test_ampersands_in_names_are_shown_literally(qapp: QApplication) -> None:
     page = w.results
     tox = next(r.key for r in page.list_model.rows if r.group and r.items[0].id.endswith(":10"))
     page.select_key(tox)
-    texts = [b.text() for b in page.detail.member_boxes.values()]
-    assert texts[0].startswith("R&&D builds")
+    members = page.detail.members
+    assert members.data(members.index(0), Qt.ItemDataRole.DisplayRole).startswith("R&D builds")
     game = next(r.key for r in page.list_model.rows if r.title == "Cyberpunk 2077")
     page.select_key(game)
     assert page.detail.inside_button is not None
@@ -1692,3 +1723,293 @@ def test_detail_pane_starts_at_the_top_for_a_new_item(qapp: QApplication) -> Non
     pump(lambda: False, timeout=0.3)
     assert bar.value() == 0
     w.close()
+
+
+# --- responsiveness: rapid clicks on large results ------------------------------------------------
+
+#: Generous bound for one interaction on the UI thread (the target is 50 ms; before the
+#: fix, selecting a 3,000-member group took seconds). The best of a few tries is checked,
+#: so a scheduler hiccup on a busy machine does not fail the test; an O(members) cost does.
+UI_BUDGET_S = 0.1
+
+
+def _best(action: Callable[[], None], tries: int = 3) -> float:
+    best = float("inf")
+    for _ in range(tries):
+        start = time.perf_counter()
+        action()
+        QCoreApplication.processEvents()
+        best = min(best, time.perf_counter() - start)
+    return best
+
+
+def large_window() -> MainWindow:
+    from storage_advisor.session.explain import Grade
+
+    groups = [("pyc", 3000, Grade.CHECK, True, False), *BIG_GROUPS]
+    backend = FakeBackend(data=big_space_data(groups=groups))
+    w = make_window(backend)
+    w.resize(1280, 820)
+    w.show()
+    w.show_results(backend.data)
+    QCoreApplication.processEvents()
+    return w
+
+
+def test_rapid_interactions_on_a_large_result_stay_within_budget(qapp: QApplication) -> None:
+    w = large_window()
+    page = w.results
+    model = w.results_model
+    assert model is not None and len(model.view.items) == 4000
+    rows = page.list_model.rows
+    big = max(range(len(rows)), key=lambda n: len(rows[n].items))
+    other = next(n for n, r in enumerate(rows) if not r.group and r.items[0].movable)
+    assert len(rows[big].items) == 3000
+
+    def select(n: int) -> Callable[[], None]:
+        def run() -> None:
+            page.list.setCurrentIndex(page.list_model.index(other if n == big else big))
+            QCoreApplication.processEvents()
+            page.list.setCurrentIndex(page.list_model.index(n))
+
+        return run
+
+    widths = iter(range(1000, 1400, 40))
+    timings: dict[str, Callable[[], None]] = {
+        "select the big group": select(big),
+        "select a single row": select(other),
+        "toggle the big group": lambda: page.toggle_row(rows[big].key),
+        "toggle a single row": lambda: page.toggle_row(rows[other].key),
+        "grade bin": page.bins[1].click,
+        "drive tab": page.chip_buttons["C:"].click,
+        "select all safe": page.safe_button.click,
+        "clear": page.clear_button.click,
+        "defaults": page.defaults.click,
+        "resize": lambda: w.resize(next(widths), 760),
+    }
+    measured = {name: _best(action) for name, action in timings.items()}
+    slow = {name: round(s * 1000) for name, s in measured.items() if s > UI_BUDGET_S}
+    assert not slow, f"UI-thread interactions over {UI_BUDGET_S * 1000:.0f} ms: {slow}"
+    # One item view for the members, not a widget per member.
+    page.list.setCurrentIndex(page.list_model.index(page.list_model.row_of(rows[big].key)))
+    assert page.detail.members.rowCount() == 3000
+    from PySide6.QtCore import QEvent
+
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)  # the old panes
+    assert len(page.detail.findChildren(QtWidgets.QWidget)) < 100
+    w.close()
+
+
+def test_a_filter_click_builds_the_detail_pane_once(qapp: QApplication) -> None:
+    w = results_window()
+    page = w.results
+    built: list[object] = []
+    original = page.detail.show_view
+
+    def counting(view: Any) -> None:
+        built.append(view)
+        original(view)
+
+    page.detail.show_view = counting  # type: ignore[method-assign]
+    page.bins[0].click()  # Safe: the current row (the game) is filtered out
+    assert len(built) == 1 and page.detail.view is not None
+    assert page.detail.view.key == page.current_key()
+    built.clear()
+    page.bins[0].click()  # every grade again: the current row stays, so does its pane
+    assert built == []
+    page.chip_buttons["D:"].click()  # the current row is on C: -> a new one, built once
+    assert len(built) == 1
+    w.close()
+
+
+def test_rapid_drill_down_and_row_clicks_do_not_queue_work(qapp: QApplication) -> None:
+    backend = FakeBackend()
+    w, runner = deferred_window(backend)
+    w.show_results(backend.data)
+    page = w.results
+    game = next(r.key for r in page.list_model.rows if r.title == "Cyberpunk 2077")
+    other = next(r.key for r in page.list_model.rows if r.title == "Chrome cache")
+    path = "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077"
+    page.select_key(game)
+    for n in range(50):  # a burst of "what's inside" and drill-down clicks
+        assert page.detail.inside_button is not None
+        page.detail.inside_button.click()
+        w.inside_down(f"{path}\\sub{n}")
+    assert len(runner.pending) == 1 and w.messages == []  # type: ignore[attr-defined]
+    for _ in range(20):  # row changes while it loads: no task each, the late result dropped
+        page.select_key(other)
+        page.select_key(game)
+    assert len(runner.pending) == 1
+    runner.flush()
+    assert backend.inside_of == [(UID_D, path)] and w.inside_stack == []
+    assert page.detail.inside_anchor is None and w.busy is None
+    w.close()
+
+
+def test_open_folder_does_not_block_the_ui_thread(qapp: QApplication) -> None:
+    release = threading.Event()
+    calls: list[str] = []
+
+    def slow_opener(path: str) -> None:
+        calls.append(path)
+        release.wait(5)
+        if path.endswith("broken"):
+            raise OSError(5, "Access is denied")
+
+    w = make_window(FakeBackend(), opener=slow_opener, open_async=True)
+    start = time.perf_counter()
+    for _ in range(10):  # rapid clicks while Explorer has not answered
+        w.open_path("C:\\x")
+    assert time.perf_counter() - start < 1.0
+    assert pump(lambda: len(calls) == 1)
+    release.set()
+    assert pump(lambda: not w._opening)
+    assert calls == ["C:\\x"] and w.messages == []  # type: ignore[attr-defined]
+    w.open_path("C:\\broken")
+    assert pump(lambda: bool(w.messages))  # type: ignore[attr-defined]
+    assert "denied" in w.messages[-1][1]  # type: ignore[attr-defined]
+    w.close()
+
+
+def test_busy_messages_are_never_stacked(win: MainWindow) -> None:
+    shown: list[str] = []
+
+    def notify(level: str, text: str) -> None:  # a modal box: clicks arrive while it is open
+        shown.append(text)
+        for _ in range(5):
+            assert win._refuse_busy() is True
+
+    win.notify = notify  # type: ignore[method-assign]
+    win.busy = "history"
+    assert win._refuse_busy() is True
+    assert len(shown) == 1
+    win.busy = None
+
+
+def test_a_full_history_page_fills_quickly(qapp: QApplication) -> None:
+    from fixtures.trash import NOW_S
+    from storage_advisor.trash.history import History, HistoryEntry
+
+    entries = [
+        HistoryEntry(
+            NOW_S - k,
+            f"{UID_C[:6]}:{k}",
+            f"C:\\Users\\me\\AppData\\Local\\Temp\\folder-{k:04d}",
+            "recycled",
+            None,
+            1024 * k,
+            ("system.temp",),
+            f"C:\\$Recycle.Bin\\S-1\\$R{k}",
+            True,
+        )
+        for k in range(500)
+    ]
+    backend = FakeBackend()
+    backend.history = lambda limit=500: History(entries, skipped=0)  # type: ignore[method-assign]
+    w = make_window(backend)
+    w.resize(1280, 820)
+    w.show()
+    start = time.perf_counter()
+    w.nav.buttons["history"].click()
+    QCoreApplication.processEvents()
+    assert time.perf_counter() - start < 2.0  # was over 30 s (live ResizeToContents)
+    table = w.history_page.table
+    assert table.rowCount() == 500
+    fm = QFontMetrics(table.font())
+    texts = [table.item(r, 0).text() for r in range(500)]  # type: ignore[union-attr]
+    assert table.columnWidth(0) >= max(fm.horizontalAdvance(t) for t in texts)
+    assert _best(lambda: w.resize(1000, 700)) < UI_BUDGET_S
+    w.close()
+
+
+def test_member_and_confirmation_lists_paint_and_describe_their_rows(qapp: QApplication) -> None:
+    w = results_window()
+    w.resize(1280, 820)
+    w.show()
+    page = w.results
+    model = w.results_model
+    assert model is not None
+    tox = next(r.key for r in page.list_model.rows if r.title == "Tox environments")
+    page.select_key(tox)
+    QCoreApplication.processEvents()
+    view, members = page.detail.member_list, page.detail.members
+    assert view is not None and view.height() == 2 * wd.MemberDelegate.HEIGHT + 2
+    first = members.index(0)
+    assert members.data(first, Qt.ItemDataRole.ToolTipRole).startswith("<qt>C:\\dev\\")
+    assert members.data(first, Qt.ItemDataRole.DisplayRole).endswith("30.0 MB")
+    assert members.data(members.index(9), Qt.ItemDataRole.DisplayRole) is None
+    assert members.flags(members.index(9)) == Qt.ItemFlag.NoItemFlags
+    assert members.rowCount(first) == 0
+    for name in ("light", "dark"):
+        w.apply_theme(name)
+        page.select_key(tox)
+        QCoreApplication.processEvents()
+        assert page.detail.member_list is not None
+        assert not page.detail.member_list.grab().isNull()
+    model.set_item(f"{UID_C}:10", True)
+    content = model.confirm([], None)
+    dlg = ConfirmDialog(content, w)
+    dlg.show()
+    QCoreApplication.processEvents()
+    assert not dlg.grab().isNull()
+    rows = dlg.rows_model
+    assert rows.data(rows.index(0), Qt.ItemDataRole.AccessibleTextRole).startswith("Safe: ")
+    assert rows.data(rows.index(99), Qt.ItemDataRole.DisplayRole) is None
+    assert rows.rowCount(rows.index(0)) == 0
+    dlg.reject()
+    dlg.deleteLater()
+    w.apply_theme("light")
+    w.close()
+
+
+def test_locked_members_cannot_be_picked(qapp: QApplication) -> None:
+    from storage_advisor.gui.presenter import MemberView
+
+    members = wd.MemberListModel()
+    picked: list[tuple[str, bool]] = []
+    members.on_toggle = lambda i, on: picked.append((i, on))
+    rows = [
+        MemberView("a", "A", "C:\\a", "1 MB", movable=False, checked=False),
+        MemberView("b", "B", "C:\\b", "1 MB", movable=True, checked=False),
+    ]
+    members.set_rows(rows, lambda i: False, "en")
+    locked, free = members.index(0), members.index(1)
+    assert members.flags(locked) == Qt.ItemFlag.NoItemFlags
+    assert members.data(locked, Qt.ItemDataRole.CheckStateRole) is None
+    assert members.data(locked, Qt.ItemDataRole.AccessibleTextRole).endswith("cannot be moved")
+    assert not members.setData(locked, Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
+    assert not members.setData(
+        members.index(7), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole
+    )
+    assert members.data(locked, wd.MEMBER_ROLE) is rows[0]
+    assert members.data(locked, Qt.ItemDataRole.FontRole) is None
+    view = wd.MemberList()
+    view.setModel(members)
+    view.fit(2)
+    view.resize(300, view.height())
+    view.show()
+    QCoreApplication.processEvents()
+    for index in (locked, free):
+        QTest.mouseClick(
+            view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(index).center()
+        )
+    assert picked == []  # the view emits ``toggle``; nothing is connected to it here
+    got: list[tuple[str, bool]] = []
+    view.toggle.connect(lambda i, on: got.append((i, on)))
+    QTest.mouseClick(
+        view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(locked).center()
+    )
+    QTest.mouseDClick(
+        view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualRect(free).center()
+    )
+    QTest.mouseClick(
+        view.viewport(), Qt.MouseButton.RightButton, pos=view.visualRect(free).center()
+    )
+    QTest.keyClick(view, Qt.Key.Key_Down)
+    assert got and all(i == "b" for i, _ in got)  # the locked member never toggles
+    assert not view.grab().isNull()
+    members.changed()
+    members.changed(["b", "zz"])
+    members.set_rows([], lambda i: False)
+    members.changed()  # nothing to repaint
+    view.deleteLater()

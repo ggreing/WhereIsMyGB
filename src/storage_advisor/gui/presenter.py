@@ -645,6 +645,13 @@ class ResultsModel:
         self.grade_filter: Grade | None = None
         self._finished = [d.scan.finished_at or d.scan.started_at for d in self.view.drives]
         self.drives = [d.drive for d in self.view.drives]
+        # Painting asks for a row's state many times per repaint, and a grouped row can
+        # hold thousands of items: both are cached (states until the selection changes,
+        # movable items until something is moved).
+        self._movable: dict[str, tuple[SpaceItem, ...]] = {}
+        self._states: dict[str, str] = {}
+        self._visible: tuple[str, Grade | None, list[RowView]] | None = None
+        self._member_text: dict[str, tuple[tuple[str, str, str], ...]] = {}
 
     def _row(self, r: SpaceRow) -> RowView:
         first = r.items[0]
@@ -694,12 +701,17 @@ class ResultsModel:
         return self._by_key.get(key)
 
     def visible_rows(self) -> list[RowView]:
-        return [
+        cached = self._visible
+        if cached is not None and cached[:2] == (self.drive_filter, self.grade_filter):
+            return list(cached[2])
+        rows = [
             r
             for r in self.rows
             if (not self.drive_filter or r.drive == self.drive_filter)
             and (self.grade_filter is None or r.grade is self.grade_filter)
         ]
+        self._visible = (self.drive_filter, self.grade_filter, rows)
+        return list(rows)
 
     def set_drive(self, drive: str) -> None:
         self.drive_filter = drive if drive in self.drives else ""
@@ -713,7 +725,15 @@ class ResultsModel:
 
     def movable(self, row: RowView) -> tuple[SpaceItem, ...]:
         """The items of ``row`` that can still be checked (movable, not moved yet)."""
-        return tuple(i for i in row.items if i.id in self._items)
+        found = self._movable.get(row.key)
+        if found is None or self._by_key.get(row.key) is not row:
+            found = tuple(i for i in row.items if i.id in self._items)
+            if self._by_key.get(row.key) is row:
+                self._movable[row.key] = found
+        return found
+
+    def _selection_changed(self) -> None:
+        self._states.clear()
 
     def mark_moved(self, item_ids: Iterable[str]) -> None:
         """Items just moved to the Recycle Bin (``SpaceItem.id``) can no longer be checked
@@ -723,6 +743,8 @@ class ResultsModel:
                 self._moved.add(item_id)
                 del self._items[item_id]
                 self._selected.discard(item_id)
+        self._movable.clear()
+        self._selection_changed()
 
     @property
     def moved(self) -> frozenset[str]:
@@ -737,11 +759,18 @@ class ResultsModel:
             self._selected.add(item_id)
         else:
             self._selected.discard(item_id)
+        self._selection_changed()
         return True
 
     def row_state(self, key: str) -> str:
         """``locked`` (nothing movable), ``pick`` (a grouped row whose members are only
         picked one by one, none picked yet), else ``all``, ``some`` or ``none`` checked."""
+        state = self._states.get(key)
+        if state is None:
+            state = self._states[key] = self._row_state(key)
+        return state
+
+    def _row_state(self, key: str) -> str:
         row = self._by_key.get(key)
         movable = self.movable(row) if row is not None else ()
         if row is None or not movable:
@@ -772,9 +801,11 @@ class ResultsModel:
         every = {i.id for i in movable}
         if bulk and not bulk <= self._selected:
             self._selected |= bulk
+            self._selection_changed()
             return True
         if every & self._selected:
             self._selected -= every
+            self._selection_changed()
             return True
         return False
 
@@ -788,14 +819,17 @@ class ResultsModel:
             if i.bulk_ok and i.id not in self._selected
         }
         self._selected |= added
+        self._selection_changed()
         return len(added)
 
     def reset(self) -> None:
         """Back to the plan's default selection (minus what was moved meanwhile)."""
         self._selected = set(self.initial) - self._moved
+        self._selection_changed()
 
     def clear(self) -> None:
         self._selected.clear()
+        self._selection_changed()
 
     def bulk_ok_ids(self) -> frozenset[str]:
         return frozenset(i for i, it in self._items.items() if it.bulk_ok)
@@ -991,17 +1025,21 @@ class ResultsModel:
         members: tuple[MemberView, ...] = ()
         hint = ""
         if not single:
-            labels = item_labels(row.items)
+            texts = self._member_text.get(key)
+            if texts is None:  # labels, paths and sizes never change: once per row
+                labels = item_labels(row.items)
+                texts = tuple((labels[i.id], clean(i.path), format_size(i.size)) for i in row.items)
+                self._member_text[key] = texts
             members = tuple(
                 MemberView(
                     item_id=i.id,
-                    title=labels[i.id],
-                    path=clean(i.path),
-                    size=format_size(i.size),
+                    title=title,
+                    path=path,
+                    size=size,
                     movable=i.id in self._items,
                     checked=i.id in self._selected,
                 )
-                for i in row.items
+                for i, (title, path, size) in zip(row.items, texts, strict=True)
             )
             if movable and not any(i.bulk_ok for i in movable):
                 hint = tr(lang, "gui.detail.one_by_one")

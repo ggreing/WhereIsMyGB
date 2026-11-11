@@ -3,16 +3,23 @@
 Everything here draws what :mod:`.presenter` computed, in the colours of the current
 :class:`~.theme.Theme` (read at paint time, so a light/dark switch only needs a repaint).
 Icons are the stroke shapes of :mod:`.icons`, drawn with ``QPainterPath`` (no SVG module,
-no image files). Text from the file system is drawn with ``drawText`` or shown in
-``PlainText`` labels: never as rich text.
+no image files) once per name, size, colour, stroke and device pixel ratio into a cached
+pixmap that later paints only blit. Text from the file system is drawn with ``drawText``
+or shown in ``PlainText`` labels: never as rich text.
+
+Paint code runs for every visible row on every repaint, so nothing in it may grow with the
+number of items: fonts and font metrics are cached, and long lists (the results, a grouped
+row's members, the confirmation) are item views over models, never one widget per item.
 """
 
 from __future__ import annotations
 
 import contextlib
 import html
-from collections.abc import Callable, Sequence
-from functools import cache
+import math
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Sequence
+from functools import cache, lru_cache
 from typing import Any
 
 from PySide6.QtCore import (
@@ -44,6 +51,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QPixmap,
+    QTransform,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -64,16 +72,29 @@ from storage_advisor.locales import tr
 
 from . import theme as th
 from .icons import ICONS, polylines
-from .presenter import Banner, BinView, DriveCard, OutcomeRow, RowView, state_text
+from .presenter import (
+    Banner,
+    BinView,
+    ConfirmRow,
+    DriveCard,
+    MemberView,
+    OutcomeRow,
+    RowView,
+    state_text,
+)
 
 __all__ = [
     "BannerFrame",
+    "ConfirmRowDelegate",
+    "ConfirmRowModel",
     "DriveCardWidget",
     "FlowGrid",
     "GradeBin",
     "GradeChip",
     "IconLabel",
     "IconTile",
+    "MemberList",
+    "MemberListModel",
     "NavButton",
     "NavRail",
     "OutcomeDelegate",
@@ -165,7 +186,13 @@ def apply_theme(app: QApplication, name: str) -> th.Theme:
 
 
 def font(px: float = 14, weight: int = 400, *, mono: bool = False, tabular: bool = False) -> QFont:
-    """A font of the UI stack at ``px`` device-independent pixels."""
+    """A font of the UI stack at ``px`` device-independent pixels (a copy of a cached
+    font: building one per paint call showed up in every row's paint)."""
+    return QFont(_font(px, weight, mono, tabular))
+
+
+@lru_cache(maxsize=128)
+def _font(px: float, weight: int, mono: bool, tabular: bool) -> QFont:
     f = QFont()
     f.setFamilies(list(th.MONO_FAMILIES if mono else th.FONT_FAMILIES))
     f.setPointSizeF(th.points(px))
@@ -174,6 +201,12 @@ def font(px: float = 14, weight: int = 400, *, mono: bool = False, tabular: bool
         with contextlib.suppress(AttributeError, TypeError):  # Qt < 6.7: no features
             f.setFeature(QFont.Tag("tnum"), 1)
     return f
+
+
+@lru_cache(maxsize=128)
+def metrics(px: float = 14, weight: int = 400, *, tabular: bool = False) -> QFontMetrics:
+    """Cached ``QFontMetrics`` of :func:`font` (elision and widths in paint code)."""
+    return QFontMetrics(_font(px, weight, False, tabular))
 
 
 def tip(text: str) -> str:
@@ -223,16 +256,14 @@ def _icon_path(name: str) -> QPainterPath:
     return path
 
 
-def draw_icon(
-    p: QPainter, name: str, rect: QRectF, color: QColor | str, stroke: float = 2.0
-) -> None:
-    """Stroke the 24-grid icon ``name`` into ``rect``."""
+def _stroke_icon(p: QPainter, name: str, rect: QRectF, color: QColor, stroke: float) -> None:
+    """Stroke the 24-grid icon ``name`` into ``rect`` (no cache)."""
     scale = min(rect.width(), rect.height()) / 24
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.translate(rect.center().x() - 12 * scale, rect.center().y() - 12 * scale)
     p.scale(scale, scale)
-    pen = QPen(qcolor(color) if isinstance(color, str) else color, stroke)
+    pen = QPen(color, stroke)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
@@ -241,12 +272,64 @@ def draw_icon(
     p.restore()
 
 
+_IconKey = tuple[str, int, int, float, float, float, float]
+#: Rendered icons: ``(name, size, colour, stroke, dpr, sub-pixel x, y) -> pixmap``.
+_ICON_CACHE: OrderedDict[_IconKey, QPixmap] = OrderedDict()
+_ICON_CACHE_MAX = 512
+#: Device pixels of transparent margin around a cached icon (round caps may overhang).
+_ICON_PAD = 2
+#: Sub-pixel positions are kept to a quarter pixel (the same look as stroking in place).
+_SUBPIXEL = 4
+_PLAIN = (QTransform.TransformationType.TxNone, QTransform.TransformationType.TxTranslate)
+
+
+def draw_icon(
+    p: QPainter, name: str, rect: QRectF, color: QColor | str, stroke: float = 2.0
+) -> None:
+    """Draw the 24-grid icon ``name`` into ``rect``: a pixmap per name, size, colour,
+    stroke, device pixel ratio and quarter-pixel offset, stroked once and then only
+    blitted. A scaled or rotated painter strokes the path directly."""
+    c = qcolor(color) if isinstance(color, str) else color
+    world = p.worldTransform()
+    device = p.device()
+    if world.type() not in _PLAIN or device is None:
+        _stroke_icon(p, name, rect, c, stroke)
+        return
+    dpr = device.devicePixelRatioF() or 1.0
+    side = min(rect.width(), rect.height())
+    x = (rect.center().x() - side / 2 + world.dx()) * dpr
+    y = (rect.center().y() - side / 2 + world.dy()) * dpr
+    fx, fy = math.floor(x), math.floor(y)
+    qx = round((x - fx) * _SUBPIXEL) / _SUBPIXEL
+    qy = round((y - fy) * _SUBPIXEL) / _SUBPIXEL
+    key = (name, round(side * dpr * _SUBPIXEL), c.rgba(), stroke, dpr, qx, qy)
+    pix = _ICON_CACHE.get(key)
+    if pix is None:
+        extent = math.ceil(side * dpr + 1) + 2 * _ICON_PAD
+        pix = QPixmap(extent, extent)
+        pix.setDevicePixelRatio(dpr)
+        pix.fill(Qt.GlobalColor.transparent)
+        q = QPainter(pix)
+        ox, oy = (_ICON_PAD + qx) / dpr, (_ICON_PAD + qy) / dpr
+        _stroke_icon(q, name, QRectF(ox, oy, side, side), c, stroke)
+        q.end()
+        _ICON_CACHE[key] = pix
+        if len(_ICON_CACHE) > _ICON_CACHE_MAX:
+            _ICON_CACHE.popitem(last=False)
+    else:
+        _ICON_CACHE.move_to_end(key)
+    p.save()
+    p.resetTransform()
+    p.drawPixmap(QPointF((fx - _ICON_PAD) / dpr, (fy - _ICON_PAD) / dpr), pix)
+    p.restore()
+
+
 def icon_pixmap(name: str, size: int, color: str, dpr: float = 1.0) -> QPixmap:
     pix = QPixmap(int(size * dpr), int(size * dpr))
     pix.setDevicePixelRatio(dpr)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
-    draw_icon(p, name, QRectF(0, 0, size, size), color)
+    _stroke_icon(p, name, QRectF(0, 0, size, size), qcolor(color), 2.0)
     p.end()
     return pix
 
@@ -254,6 +337,11 @@ def icon_pixmap(name: str, size: int, color: str, dpr: float = 1.0) -> QPixmap:
 def button_icon(name: str, color: str, size: int = 16) -> QIcon:
     screen = QGuiApplication.primaryScreen()
     dpr = screen.devicePixelRatio() if screen is not None else 1.0
+    return _button_icon(name, color, size, dpr)
+
+
+@lru_cache(maxsize=64)
+def _button_icon(name: str, color: str, size: int, dpr: float) -> QIcon:
     return QIcon(icon_pixmap(name, size, color, dpr))
 
 
@@ -307,7 +395,7 @@ def draw_status(p: QPainter, rect: QRectF, text: str, color: str, icon: str | No
     p.save()
     p.setFont(font(12.5, 700))
     p.setPen(qcolor(color))
-    fm = QFontMetrics(p.font())
+    fm = metrics(12.5, 700)
     avail = int(rect.right() - x)
     p.drawText(
         QRectF(x, rect.top(), avail + 1, rect.height()),
@@ -322,8 +410,9 @@ def draw_chip(p: QPainter, rect: QRectF, text: str, grade: str, *, icon: str | N
     draw_status(p, rect, text, th.grade_colors(current(), grade)[0], icon)
 
 
+@lru_cache(maxsize=4096)
 def chip_width(text: str, *, icon: bool = True) -> int:
-    return QFontMetrics(font(12.5, 700)).horizontalAdvance(text) + (20 if icon else 0) + 2
+    return metrics(12.5, 700).horizontalAdvance(text) + (20 if icon else 0) + 2
 
 
 def grade_icon_name(grade: str) -> str:
@@ -500,7 +589,7 @@ class Steps(QWidget):
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        fm = QFontMetrics(font(13))
+        fm = metrics(13)
         return QSize(sum(fm.horizontalAdvance(s) + 46 for s in self.labels), 22)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
@@ -508,7 +597,7 @@ class Steps(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         x = 0.0
-        fm = QFontMetrics(font(13))
+        fm = metrics(13)
         for n, (label, state) in enumerate(zip(self.labels, self.states, strict=False), 1):
             dot = QRectF(x, 2, 18, 18)
             if state == "done":
@@ -774,7 +863,7 @@ class DriveCardWidget(QAbstractButton):
         text_w = int(right - 30 - text_x)
         p.setFont(font(16, 600))
         p.setPen(qcolor(t.ink if c.scannable else t.ink2))
-        fm = QFontMetrics(p.font())
+        fm = metrics(16, 600)
         p.drawText(
             QRectF(text_x, y, text_w, 22),
             int(Qt.AlignmentFlag.AlignVCenter),
@@ -782,7 +871,7 @@ class DriveCardWidget(QAbstractButton):
         )
         p.setFont(font(12.5))
         p.setPen(qcolor(t.ink3))
-        fm = QFontMetrics(p.font())
+        fm = metrics(12.5)
         p.drawText(
             QRectF(text_x, y + 22, text_w, 18),
             int(Qt.AlignmentFlag.AlignVCenter),
@@ -808,7 +897,7 @@ class DriveCardWidget(QAbstractButton):
         big = font(24, 700, tabular=True)
         p.setFont(big)
         p.setPen(qcolor(t.ink))
-        fm = QFontMetrics(big)
+        fm = metrics(24, 700, tabular=True)
         free = c.free or "-"
         p.drawText(
             QRectF(x0, y, width, 32),
@@ -820,7 +909,7 @@ class DriveCardWidget(QAbstractButton):
         p.setPen(qcolor(t.ink2))
         label = self.texts["free"]
         p.drawText(QRectF(x, y + 4, width, 28), int(Qt.AlignmentFlag.AlignVCenter), label)
-        x += QFontMetrics(font(14)).horizontalAdvance(label) + 6
+        x += metrics(14).horizontalAdvance(label) + 6
         if c.low:
             p.setFont(font(14, 600))
             p.setPen(qcolor(t.risk))
@@ -998,7 +1087,7 @@ class GradeBin(QAbstractButton):
         p.setFont(big)
         p.setPen(qcolor(t.ink))
         p.drawText(QRectF(x, y, w, 32), int(Qt.AlignmentFlag.AlignVCenter), v.size)
-        bx = x + QFontMetrics(big).horizontalAdvance(v.size) + 8
+        bx = x + metrics(24, 700, tabular=True).horizontalAdvance(v.size) + 8
         p.setFont(font(13, 500))
         p.setPen(qcolor(t.ink3))
         p.drawText(QRectF(bx, y + 5, w, 28), int(Qt.AlignmentFlag.AlignVCenter), v.count)
@@ -1031,16 +1120,28 @@ class RowListModel(QAbstractListModel):
         self.max_size = 1
         self.state: Callable[[str], str] = lambda key: "locked"
         self.lang = "en"
+        self._index: dict[str, int] = {}
 
     def set_rows(
         self, rows: Sequence[RowView], state: Callable[[str], str], lang: str = "en"
     ) -> None:
+        """Show ``rows`` (a filter change). An unchanged list only repaints."""
+        rows = list(rows)
+        if [r.key for r in rows] == [r.key for r in self.rows] and state == self.state:
+            self.rows, self.lang = rows, lang
+            self.changed()
+            return
         self.beginResetModel()
-        self.rows = list(rows)
+        self.rows = rows
         self.state = state
         self.lang = lang
         self.max_size = max((r.size for r in self.rows), default=1) or 1
+        self._index = {r.key: n for n, r in enumerate(self.rows)}
         self.endResetModel()
+
+    def row_of(self, key: str) -> int:
+        """The row number of ``key`` (-1 when not shown)."""
+        return self._index.get(key, -1)
 
     def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # noqa: N802, B008
         return 0 if parent.isValid() else len(self.rows)
@@ -1064,9 +1165,17 @@ class RowListModel(QAbstractListModel):
             return tip(f"{row.title}\n{row.description}")
         return None
 
-    def changed(self) -> None:
-        if self.rows:
+    def changed(self, keys: Iterable[str] | None = None) -> None:
+        """Repaint the rows of ``keys`` (every row when None)."""
+        if not self.rows:
+            return
+        if keys is None:
             self.dataChanged.emit(self.index(0), self.index(len(self.rows) - 1))
+            return
+        for key in keys:
+            n = self._index.get(key, -1)
+            if n >= 0:
+                self.dataChanged.emit(self.index(n), self.index(n))
 
 
 class RowDelegate(QStyledItemDelegate):
@@ -1122,7 +1231,7 @@ class RowDelegate(QStyledItemDelegate):
         tw = int(size_rect.left() - 12 - text_x)
         p.setFont(font(14.5, 600))
         p.setPen(qcolor(t.ink))
-        fm = QFontMetrics(p.font())
+        fm = metrics(14.5, 600)
         p.drawText(
             QRectF(text_x, r.center().y() - 25, tw, 24),
             int(Qt.AlignmentFlag.AlignVCenter),
@@ -1136,7 +1245,7 @@ class RowDelegate(QStyledItemDelegate):
         if dw > 40:
             p.setFont(font(12.5))
             p.setPen(qcolor(t.ink2))
-            fm = QFontMetrics(p.font())
+            fm = metrics(12.5)
             p.drawText(
                 QRectF(dx, chip.top(), dw, chip.height()),
                 int(Qt.AlignmentFlag.AlignVCenter),
@@ -1181,6 +1290,283 @@ class RowList(QListView):
             self.toggle.emit(key)
             return
         super().keyPressEvent(event)
+
+
+MEMBER_ROLE = Qt.ItemDataRole.UserRole + 3
+
+
+class MemberListModel(QAbstractListModel):
+    """The items of a grouped row in the detail pane, each checked one by one. One item
+    view instead of a check box per member: a drive-wide group (every ``__pycache__``)
+    has thousands of members, and that many widgets froze the window for seconds."""
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.rows: list[MemberView] = []
+        self.checked: Callable[[str], bool] = lambda item_id: False
+        self.lang = "en"
+        self._index: dict[str, int] = {}
+        self.on_toggle: Callable[[str, bool], None] | None = None
+        """Called for a check or uncheck that does not come from :class:`MemberList`
+        (assistive technology sets the check state through the model)."""
+
+    def set_rows(
+        self, rows: Sequence[MemberView], checked: Callable[[str], bool], lang: str = "en"
+    ) -> None:
+        self.beginResetModel()
+        self.rows = list(rows)
+        self.checked = checked
+        self.lang = lang
+        self._index = {m.item_id: n for n, m in enumerate(self.rows)}
+        self.endResetModel()
+
+    def label(self, row: MemberView) -> str:
+        return f"{row.title}  ·  {row.size}"
+
+    def is_checked(self, item_id: str) -> bool:
+        return item_id in self._index and self.checked(item_id)
+
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # noqa: N802, B008
+        return 0 if parent.isValid() else len(self.rows)
+
+    def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
+        if not index.isValid() or not 0 <= index.row() < len(self.rows):
+            return Qt.ItemFlag.NoItemFlags
+        if not self.rows[index.row()].movable:
+            return Qt.ItemFlag.NoItemFlags
+        return (
+            Qt.ItemFlag.ItemIsEnabled
+            | Qt.ItemFlag.ItemIsSelectable
+            | Qt.ItemFlag.ItemIsUserCheckable
+        )
+
+    def data(
+        self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if not index.isValid() or not 0 <= index.row() < len(self.rows):
+            return None
+        row = self.rows[index.row()]
+        if role == MEMBER_ROLE:
+            return row
+        if role == Qt.ItemDataRole.CheckStateRole:
+            if not row.movable:
+                return None
+            return Qt.CheckState.Checked if self.checked(row.item_id) else Qt.CheckState.Unchecked
+        if role == Qt.ItemDataRole.DisplayRole:
+            return self.label(row)
+        if role == Qt.ItemDataRole.AccessibleTextRole:
+            state = ("all" if self.checked(row.item_id) else "none") if row.movable else "locked"
+            return f"{self.label(row)}, {state_text(state, self.lang)}"
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return tip(row.path)
+        return None
+
+    def setData(  # noqa: N802 - Qt override
+        self,
+        index: QModelIndex | QPersistentModelIndex,
+        value: Any,
+        role: int = Qt.ItemDataRole.EditRole,
+    ) -> bool:
+        if role != Qt.ItemDataRole.CheckStateRole or self.on_toggle is None:
+            return False
+        if not index.isValid() or not 0 <= index.row() < len(self.rows):
+            return False
+        row = self.rows[index.row()]
+        if not row.movable:
+            return False
+        on = value in (Qt.CheckState.Checked, Qt.CheckState.Checked.value)
+        self.on_toggle(row.item_id, on)
+        return True
+
+    def changed(self, item_ids: Iterable[str] | None = None) -> None:
+        """Repaint the rows of ``item_ids`` (every row when None)."""
+        if not self.rows:
+            return
+        if item_ids is None:
+            self.dataChanged.emit(self.index(0), self.index(len(self.rows) - 1))
+            return
+        for item_id in item_ids:
+            n = self._index.get(item_id, -1)
+            if n >= 0:
+                self.dataChanged.emit(self.index(n), self.index(n))
+
+
+class MemberDelegate(QStyledItemDelegate):
+    """A member row: check box (or a lock when it cannot be moved) and ``title · size``."""
+
+    HEIGHT = 30
+
+    def sizeHint(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> QSize:  # noqa: N802
+        return QSize(200, self.HEIGHT)
+
+    @staticmethod
+    def box_rect(rect: QRect) -> QRectF:
+        return QRectF(rect.left() + 2, rect.center().y() - 9 + 0.5, 18, 18)
+
+    def paint(
+        self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        row: MemberView | None = index.data(MEMBER_ROLE)
+        if row is None:
+            return
+        model = index.model()
+        on = isinstance(model, MemberListModel) and model.is_checked(row.item_id)
+        t = current()
+        r = QRectF(option.rect)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver) and row.movable
+        focus = bool(option.state & QStyle.StateFlag.State_HasFocus)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(r, qcolor(t.panel2 if hover or focus else t.panel))
+        state = ("all" if on else "none") if row.movable else "locked"
+        draw_checkbox(p, self.box_rect(option.rect), state, t)
+        x = r.left() + 28
+        w = int(r.right() - 4 - x)
+        p.setFont(font(14))
+        p.setPen(qcolor(t.ink if row.movable else t.ink3))
+        p.drawText(
+            QRectF(x, r.top(), w, r.height()),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            metrics(14).elidedText(f"{row.title}  ·  {row.size}", Qt.TextElideMode.ElideMiddle, w),
+        )
+        p.restore()
+
+
+class MemberList(QListView):
+    """The members of a grouped row: a click or Space toggles the item under it (only
+    movable items: the model marks the rest as disabled)."""
+
+    toggle = Signal(str, bool)
+    ROWS_SHOWN = 10
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("members")
+        self.setMouseTracking(True)
+        self.setUniformItemSizes(True)
+        # Lay a long group out in slices between events (tens of thousands of members).
+        self.setLayoutMode(QListView.LayoutMode.Batched)
+        self.setBatchSize(500)
+        self.setSelectionMode(QListView.SelectionMode.NoSelection)
+        self.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setItemDelegate(MemberDelegate(self))
+
+    def fit(self, rows: int) -> None:
+        """As tall as ``rows`` members, at most :attr:`ROWS_SHOWN` (then it scrolls)."""
+        shown = max(1, min(rows, self.ROWS_SHOWN))
+        self.setFixedHeight(shown * MemberDelegate.HEIGHT + 2)
+
+    def _flip(self, index: QModelIndex) -> None:
+        model = self.model()
+        if not isinstance(model, MemberListModel) or not index.isValid():
+            return
+        row = model.rows[index.row()]
+        if row.movable:
+            self.toggle.emit(row.item_id, not model.is_checked(row.item_id))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        index = self.indexAt(event.position().toPoint())
+        if index.isValid() and event.button() == Qt.MouseButton.LeftButton:
+            self.setCurrentIndex(index)
+            self._flip(index)
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
+        self.mousePressEvent(event)  # a fast second click toggles again, like a check box
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
+        if event.key() == Qt.Key.Key_Space:
+            self._flip(self.currentIndex())
+            return
+        super().keyPressEvent(event)
+
+
+CONFIRM_ROLE = Qt.ItemDataRole.UserRole + 4
+
+
+class ConfirmRowModel(QAbstractListModel):
+    """The items of the move confirmation (one item view: thousands can be selected)."""
+
+    def __init__(self, rows: Sequence[ConfirmRow], parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.rows = list(rows)
+
+    def rowCount(self, parent: QModelIndex | QPersistentModelIndex = QModelIndex()) -> int:  # noqa: N802, B008
+        return 0 if parent.isValid() else len(self.rows)
+
+    def data(
+        self, index: QModelIndex | QPersistentModelIndex, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if not index.isValid() or not 0 <= index.row() < len(self.rows):
+            return None
+        row = self.rows[index.row()]
+        if role == CONFIRM_ROLE:
+            return row
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole):
+            return f"{row.grade_label}: {row.title}, {row.size}"
+        if role == Qt.ItemDataRole.ToolTipRole:
+            return tip(row.path or row.title)
+        return None
+
+
+class ConfirmRowDelegate(QStyledItemDelegate):
+    """A confirmation row: grade chip, title (elided), size; a divider below."""
+
+    def __init__(self, height: int, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.height = height
+
+    def sizeHint(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> QSize:  # noqa: N802
+        return QSize(400, self.height)
+
+    def paint(
+        self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        row: ConfirmRow | None = index.data(CONFIRM_ROLE)
+        if row is None:
+            return
+        t = current()
+        r = QRectF(option.rect)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(r, qcolor(t.panel))
+        model = index.model()
+        if index.row() < model.rowCount() - 1:
+            p.fillRect(QRectF(r.left(), r.bottom() - 0.5, r.width(), 1), qcolor(t.line))
+        cw = float(chip_width(row.grade_label))
+        x = r.left() + 14
+        draw_chip(
+            p,
+            QRectF(x, r.center().y() - 11, cw, 22),
+            row.grade_label,
+            row.grade.value,
+            icon=grade_icon_name(row.grade.value),
+        )
+        size_w = metrics(14, 600).horizontalAdvance(row.size) + 2
+        size_rect = QRectF(r.right() - 14 - size_w, r.top(), size_w, r.height())
+        p.setFont(font(14, 600))
+        p.setPen(qcolor(t.ink))
+        p.drawText(
+            size_rect, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), row.size
+        )
+        tx = x + cw + 10
+        tw = int(size_rect.left() - 10 - tx)
+        p.setFont(font(14))
+        p.drawText(
+            QRectF(tx, r.top(), max(0, tw), r.height()),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            metrics(14).elidedText(row.title, Qt.TextElideMode.ElideRight, max(0, tw)),
+        )
+        p.restore()
 
 
 _TONE_ICONS = {"ok": "safe", "warn": "check", "bad": "danger"}
@@ -1232,7 +1618,7 @@ class OutcomeDelegate(QStyledItemDelegate):
         w = int(r.right() - 16 - x)
         p.setFont(font(14, 600))
         p.setPen(qcolor(t.ink))
-        fm = QFontMetrics(p.font())
+        fm = metrics(14, 600)
         p.drawText(
             QRectF(x, r.top() + 8, w, 22),
             int(Qt.AlignmentFlag.AlignVCenter),
@@ -1241,7 +1627,7 @@ class OutcomeDelegate(QStyledItemDelegate):
         p.setFont(font(12.5))
         p.setPen(qcolor(t.risk if row.tone == "bad" else t.ink2))
         sub = row.reason or row.path
-        fm = QFontMetrics(p.font())
+        fm = metrics(12.5)
         p.drawText(
             QRectF(x, r.top() + 30, w, 20),
             int(Qt.AlignmentFlag.AlignVCenter),

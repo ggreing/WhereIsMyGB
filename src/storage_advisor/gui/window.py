@@ -39,7 +39,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
@@ -351,31 +351,18 @@ class ConfirmDialog(QDialog):
         self.lead = plain(content.lead, "secondary")
         layout.addWidget(self.lead)
         items = _frame("panel")
-        rows = QWidget()
-        rows_box = _vbox(rows)
-        for n, row in enumerate(content.rows):
-            line = QWidget()
-            line.setFixedHeight(self.ROW_HEIGHT)
-            h = _hbox(line, (14, 0, 14, 0), 10)
-            chip = wd.GradeChip(row.grade_label, row.grade.value)
-            h.addWidget(chip)
-            name = plain(row.title, wrap=False)
-            name.setMinimumWidth(80)
-            name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            name.setToolTip(tip(row.title))
-            h.addWidget(name, 1)
-            h.addWidget(plain(row.size, "strong", wrap=False))
-            rows_box.addWidget(line)
-            if n < len(content.rows) - 1:
-                rows_box.addWidget(_frame("divider"))
-        rows_box.addStretch(1)
-        scroll = _scroll(rows)
+        # One item view, not a row of widgets per item: thousands can be selected.
+        self.rows_model = wd.ConfirmRowModel(content.rows, self)
+        self.rows_view = QListViewNoFocus()
+        self.rows_view.setModel(self.rows_model)
+        self.rows_view.setItemDelegate(wd.ConfirmRowDelegate(self.ROW_HEIGHT + 1, self.rows_view))
+        self.rows_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         shown = max(1, min(len(content.rows), self.ROWS_SHOWN))
-        scroll.setFixedHeight(shown * (self.ROW_HEIGHT + 1) + 2)
+        self.rows_view.setFixedHeight(shown * (self.ROW_HEIGHT + 1) + 2)
         if len(content.rows) > self.ROWS_SHOWN:
-            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+            self.rows_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
         ib = _vbox(items, (1, 1, 1, 1))
-        ib.addWidget(scroll)
+        ib.addWidget(self.rows_view)
         layout.addWidget(items)
         sums = _hbox(spacing=12)
         self.size_values: list[QLabel] = []
@@ -584,13 +571,14 @@ class ScanCard(QFrame):
     def show_state(self, view: ScanRunView, i: int) -> None:
         text, tone = view.state(i)
         self.state.setText(text)
-        self.state.setProperty("tone", tone)
-        self.state.style().unpolish(self.state)
-        self.state.style().polish(self.state)
+        if self.state.property("tone") != tone:  # re-polish only on a change (10x a second)
+            self.state.setProperty("tone", tone)
+            self.state.style().unpolish(self.state)
+            self.state.style().polish(self.state)
         s = view.states[i].value
-        self.bar.set_state(
-            {"running": "running", "done": "done", "failed": "failed"}.get(s, "waiting")
-        )
+        bar = {"running": "running", "done": "done", "failed": "failed"}.get(s, "waiting")
+        if bar != self.bar.state:
+            self.bar.set_state(bar)
         active = s in ("running", "done")
         self.stats.setVisible(active)
         self.steps.setVisible(active)
@@ -679,11 +667,18 @@ class DetailPane(QWidget):
         self.copied: QLabel | None = None
         self.open_button: QPushButton | None = None
         self.inside_button: QPushButton | None = None
-        self.member_boxes: dict[str, QCheckBox] = {}
+        self.members = wd.MemberListModel(self)
+        """The members of a grouped row (one item view, however many there are)."""
+        self.members.on_toggle = page.member_toggled
+        self.member_list: wd.MemberList | None = None
         self.details_frame: QFrame | None = None
         self.inside_anchor: QFrame | None = None
         self.scroll_pending = False
         self.top_pending = False
+        self._settle_timer = QTimer(self)
+        self._settle_timer.setSingleShot(True)
+        self._settle_timer.setInterval(200)
+        self._settle_timer.timeout.connect(self._settled)
 
     def show_view(self, view: DetailView | None) -> None:
         self.view = view
@@ -692,7 +687,13 @@ class DetailPane(QWidget):
         self.inside_anchor = None
         self.scroll_pending = False
         self.to_top()
-        self.member_boxes = {}
+        self.member_list = None
+        model = self.page.model
+        self.members.set_rows(
+            view.members if view is not None else (),
+            model.is_checked if model is not None else (lambda _i: False),
+            self.page.win.lang,
+        )
         self.open_button = self.inside_button = None
         self.copied = None
         lang = self.page.win.lang
@@ -731,14 +732,12 @@ class DetailPane(QWidget):
             self.box.addWidget(plain(view.note, "meta"))
         if view.members:
             self.box.addWidget(plain(tr(lang, "gui.detail.members"), "section"))
-            for m in view.members:
-                box = QCheckBox(wd.amp(f"{m.title}  ·  {m.size}"))
-                box.setChecked(m.checked)
-                box.setEnabled(m.movable)
-                box.setToolTip(tip(m.path))
-                box.toggled.connect(lambda on, i=m.item_id: self.page.member_toggled(i, on))
-                self.member_boxes[m.item_id] = box
-                self.box.addWidget(box)
+            members = wd.MemberList()
+            members.setModel(self.members)
+            members.fit(len(view.members))
+            members.toggle.connect(self.page.member_toggled)
+            self.member_list = members
+            self.box.addWidget(members)
             if view.group_hint:
                 self.box.addWidget(plain(view.group_hint, "meta"))
         buttons = _hbox(spacing=8)
@@ -826,7 +825,7 @@ class DetailPane(QWidget):
             return
         scroll.verticalScrollBar().setValue(0)
         self.top_pending = True
-        QTimer.singleShot(200, self._settled)
+        self._settle_timer.start()  # restarted by every new item: one timer, not one per click
 
     def _settled(self) -> None:
         self.top_pending = False
@@ -894,7 +893,10 @@ class ResultsPage(QWidget):
         self.list.setModel(self.list_model)
         self.list.setItemDelegate(wd.RowDelegate(self.list))
         self.list.toggle.connect(self.toggle_row)
-        self.list.selectionModel().currentChanged.connect(lambda *_: self._current_changed())
+        self.list.selectionModel().currentChanged.connect(lambda *_: self._on_current())
+        self._refreshing = False
+        """True while :meth:`refresh` moves the current row (it builds the detail once)."""
+        self._detail_key: str | None = None
         lcol.addWidget(self.list, 1)
         self.empty = plain("", "secondary")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -956,32 +958,47 @@ class ResultsPage(QWidget):
             self.notices.addLayout(row)
         self.refresh(keep_current=False)
 
-    def refresh(self, *, keep_current: bool = True) -> None:
+    def refresh(self, *, keep_current: bool = True, detail: bool = False) -> None:
+        """Show the model's rows for the current filters. The detail pane is built once,
+        and only when the current row changed (or ``detail``: its content changed, e.g.
+        items were moved or the theme switched); a filter click that keeps the current
+        row keeps its explanation and drill-down."""
         model = self.model
         if model is None:
             return
         current = self.current_key() if keep_current else None
         rows = model.visible_rows()
-        self.list_model.set_rows(rows, model.row_state, model.lang)
-        self.list_label.setText(model.list_header())
-        self.list.setVisible(bool(rows))
-        self.empty.setVisible(not rows)
-        self.empty.setText(model.empty_text())
-        for key, b in self.chip_buttons.items():
-            b.setChecked(key == model.drive_filter)
-        for v, grade_bin in zip(model.bins(), self.bins, strict=True):
-            grade_bin.set_view(
-                v,
-                checked=model.grade_filter is v.grade,
-                dimmed=model.grade_filter not in (None, v.grade),
-            )
-        target = next((n for n, r in enumerate(rows) if r.key == current), 0 if rows else -1)
-        if target >= 0:
-            self.list.setCurrentIndex(self.list_model.index(target))
-        self._current_changed()
+        self._refreshing = True
+        try:
+            self.list_model.set_rows(rows, model.row_state, model.lang)
+            self.list_label.setText(model.list_header())
+            self.list.setVisible(bool(rows))
+            self.empty.setVisible(not rows)
+            self.empty.setText(model.empty_text())
+            for key, b in self.chip_buttons.items():
+                b.setChecked(key == model.drive_filter)
+            for v, grade_bin in zip(model.bins(), self.bins, strict=True):
+                grade_bin.set_view(
+                    v,
+                    checked=model.grade_filter is v.grade,
+                    dimmed=model.grade_filter not in (None, v.grade),
+                )
+            target = self.list_model.row_of(current) if current is not None else -1
+            if target < 0 and rows:
+                target = 0
+            if target >= 0:
+                self.list.setCurrentIndex(self.list_model.index(target))
+        finally:
+            self._refreshing = False
+        if detail or not keep_current or self.current_key() != self._detail_key:
+            self._current_changed()
+        else:
+            self._refresh_members()
         self._sync()
 
-    def _sync(self) -> None:
+    def _sync(self, keys: Sequence[str] | None = None) -> None:
+        """Bottom bar, Move button and the check marks of the rows ``keys`` (every row
+        when None; ``()`` repaints none)."""
         model = self.model
         if model is None:
             return
@@ -994,8 +1011,7 @@ class ResultsPage(QWidget):
         self.move_button.setEnabled(
             model.can_clean and bool(model.selected) and self.win.busy is None
         )
-        self.list_model.changed()
-        self.list.viewport().update()
+        self.list_model.changed(keys)
 
     # -- interaction ---------------------------------------------------------------------
 
@@ -1005,15 +1021,20 @@ class ResultsPage(QWidget):
         return row.key if row is not None else None
 
     def select_key(self, key: str) -> bool:
-        for n, r in enumerate(self.list_model.rows):
-            if r.key == key:
-                self.list.setCurrentIndex(self.list_model.index(n))
-                return True
-        return False
+        n = self.list_model.row_of(key)
+        if n < 0:
+            return False
+        self.list.setCurrentIndex(self.list_model.index(n))
+        return True
+
+    def _on_current(self) -> None:
+        if not self._refreshing:
+            self._current_changed()
 
     def _current_changed(self) -> None:
         key = self.current_key()
         model = self.model
+        self._detail_key = key
         self.win.reset_inside()
         self.detail.show_view(model.detail(key) if model is not None and key is not None else None)
 
@@ -1021,23 +1042,19 @@ class ResultsPage(QWidget):
         if self.model is None:
             return
         self.model.toggle_row(key)
-        self._sync()
+        self._sync([key])
         if key == self.current_key():
             self._refresh_members()
 
     def member_toggled(self, item_id: str, on: bool) -> None:
         if self.model is not None:
             self.model.set_item(item_id, on)
-            self._sync()
+            view = self.detail.view
+            self._sync([view.key] if view is not None else None)
+            self.detail.members.changed([item_id])
 
     def _refresh_members(self) -> None:
-        model = self.model
-        if model is None:
-            return
-        for item_id, box in self.detail.member_boxes.items():
-            box.blockSignals(True)
-            box.setChecked(model.is_checked(item_id))
-            box.blockSignals(False)
+        self.detail.members.changed()
 
     def _grade_clicked(self, grade: Grade) -> None:
         if self.model is not None:
@@ -1219,12 +1236,11 @@ class HistoryPage(QWidget):
         size_header = QTableWidgetItem(tr(lang, self.COLUMNS[2]))
         size_header.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.table.setHorizontalHeaderItem(2, size_header)
+        # Sized to their contents once per fill (show_history), not live: a live
+        # ResizeToContents column re-measured every row on each setItem (500 rows took
+        # over 30 s) and again on every window resize.
         for n in range(len(self.COLUMNS)):
-            mode = (
-                QHeaderView.ResizeMode.Stretch
-                if n == 3
-                else QHeaderView.ResizeMode.ResizeToContents
-            )
+            mode = QHeaderView.ResizeMode.Stretch if n == 3 else QHeaderView.ResizeMode.Fixed
             header.setSectionResizeMode(n, mode)
         pc.addWidget(self.table)
         col.addWidget(panel, 1)
@@ -1235,6 +1251,8 @@ class HistoryPage(QWidget):
         history, ss = payload
         lang = self.win.lang
         rows = history_rows(history, lang)
+        self.table.setUpdatesEnabled(False)
+        self.table.setRowCount(0)  # drop the old items at once, not cell by cell
         self.table.setRowCount(len(rows))
         t = wd.current()
         tones = {k: th.tone_color(t, k) for k in ("ok", "warn", "bad")}
@@ -1249,6 +1267,10 @@ class HistoryPage(QWidget):
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                     )
                 self.table.setItem(i, j, cell)
+        for n in range(len(self.COLUMNS)):
+            if n != 3:
+                self.table.resizeColumnToContents(n)
+        self.table.setUpdatesEnabled(True)
         info = [] if rows else [tr(lang, "gui.history.empty")]
         if history.skipped:
             info.append(tr(lang, "history_skipped", n=history.skipped))
@@ -1382,7 +1404,10 @@ class MainWindow(QMainWindow):
         shutdown_block: ShutdownBlock | None = None,
         move_mutex: MoveMutex | None = None,
         theme: str | None = None,
+        open_async: bool | None = None,
     ) -> None:
+        """``open_async``: run ``opener`` on a short-lived thread (default: for the real
+        Explorer call on Windows, which can take seconds; never for a test opener)."""
         super().__init__()
         self.backend = backend
         platform = QGuiApplication.platformName()
@@ -1394,6 +1419,16 @@ class MainWindow(QMainWindow):
         self.runner: TaskRunner = runner if runner is not None else ThreadRunner(self)
         self.opener = opener
         self.url_opener = url_opener
+        self.open_async = (
+            open_async
+            if open_async is not None
+            else opener is open_in_file_manager and sys.platform == "win32"
+        )
+        self._opening = False
+        self._open_relay = _OpenRelay(self)
+        self._open_relay.done.connect(self._open_done)
+        self._busy_note = False
+        """A "please wait" message box is open (a second one is never stacked)."""
         self.closing = False
         """Set once the user asked to close: queued results no longer change the UI."""
         self.status = backend.clean_status()
@@ -1487,7 +1522,7 @@ class MainWindow(QMainWindow):
         if isinstance(app, QApplication):
             wd.apply_theme(app, name)
         if self.stack.currentWidget() is self.results:
-            self.results.refresh()
+            self.results.refresh(detail=True)  # button icons carry colours
 
     # -- hooks tests replace ---------------------------------------------------------------
 
@@ -1517,10 +1552,35 @@ class MainWindow(QMainWindow):
         return dialog.exec() == QDialog.DialogCode.Accepted
 
     def open_path(self, path: str) -> None:
-        try:
-            self.opener(path)
-        except OSError as exc:
-            self.notify("warning", error_text(exc, self.lang))
+        """Show ``path`` in Explorer. The shell call can block for seconds (Explorer busy,
+        a slow disk), so it never runs on the UI thread: one call at a time on its own
+        thread, and clicks while it runs are ignored (no pile of Explorer windows)."""
+        if not self.open_async:
+            try:
+                self.opener(path)
+            except OSError as exc:
+                self.notify("warning", error_text(exc, self.lang))
+            return
+        if self._opening:
+            return
+        self._opening = True
+        opener, relay = self.opener, self._open_relay
+
+        def work() -> None:
+            error: OSError | None = None
+            try:
+                opener(path)
+            except OSError as exc:
+                error = exc
+            with contextlib.suppress(RuntimeError):  # the window is gone: nothing to tell
+                relay.done.emit(error)
+
+        threading.Thread(target=work, name="stadv-open", daemon=True).start()
+
+    def _open_done(self, error: object) -> None:
+        self._opening = False
+        if isinstance(error, OSError):
+            self.notify("warning", error_text(error, self.lang))
 
     def open_document(self, name: str) -> None:
         """Open a bundled licence document (installed app) or its tag-pinned URL."""
@@ -1532,7 +1592,12 @@ class MainWindow(QMainWindow):
         """True (and a message) when another task is running."""
         if self.busy is None:
             return False
-        self.notify("info", tr(self.lang, "gui.busy"))
+        if not self._busy_note:  # rapid clicks: one message, never a stack of them
+            self._busy_note = True
+            try:
+                self.notify("info", tr(self.lang, "gui.busy"))
+            finally:
+                self._busy_note = False
         return True
 
     # -- navigation ----------------------------------------------------------------------
@@ -1554,7 +1619,7 @@ class MainWindow(QMainWindow):
         self.busy = busy
         self._sync_nav()
         if self.results.model is not None:
-            self.results._sync()
+            self.results._sync(())  # only the Move button depends on it
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
@@ -1931,7 +1996,7 @@ class MainWindow(QMainWindow):
         moved = {f"{r.item.scan_uid}:{r.item.target.finding.id}" for r in view.recycled}
         self.moved_ids |= moved
         model.mark_moved(moved)
-        self.results.refresh()
+        self.results.refresh(detail=True)
 
     # -- history and diagnostics -----------------------------------------------------------
 
@@ -2053,6 +2118,12 @@ class MainWindow(QMainWindow):
             return
         self._stop_following_scheme()
         event.accept()
+
+
+class _OpenRelay(QObject):
+    """Brings the result of :meth:`MainWindow.open_path`'s thread to the UI thread."""
+
+    done = Signal(object)
 
 
 def _tagged(progress: Progress, kind: str, index: int) -> Callable[[Any], None]:

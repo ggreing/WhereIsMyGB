@@ -50,7 +50,16 @@ from storage_advisor.trash.history import History, HistoryEntry
 from storage_advisor.trash.model import Item, ItemResult, Outcome
 from storage_advisor.trash.service import Excluded, VolumePlan
 
-__all__ = ["UID_C", "UID_D", "FakeBackend", "drive_choices", "scan_row", "space_data"]
+__all__ = [
+    "BIG_GROUPS",
+    "UID_C",
+    "UID_D",
+    "FakeBackend",
+    "big_space_data",
+    "drive_choices",
+    "scan_row",
+    "space_data",
+]
 
 UID_C = "abcdef0123456789abcdef0123456789"
 UID_D = "fedcba9876543210fedcba9876543210"
@@ -369,6 +378,119 @@ def space_data(*, age_s: int = 60, big: bool = False, single: bool = False) -> S
                 movable_bytes=sum(i.size for i in mine if i.movable),
                 preselected_bytes=sum(i.size for i in mine if i.preselected),
                 denied_dirs=3 if uid == UID_C else 0,
+                excluded_dirs=0,
+            )
+        )
+    return SpaceData(SpaceView(tuple(items), tuple(drives)))
+
+
+#: ``(group, members, grade, movable, bulk_ok)`` of :func:`big_space_data`'s grouped rows.
+BIG_GROUPS: tuple[tuple[str, int, Grade, bool, bool], ...] = (
+    ("pycache", 300, Grade.CHECK, True, False),  # picked one by one
+    ("temp", 150, Grade.SAFE, True, True),
+    ("logs", 40, Grade.SAFE, True, True),
+    ("thumbs", 10, Grade.CHECK, False, False),
+)
+
+
+def big_space_data(
+    n: int = 1000,
+    *,
+    age_s: int = 60,
+    groups: Sequence[tuple[str, int, Grade, bool, bool]] = BIG_GROUPS,
+) -> SpaceData:
+    """A realistic large view for the GUI performance tests: ``n`` items (half folders,
+    half files) over ``C:`` and ``D:``, every grade, and a few grouped rows with many
+    members (default 300, 150, 40 and 10; a whole drive's ``__pycache__`` folders are one
+    row of thousands) next to single-item rows. Pure data: nothing is read."""
+    items: list[SpaceItem] = []
+    grouped = [(g, k, grade, mov, bulk) for g, m, grade, mov, bulk in groups for k in range(m)]
+    n = max(n, len(grouped) + 500)  # always 500 single-item rows besides the groups
+    grades = (Grade.SAFE, Grade.CHECK, Grade.DANGER)
+    for k in range(n):
+        uid = UID_C if k % 5 < 3 else UID_D
+        drive = "C:" if uid == UID_C else "D:"
+        kind = "dir" if k % 2 == 0 else "file"
+        fid = 1000 + k
+        if k < len(grouped):
+            gname, member, grade, movable, bulk_ok = grouped[k]
+            uid, drive = UID_C, "C:"
+            path = f"C:\\big\\{gname}\\{member:04d}"
+            title, sub, sub_label = f"{gname} files", "dev_cache", "Development tool cache"
+            size = 4 * MB + (k * 7919) % (8 * MB)
+            group: str | None = f"{uid}:{gname}"
+        else:
+            grade = grades[k % 3]
+            movable = grade is not Grade.DANGER and k % 4 != 1
+            bulk_ok = movable and grade is Grade.SAFE
+            path = f"{drive}\\data\\{'folder' if kind == 'dir' else 'file'}-{k:04d}"
+            title = f"{'Folder' if kind == 'dir' else 'File'} {k:04d}"
+            sub, sub_label = ("app_cache", "App cache") if movable else ("unknown", "Unknown")
+            size = 64 * MB + (k * 104729) % (4 * GB)
+            group = None
+        pool = (
+            item(
+                path,
+                kind=kind,
+                fid=fid,
+                rule_ids=("app.cache",),
+                risk="safe" if bulk_ok else "review",
+                bulk_ok=bulk_ok,
+                default_selected=bulk_ok and k % 3 == 0,
+                reclaim=size,
+                alloc=size,
+                logical=size,
+                scan_uid=uid,
+            )
+            if movable
+            else None
+        )
+        items.append(
+            SpaceItem(
+                id=f"{uid}:{fid}",
+                scan_uid=uid,
+                drive=drive,
+                path=path,
+                path_key=path.casefold(),
+                target_kind=kind,
+                size=size,
+                own_size=size,
+                grade=grade,
+                source="rule" if movable else "folder",
+                risk="safe" if bulk_ok else ("review" if movable else None),
+                rule_ids=("app.cache",) if movable else (),
+                finding_id=fid if movable else None,
+                movable=movable,
+                preselected=bulk_ok and k % 3 == 0,
+                block_code=None,
+                explanation=_explain(title, f"{title} description"),
+                subcategory=sub,
+                subcategory_label=sub_label,
+                subcategory_source="rule" if movable else "none",
+                bulk_ok=bulk_ok,
+                pool_item=pool,
+                group=group,
+                group_title=title if group else None,
+            )
+        )
+    items.sort(key=lambda i: (-i.size, i.drive, i.path_key))
+    drives = []
+    for uid, root in ((UID_C, "C:\\"), (UID_D, "D:\\")):
+        mine = [i for i in items if i.scan_uid == uid]
+        by_grade = dict.fromkeys(Grade, 0)
+        for i in mine:
+            by_grade[i.grade] += i.own_size
+        drives.append(
+            DriveSpace(
+                scan=scan_row(uid, root, age_s=age_s),
+                drive=root[:2],
+                is_drive_root=True,
+                scanned_bytes=sum(i.size for i in mine) + GB,
+                by_grade=by_grade,
+                other_bytes=GB,
+                movable_bytes=sum(i.size for i in mine if i.movable),
+                preselected_bytes=sum(i.size for i in mine if i.preselected),
+                denied_dirs=0,
                 excluded_dirs=0,
             )
         )
