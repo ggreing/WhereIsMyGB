@@ -3,29 +3,29 @@ r"""What the GUI needs from the system, without Qt (DESIGN §10.5).
 :class:`Backend` is the only seam between the Qt widgets and the rest of stadv. The real
 implementation (:class:`SystemBackend`) only calls the UI-neutral services the CLI uses:
 
+* drives: ``session.drives.drive_choices`` (blocks for up to its probe timeout, so the
+  window calls it on a task thread; tests and the screenshot tool inject a fake
+  ``DriveApi``);
 * scanning: ``scan.service.run_scan`` (data-folder lock, single writer), never with
-  ``include_sync_roots``;
-* results: ``session.plan.build_execution_plan`` (the plan of ``stadv report --plan``,
-  with the ``stadv clean`` pool inside) plus the scan's findings;
-* moving: ``session.clean.clean_session`` and ``CleanSession.open_confirmed`` with the
-  checked items, which is ``stadv clean --select <handles> --execute`` planned against
-  exactly the confirmed scan and items (see below): the same scan gate,
-  identity re-checks, process and sync-root exclusions (``allow_sync_root`` is never
-  set), capacity budget, elevation refusal and audit records. Changed items are skipped
-  as under ``--yes`` (the GUI does not reconfirm them one by one);
+  ``include_sync_roots``, one drive or folder at a time;
+* results: ``session.space.load_space`` over the scans just made (holds no lock) and
+  ``session.space.load_inside`` for the drill-down;
+* moving: ``session.clean.clean_session`` and ``CleanSession.run_confirmed`` with the
+  checked items (``SpaceItem.confirmed()``): each scan is planned again under the lock
+  against exactly the confirmed scan and items, with the same scan gate, identity
+  re-checks, process and sync-root exclusions (``allow_sync_root`` is never set),
+  capacity budget, elevation refusal and audit records as ``stadv clean``. Changed items
+  are skipped as under ``--yes`` (the GUI does not reconfirm them one by one);
 * history and diagnostics: ``trash.history.load_history`` and ``doctor.checks``.
 
-Folder suggestions are computed from known folders and environment strings only. A
-candidate inside a cloud sync root (OneDrive environment variables, the OneDrive known
-folder, sync roots registered with Windows) or on a drive that is not a local fixed disk
-(``GetDriveTypeW``: a mapped network drive could hang) is dropped before anything is
-stat'ed; the remaining ones are kept when ``os.path.isdir`` says they exist. Nothing is
-listed. :func:`location_problem` applies the same string checks to a folder the user
-picks (network, device and mapped network paths are refused with their own message).
-
-Before a move, ``session.clean`` checks the executed items against the ones the user
-confirmed (full scan uid and path key of every item); a scan that is gone is refused as
-``scan_not_found`` instead of falling back to another scan.
+Folder suggestions (the "scan a folder" menu) are computed from known folders and
+environment strings only. A candidate inside a cloud sync root (OneDrive environment
+variables, the OneDrive known folder, sync roots registered with Windows) or on a drive
+that is not a local fixed disk (``GetDriveTypeW``: a mapped network drive could hang) is
+dropped before anything is stat'ed; the remaining ones are kept when ``os.path.isdir``
+says they exist. Nothing is listed. :func:`location_problem` applies the same string
+checks to a folder the user picks (network, device and mapped network paths are refused
+with their own message).
 
 Tests replace the whole backend with a fake; nothing here is imported by the CLI.
 """
@@ -34,40 +34,37 @@ from __future__ import annotations
 
 import ntpath
 import os
-import sqlite3
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from storage_advisor import __version__
 from storage_advisor.core import paths
 from storage_advisor.core.appdirs import resolve_dirs
-from storage_advisor.core.errors import StadvError
-from storage_advisor.core.models import DriveType, ProgressCallback, ScanRow, ScanStatus
+from storage_advisor.core.models import DriveType, ProgressCallback
 from storage_advisor.doctor.checks import DoctorProbes, DoctorReport, run_doctor
 from storage_advisor.platform import recycle, volume
+from storage_advisor.platform.drives import DriveApi
 from storage_advisor.platform.recycle import StorageSense
 from storage_advisor.rules import context, keys
 from storage_advisor.rules.loader import load_rules
-from storage_advisor.rules.model import Rule
 from storage_advisor.scan import router
 from storage_advisor.scan.service import PhaseCallback, ScanOutcome, run_scan
-from storage_advisor.session.clean import CleanSummary, Confirmed, clean_session, never_confirm
-from storage_advisor.session.plan import ExecutionPlan, build_execution_plan, recoverable_days
+from storage_advisor.session.clean import Confirmed, MultiSummary, clean_session
+from storage_advisor.session.drives import DriveChoice, drive_choices
+from storage_advisor.session.plan import recoverable_days
 from storage_advisor.session.scan import default_scan_root
-from storage_advisor.store import queries
-from storage_advisor.store.queries import FindingRow
-from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+from storage_advisor.session.space import Inside, SpaceView, load_inside, load_space
+from storage_advisor.store.schema import SCAN_DB_NAME
 from storage_advisor.trash.history import History, load_history
 from storage_advisor.trash.model import Item, ItemResult
 from storage_advisor.trash.service import (
     CleanRequest,
     CleanRuntime,
     Excluded,
-    Plan,
     VolumePlan,
     capacity_plan,
 )
@@ -77,9 +74,9 @@ __all__ = [
     "REPO_URL",
     "Backend",
     "CleanStatus",
-    "ExecutionReport",
-    "ResultsData",
+    "MoveReport",
     "SmokeBackend",
+    "SpaceData",
     "Suggestion",
     "SystemBackend",
     "document_location",
@@ -94,7 +91,7 @@ REPO_URL = "https://github.com/ggreing/storage-advisor"
 
 @dataclass(frozen=True, slots=True)
 class Suggestion:
-    """A folder offered on the home page."""
+    """A folder offered in the "scan a folder" menu."""
 
     key: str
     """``downloads``, ``dev``, ``repos``, ``projects`` or ``profile`` (message key suffix)."""
@@ -116,27 +113,23 @@ class CleanStatus:
 
 
 @dataclass(frozen=True, slots=True)
-class ResultsData:
-    """Everything the results page shows for one scan."""
+class SpaceData:
+    """Everything the results page shows: the space view of one or more scans."""
 
-    scan: ScanRow
-    xplan: ExecutionPlan
-    plan: Plan
-    """The ``stadv clean`` pool of the scan (no filters, no selection)."""
-    findings: list[FindingRow]
-    rules: dict[str, Rule]
-    partial: bool = False
-    """Some folders of the scan could not be listed."""
+    view: SpaceView
     warnings: tuple[str, ...] = ()
+    """Localized scan warnings (pre-flight notices, the data folder in a sync folder)."""
 
 
 @dataclass(frozen=True, slots=True)
-class ExecutionReport:
-    """What happened to a confirmed selection."""
+class MoveReport:
+    """What happened to a confirmed selection (possibly spanning several scans)."""
 
-    summary: CleanSummary
-    not_included: list[Excluded] = field(default_factory=list)
-    """Checked handles the plan could not use any more when the move started."""
+    summary: MultiSummary
+    """Everything that ran and every confirmed item that did not (``excluded``). When
+    ``error`` is set this is ``CleanSession.last_run``: the results up to the error."""
+    error: Exception | None = None
+    """Why the run stopped early (refused session, executor failure), or None."""
 
 
 class Backend(Protocol):
@@ -144,13 +137,16 @@ class Backend(Protocol):
 
     lang: str
 
+    def drives(self) -> list[DriveChoice]:
+        """The fixed drives with their texts and last scans. Blocks for up to the probe
+        timeout: call it on a task thread."""
+        ...
+
     def suggestions(self) -> list[Suggestion]: ...
 
     def check_location(self, path: str) -> str | None:
         """None when ``path`` may be scanned, else a ``gui.err.<code>`` code."""
         ...
-
-    def latest_scan(self) -> ScanRow | None: ...
 
     def clean_status(self) -> CleanStatus: ...
 
@@ -163,16 +159,21 @@ class Backend(Protocol):
         on_phase: PhaseCallback,
     ) -> ScanOutcome: ...
 
-    def load_results(self, scan_uid: str | None = None) -> ResultsData: ...
+    def load_space(self, scan_uids: Sequence[str]) -> SpaceData: ...
+
+    def inside(self, scan_uid: str, path: str, view: SpaceView | None) -> Inside | None: ...
 
     def capacity(self, items: Sequence[Item]) -> list[VolumePlan]: ...
 
     def recoverable_days(self) -> int | None: ...
 
     def execute(
-        self, items: Sequence[Item], on_result: Callable[[ItemResult], None]
-    ) -> ExecutionReport:
-        """Move the confirmed ``items`` (their handles are planned again under the lock)."""
+        self,
+        confirmed: Sequence[Confirmed],
+        on_result: Callable[[ItemResult], None],
+        on_excluded: Callable[[Excluded], None],
+    ) -> MoveReport:
+        """Move the confirmed items (each scan is planned again under the lock)."""
         ...
 
     def history(self, limit: int = 500) -> History: ...
@@ -371,11 +372,13 @@ class SystemBackend:
         runtime_factory: Callable[[], CleanRuntime] = CleanRuntime,
         storage_sense: Callable[[], StorageSense] = _storage_sense,
         probes_factory: Callable[[], DoctorProbes] = DoctorProbes,
+        drive_api: DriveApi | None = None,
     ) -> None:
         self.lang = lang
         self._runtime_factory = runtime_factory
         self._storage_sense = storage_sense
         self._probes_factory = probes_factory
+        self._drive_api = drive_api
         self._runtime: CleanRuntime | None = None
 
     @property
@@ -384,23 +387,18 @@ class SystemBackend:
             self._runtime = self._runtime_factory()
         return self._runtime
 
+    @staticmethod
+    def _db_path() -> Path:
+        return resolve_dirs().cache / SCAN_DB_NAME
+
+    def drives(self) -> list[DriveChoice]:
+        return drive_choices(self.lang, api=self._drive_api, db_path=self._db_path())
+
     def suggestions(self) -> list[Suggestion]:
         return suggest_folders()
 
     def check_location(self, path: str) -> str | None:
         return location_problem(path)
-
-    def latest_scan(self) -> ScanRow | None:
-        try:
-            conn = open_scan_db(resolve_dirs().cache / SCAN_DB_NAME, readonly=True)
-        except Exception:  # no scan.db yet, or unusable: nothing to offer
-            return None
-        try:
-            return queries.latest_scan(conn)
-        except sqlite3.Error:
-            return None
-        finally:
-            conn.close()
 
     def clean_status(self) -> CleanStatus:
         rt = self.runtime
@@ -423,39 +421,19 @@ class SystemBackend:
         # Never include_sync_roots: the GUI has no opt-in for cloud folders (ADR-0009).
         return run_scan(root, progress_cb=progress, cancel=cancel, on_phase=on_phase)
 
-    def load_results(self, scan_uid: str | None = None) -> ResultsData:
-        dirs = resolve_dirs()
-        rules = load_rules(dirs.data).by_id
-        conn = open_scan_db(dirs.cache / SCAN_DB_NAME, readonly=True)
-        try:
-            row = (
-                queries.scan_by_uid(conn, scan_uid)
-                if scan_uid is not None
-                else queries.latest_scan(conn)
-            )
-            if row is None or row.status is not ScanStatus.COMPLETED:
-                raise StadvError("no completed scan found; scan a folder first", code="no_scan")
-            rt = self.runtime
-            xplan = build_execution_plan(
-                conn,
-                scan=row,
-                rules=rules,
-                lang=self.lang,
-                processes=rt.processes,
-                volume_probe=lambda: rt.volume,
-                storage_sense=self._storage_sense,
-            )
-        finally:
-            conn.close()
-        if xplan.clean_plan is None:  # pragma: no cover - always set by the builder
-            raise StadvError("the execution plan has no pool", code="internal")
-        return ResultsData(
-            scan=xplan.scan,
-            xplan=xplan,
-            plan=xplan.clean_plan,
-            findings=list(xplan.findings),
+    def load_space(self, scan_uids: Sequence[str]) -> SpaceData:
+        rules = load_rules(resolve_dirs().data).by_id
+        view = load_space(
+            self._db_path(),
+            scan_uids,
             rules=rules,
+            lang=self.lang,
+            processes=self.runtime.processes,
         )
+        return SpaceData(view)
+
+    def inside(self, scan_uid: str, path: str, view: SpaceView | None) -> Inside | None:
+        return load_inside(self._db_path(), scan_uid, path, view=view)
 
     def capacity(self, items: Sequence[Item]) -> list[VolumePlan]:
         return capacity_plan(items, self.runtime.volume)
@@ -464,25 +442,28 @@ class SystemBackend:
         return recoverable_days(self._storage_sense)
 
     def execute(
-        self, items: Sequence[Item], on_result: Callable[[ItemResult], None]
-    ) -> ExecutionReport:
-        """``stadv clean --select <handles> --execute`` for exactly the confirmed ``items``
-        (``CleanSession.open_confirmed``; changed items are skipped).
+        self,
+        confirmed: Sequence[Confirmed],
+        on_result: Callable[[ItemResult], None],
+        on_excluded: Callable[[Excluded], None],
+    ) -> MoveReport:
+        """``stadv clean --select <handles> --execute`` for exactly the ``confirmed``
+        items, scan by scan (``CleanSession.run_confirmed``; changed items are skipped).
+
+        An exception of the run (a refused session: elevated, not Windows; the executor
+        failing to start) comes back with the results so far (``last_run``).
 
         Raises:
-            CleanRefusedError: ``scan_not_found`` when the confirmed scan is gone, or a
-                refusal of the session (elevated, scan too old or not current).
-            CleanUsageError: ``not_one_scan``, the items do not come from one scan.
-            LockBusyError: another stadv process holds the data-folder lock.
+            LockBusyError: another stadv process holds the data-folder lock (nothing ran).
         """
         with clean_session(CleanRequest(), self.runtime) as session:
-            confirmed = session.open_confirmed([Confirmed.of(i) for i in items])
-            if not confirmed.items:
-                return ExecutionReport(CleanSummary((), floor=session.floor), confirmed.excluded)
-            summary = session.execute(
-                confirmed.items, confirm_changed=never_confirm, on_result=on_result
-            )
-        return ExecutionReport(summary, confirmed.excluded)
+            try:
+                summary = session.run_confirmed(
+                    confirmed, on_result=on_result, on_excluded=on_excluded
+                )
+            except Exception as exc:
+                return MoveReport(session.last_run or MultiSummary(()), exc)
+        return MoveReport(summary)
 
     def history(self, limit: int = 500) -> History:
         return load_history(resolve_dirs().data, limit=limit)
@@ -499,11 +480,11 @@ class SystemBackend:
 
 class SmokeBackend(SystemBackend):
     """The real backend for ``stadv-gui --smoke`` (build check of the frozen exe), minus
-    the parts that look at the disk on start-up: no folder suggestions (no ``isdir`` of
-    the user's folders) and no previous scan (``scan.db`` is not opened)."""
+    the parts that look at the machine on start-up: no drive list (no drive is probed)
+    and no folder suggestions (no ``isdir`` of the user's folders). Nothing is scanned."""
+
+    def drives(self) -> list[DriveChoice]:
+        return []
 
     def suggestions(self) -> list[Suggestion]:
         return []
-
-    def latest_scan(self) -> ScanRow | None:
-        return None

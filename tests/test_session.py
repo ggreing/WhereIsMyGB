@@ -20,8 +20,10 @@ from fixtures.trash import item
 from storage_advisor.core.appdirs import HOME_ENV, resolve_dirs
 from storage_advisor.core.errors import ExitCode, LockBusyError, StadvError
 from storage_advisor.core.lock import DataDirLock
-from storage_advisor.gui.backend import SystemBackend
+from storage_advisor.core.models import ScanRow
+from storage_advisor.gui.backend import CleanStatus, SmokeBackend, SystemBackend
 from storage_advisor.gui.presenter import ResultsModel
+from storage_advisor.platform.drives import DriveApi
 from storage_advisor.platform.recycle import StorageSense
 from storage_advisor.session import clean as session_clean
 from storage_advisor.session.clean import (
@@ -37,11 +39,17 @@ from storage_advisor.session.clean import (
 )
 from storage_advisor.session.plan import recoverable_days
 from storage_advisor.trash.audit import read_records
-from storage_advisor.trash.model import ItemResult, Outcome, Reason
-from storage_advisor.trash.service import CleanRefusedError, CleanRequest, CleanUsageError
+from storage_advisor.trash.model import Item, ItemResult, Outcome, Reason
+from storage_advisor.trash.service import (
+    CleanRefusedError,
+    CleanRequest,
+    CleanUsageError,
+    Excluded,
+)
 from test_clean_cmd import MovingRecycler, _old, make_runtime, scan
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="clean is Windows-only")
+OK_STATUS = CleanStatus(platform_ok=True, elevated=False)
 
 
 @pytest.fixture
@@ -167,43 +175,67 @@ def _backend(rec: MovingRecycler, **kw: object) -> SystemBackend:
         runtime_factory=lambda: make_runtime(rec, **kw),
         storage_sense=lambda: StorageSense(True, 1),
         probes_factory=fake_probes,
+        drive_api=_one_drive_api(),
     )
 
 
+def _one_drive_api() -> DriveApi:
+    """A fake ``C:`` only (no real drive is ever listed in tests)."""
+    from storage_advisor.core.models import DriveType, FsType, Media, VolumeInfo
+
+    return DriveApi(
+        logical_drives=lambda: 1 << 2,
+        drive_type=lambda root: DriveType.FIXED,
+        volume_info=lambda root: VolumeInfo("NTFS", FsType.NTFS, 1, 4096, label="System"),
+        disk_free=lambda root: (10 * 1024**3, 100 * 1024**3),
+        dos_device=lambda drive: "\\Device\\HarddiskVolume3",
+        media=lambda root: Media.SSD,
+        system_drive=lambda: "C:",
+    )
+
+
+def _scanned(backend: SystemBackend, tree: Path) -> ResultsModel:
+    outcome = backend.scan(
+        str(tree), progress=lambda p: None, cancel=threading.Event(), on_phase=lambda p: None
+    )
+    data = backend.load_space([outcome.scan.scan_uid])
+    return ResultsModel(data, "en", backend.clean_status())
+
+
+def _confirmed(model: ResultsModel) -> list[Confirmed]:
+    return model.confirmed()
+
+
 @windows
-def test_backend_scan_results_execute_history(tree: Path, rec: MovingRecycler) -> None:
+def test_backend_drives_scan_space_execute_history(tree: Path, rec: MovingRecycler) -> None:
     backend = _backend(rec)
-    assert backend.latest_scan() is None
+    choices = backend.drives()
+    assert [c.name for c in choices] == ["System (C:)"] and choices[0].last_scan is None
     progress: list[object] = []
     phases: list[str] = []
     outcome = backend.scan(
         str(tree), progress=progress.append, cancel=threading.Event(), on_phase=phases.append
     )
     assert phases == ["judging"]
-    latest = backend.latest_scan()
-    assert latest is not None and latest.scan_uid == outcome.scan.scan_uid
-    data = backend.load_results(outcome.scan.scan_uid)
-    assert data.scan.scan_uid == outcome.scan.scan_uid
-    assert backend.load_results().scan.scan_uid == outcome.scan.scan_uid
+    data = backend.load_space([outcome.scan.scan_uid])
     model = ResultsModel(data, "en", backend.clean_status())
     assert model.can_clean and len(model.selected) == 2
+    assert all(i.movable and i.bulk_ok and i.pool_item is not None for i in model.selected_items())
     assert backend.recoverable_days() == 1
-    assert backend.capacity(model.selected_items())[0].fit_items == 2
+    assert backend.capacity(model.selected_pool())[0].fit_items == 2
+    inside = backend.inside(outcome.scan.scan_uid, str(tree), data.view)
+    assert inside is not None and {e.name for e in inside.folders} == {"a", "b"}
+    assert backend.inside(outcome.scan.scan_uid, str(tree / "nope"), None) is None
     results: list[ItemResult] = []
-    report = backend.execute(model.selected_items(), results.append)
-    assert report.summary.recycled == 2 and len(results) == 2
-    assert report.not_included == [] and report.summary.exit_code is ExitCode.OK
+    excluded: list[Excluded] = []
+    report = backend.execute(model.confirmed(), results.append, excluded.append)
+    assert report.error is None and report.summary.recycled == 2 and len(results) == 2
+    assert excluded == [] and report.summary.exit_code is ExitCode.OK
     assert not (tree / "a" / "__pycache__").exists()
     hist = backend.history()
     assert [e.outcome for e in hist.entries] == ["recycled", "recycled"]
     assert backend.storage_sense() == StorageSense(True, 1)
     assert not backend.diagnostics().failed
-
-
-def _loaded(backend: SystemBackend) -> ResultsModel:
-    latest = backend.latest_scan()
-    assert latest is not None
-    return ResultsModel(backend.load_results(latest.scan_uid), "en", backend.clean_status())
 
 
 def _age_scan(by_s: int) -> None:
@@ -225,17 +257,21 @@ def _age_scan(by_s: int) -> None:
 
 @windows
 def test_backend_execute_refusals(tree: Path, rec: MovingRecycler) -> None:
-    scan(tree)
     elevated = _backend(rec, elevated=lambda: True)
-    assert elevated.clean_status().elevated and not elevated.clean_status().can_clean
-    with pytest.raises(CleanRefusedError) as exc:
-        elevated.execute(_loaded(elevated).selected_items(), lambda r: None)
-    assert exc.value.code == "elevated" and rec.calls == []
+    model = _scanned(elevated, tree)
+    assert elevated.clean_status().elevated and not model.can_clean
+    report = elevated.execute(model.confirmed(), lambda r: None, lambda e: None)
+    assert isinstance(report.error, CleanRefusedError) and report.error.code == "elevated"
+    assert report.summary.results == () and rec.calls == []
     # changed items are skipped, never reconfirmed
-    model = _loaded(_backend(rec))
+    model = _scanned(_backend(rec), tree)
     (tree / "b" / "__pycache__" / "new.pyc").write_bytes(b"y")
-    b_item = [i for i in model.selected_items() if i.path.endswith("b\\__pycache__")]
-    report = _backend(rec).execute(b_item, lambda r: None)
+    b_item = [
+        c
+        for c, i in zip(model.confirmed(), model.selected_items(), strict=True)
+        if i.path.endswith("b\\__pycache__")
+    ]
+    report = _backend(rec).execute(b_item, lambda r: None, lambda e: None)
     assert [r.outcome for r in report.summary.results] == [Outcome.SKIPPED]
     assert rec.calls == []
 
@@ -245,29 +281,32 @@ def test_backend_refuses_a_scan_that_went_stale_after_loading(
     tree: Path, rec: MovingRecycler
 ) -> None:
     """Results loaded, then the scan passes the 24-hour limit before Move: the scan gate of
-    the rebuilt plan refuses the whole run (nothing is examined or moved)."""
-    scan(tree)
-    model = _loaded(_backend(rec))
+    the rebuilt plan refuses the scan (nothing is examined or moved)."""
+    model = _scanned(_backend(rec), tree)
     assert model.can_clean
     _age_scan(25 * 3600)
-    with pytest.raises(CleanRefusedError) as exc:
-        _backend(rec).execute(model.selected_items(), lambda r: None)
-    assert exc.value.code == "scan_too_old"
+    excluded: list[Excluded] = []
+    report = _backend(rec).execute(model.confirmed(), lambda r: None, excluded.append)
+    assert report.summary.runs[0].refused == "scan_too_old"
+    assert [e.reason for e in excluded] == [Reason.SCAN_TOO_OLD] * 2
+    assert report.summary.exit_code is ExitCode.REFUSED
     assert rec.calls == [] and (tree / "a" / "__pycache__").exists()
+    stale = ResultsModel(
+        _backend(rec).load_space([model.view.drives[0].scan.scan_uid]), "en", OK_STATUS
+    )
+    assert stale.stale and not stale.can_clean
 
 
 @windows
 def test_backend_refuses_a_replaced_scan_clearly(tree: Path, rec: MovingRecycler) -> None:
-    """The confirmed scan was replaced by a rescan: a clear "scan not found" error instead
-    of a plan built from the latest scan."""
-    scan(tree)
-    model = _loaded(_backend(rec))
-    scan(tree)  # retention drops the old scan of this root
-    with pytest.raises(StadvError) as exc:
-        _backend(rec).execute(model.selected_items(), lambda r: None)
-    assert exc.value.code == "scan_not_found" and rec.calls == []
-    with pytest.raises(StadvError, match="exactly one scan"):
-        _backend(rec).execute([], lambda r: None)
+    """The confirmed scan was replaced by a rescan: "scan not found" instead of a plan
+    built from the latest scan."""
+    model = _scanned(_backend(rec), tree)
+    _scanned(_backend(rec), tree)  # retention drops the old scan of this root
+    report = _backend(rec).execute(model.confirmed(), lambda r: None, lambda e: None)
+    assert report.summary.runs[0].refused == "scan_not_found" and rec.calls == []
+    gone = _backend(rec).load_space([model.view.drives[0].scan.scan_uid])
+    assert [n.code for n in gone.view.notices] == ["scan_not_found"] and gone.view.items == ()
 
 
 @windows
@@ -276,52 +315,42 @@ def test_backend_refuses_items_that_are_not_the_confirmed_ones(
 ) -> None:
     import dataclasses
 
-    from storage_advisor.trash.model import Reason
-
-    scan(tree)
-    model = _loaded(_backend(rec))
-    good, other = model.selected_items()
+    model = _scanned(_backend(rec), tree)
+    good, other = model.confirmed()
     # same handle, but the confirmed item had another path (key): refused, not moved
-    forged_target = dataclasses.replace(good.target, path_key=good.target.path_key + "-x")
-    forged = dataclasses.replace(good, target=forged_target)
-    report = _backend(rec).execute([forged, other], lambda r: None)
-    assert [e.reason for e in report.not_included] == [Reason.NOT_CONFIRMED]
+    forged = dataclasses.replace(good, path_key=good.path_key + "-x")
+    excluded: list[Excluded] = []
+    report = _backend(rec).execute([forged, other], lambda r: None, excluded.append)
+    assert [e.reason for e in excluded] == [Reason.NOT_CONFIRMED]
     assert [r.item.handle for r in report.summary.results] == [other.handle]
     assert report.summary.exit_code is ExitCode.PARTIAL
-    assert (Path(good.path)).exists() and len(rec.calls) == 1
-    # every item forged: nothing runs at all
-    other2 = dataclasses.replace(
-        good, target=dataclasses.replace(good.target, path_key="c:\\elsewhere")
-    )
-    report = _backend(rec).execute([other2], lambda r: None)
-    assert report.summary.results == () and report.summary.exit_code is ExitCode.PARTIAL
+    assert Path(good.path).exists() and len(rec.calls) == 1
 
 
 @windows
-def test_backend_reports_handles_the_plan_cannot_use(tree: Path, rec: MovingRecycler) -> None:
-    from storage_advisor.trash.model import Reason
-
-    scan(tree)
-    model = _loaded(_backend(rec))
-    items = model.selected_items()
-    import dataclasses
-
-    good, other = items
-    gone = dataclasses.replace(
-        good,
-        target=dataclasses.replace(
-            good.target, finding=dataclasses.replace(good.target.finding, id=999_999)
-        ),
-    )
-    report = _backend(rec).execute([gone, other], lambda r: None)
-    assert [(e.handle, e.reason) for e in report.not_included] == [
-        (gone.handle, Reason.FINDING_NOT_FOUND)
-    ]
-    assert report.summary.recycled == 1 and report.summary.exit_code is ExitCode.PARTIAL
+def test_backend_lock_busy_is_raised(tree: Path, rec: MovingRecycler) -> None:
+    model = _scanned(_backend(rec), tree)
+    with DataDirLock(resolve_dirs().data), pytest.raises(LockBusyError):
+        _backend(rec).execute(model.confirmed(), lambda r: None, lambda e: None)
 
 
 @windows
-def test_backend_status_and_missing_scan(home: Path, rec: MovingRecycler) -> None:
+def test_backend_reports_last_run_when_the_executor_fails(
+    tree: Path, rec: MovingRecycler, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _scanned(_backend(rec), tree)
+
+    def broken(*_a: object, **_k: object) -> object:
+        raise StadvError("the executor cannot start", code="executor_unavailable")
+
+    monkeypatch.setattr(session_clean, "execute", broken)
+    excluded: list[Excluded] = []
+    report = _backend(rec).execute(model.confirmed(), lambda r: None, excluded.append)
+    assert isinstance(report.error, StadvError) and report.error.code == "executor_unavailable"
+    assert report.summary.runs and report.summary.results == () and rec.calls == []
+
+
+def test_backend_status_and_empty_data(home: Path, rec: MovingRecycler) -> None:
     darwin = _backend(rec, platform="darwin")
     assert darwin.clean_status() == type(darwin.clean_status())(False, False)
 
@@ -329,10 +358,6 @@ def test_backend_status_and_missing_scan(home: Path, rec: MovingRecycler) -> Non
         raise OSError("token")
 
     assert _backend(rec, elevated=boom).clean_status().elevated
-    with pytest.raises(StadvError):
-        _backend(rec).load_results()
-    with pytest.raises(StadvError):
-        _backend(rec).load_results("ffffffffffffffffffffffffffffffff")
 
     def unreadable() -> StorageSense:
         raise OSError("registry")
@@ -342,6 +367,8 @@ def test_backend_status_and_missing_scan(home: Path, rec: MovingRecycler) -> Non
     )
     assert backend.storage_sense() is None and backend.recoverable_days() is None
     assert backend.history().entries == []
+    smoke = SmokeBackend("en")
+    assert smoke.drives() == [] and smoke.suggestions() == []
 
 
 def test_backend_suggestions_and_sync_check(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,11 +393,43 @@ def test_cli_never_imports_qt() -> None:
         "import storage_advisor.gui.app\n"
         "import storage_advisor.gui.backend\n"
         "import storage_advisor.gui.presenter\n"
+        "import storage_advisor.gui.theme\n"
+        "import storage_advisor.gui.icons\n"
         "bad = [m for m in sys.modules if m.split('.')[0] in ('PySide6', 'shiboken6')]\n"
         "raise SystemExit(1 if bad else 0)\n"
     )
     result = subprocess.run([sys.executable, "-c", code], capture_output=True, check=False)  # noqa: S603
     assert result.returncode == 0, result.stderr
+
+
+class _Pool:
+    def __init__(self, items: list[Item]) -> None:
+        self._items = items
+
+    def selected_items(self) -> list[Item]:
+        return self._items
+
+
+def _latest() -> ScanRow | None:
+    from storage_advisor.store import queries
+    from storage_advisor.store.schema import SCAN_DB_NAME, open_scan_db
+
+    db = resolve_dirs().cache / SCAN_DB_NAME
+    if not db.exists():
+        return None
+    conn = open_scan_db(db, readonly=True)
+    try:
+        return queries.latest_scan(conn)
+    finally:
+        conn.close()
+
+
+def _loaded(backend: SystemBackend) -> _Pool:
+    """The pre-selected pool items of the latest scan, through the space view."""
+    latest = _latest()
+    assert latest is not None
+    model = ResultsModel(backend.load_space([latest.scan_uid]), "en", OK_STATUS)
+    return _Pool(model.selected_pool())
 
 
 def test_gui_main_without_pyside6(
@@ -521,7 +580,7 @@ def test_run_scan_honours_a_cancel_during_judging(
     with pytest.raises(StadvError) as exc:
         service.run_scan(tree, cancel=cancel)
     assert exc.value.code == "cancelled"
-    assert _backend(rec).latest_scan() is None
+    assert _latest() is None
 
 
 # --- confirmed items (session.clean.CleanSession.open_confirmed) ------------------------------

@@ -5,9 +5,11 @@ point call. PySide6 is imported only inside the functions here, so this module c
 imported (by ``stadv gui``) without the ``gui`` extra; :func:`main` then explains how to
 install it instead of failing with a traceback.
 
-The application uses the Fusion style, which follows the Windows light/dark setting
-(Qt 6.5+); high-DPI scaling is Qt 6's default (no rounding of fractional factors). The
-window icon is ``storage-advisor.ico`` next to this module (drawn by
+The application uses the Fusion style with the style sheet and palette of
+``gui.theme`` (light or dark, following the Windows setting live, see
+``MainWindow.apply_theme``) and the font stack "Segoe UI Variable Text", "Segoe UI",
+"Malgun Gothic". High-DPI scaling is Qt 6's default (no rounding of fractional factors).
+The window icon is ``storage-advisor.ico`` next to this module (drawn by
 ``packaging/icon/make_icon.py``; the same file is the exe and installer icon).
 
 While items are being moved, :func:`session_end_filter` (a native event filter on the
@@ -160,10 +162,12 @@ def _drawn_icon() -> QIcon:
 
 
 def create_app(argv: Sequence[str] | None = None) -> QApplication:
-    """The ``QApplication`` (created once) with style, name and icon set."""
+    """The ``QApplication`` (created once) with style, font, name and icon set."""
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtGui import QFont, QGuiApplication
     from PySide6.QtWidgets import QApplication
+
+    from storage_advisor.gui.theme import FONT_FAMILIES, points
 
     existing = QApplication.instance()
     if isinstance(existing, QApplication):
@@ -177,6 +181,10 @@ def create_app(argv: Sequence[str] | None = None) -> QApplication:
     app.setApplicationDisplayName("Storage Advisor")
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
+    font = QFont()
+    font.setFamilies(list(FONT_FAMILIES))
+    font.setPointSizeF(points(14))
+    app.setFont(font)
     app.setWindowIcon(app_icon())
     return app
 

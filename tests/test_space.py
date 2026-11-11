@@ -200,8 +200,18 @@ def test_movable_and_preselected_follow_the_plan(db: Path, view: SpaceView) -> N
             mine = [i for i in view.items if i.scan_uid == drive.scan.scan_uid]
             assert {i.finding_id for i in mine if i.movable} == pool
             assert {i.finding_id for i in mine if i.preselected} == set(plan.initial)
+            # bulk_ok and the pool item are the plan's own (GUI bulk selection, sizes)
+            choices = {p.choice.finding_id: p for g in plan.groups for p in g.items}
+            for i in mine:
+                if i.movable:
+                    pooled = choices[i.finding_id]  # type: ignore[index]
+                    assert i.bulk_ok is pooled.choice.bulk_ok
+                    assert i.pool_item is not None and i.pool_item.handle == pooled.item.handle
+                else:
+                    assert not i.bulk_ok and i.pool_item is None
     finally:
         conn.close()
+    assert nm.bulk_ok and not big.bulk_ok  # likely safe vs. review: never bulk
 
 
 def test_drive_root_children_are_not_movable(view: SpaceView) -> None:

@@ -1,13 +1,14 @@
 """Qt smoke tests of the GUI with ``QT_QPA_PLATFORM=offscreen`` (DESIGN §10.5).
 
-The window runs over ``fixtures.gui.FakeBackend``: no scan, no Recycle Bin, no registry.
-Tasks run inline (``InlineRunner``) except in the few tests of the real ``QThread``
-runner (delivery, ``wait``, closing, ``finish_tasks``). Modal dialogs are replaced
-through the window's ``notify`` / ``ask_confirm`` hooks, so nothing ever blocks. The end
-of the session is tested by calling the native event filter with real ``MSG`` layouts
-(and one message posted to this thread's own queue), with a recording ``ShutdownBlock``
-and ``MoveMutex`` (no block reason or mutex is created). Skipped where PySide6 (or its Qt
-libraries) cannot be imported.
+The window runs over ``fixtures.gui.FakeBackend``: no drive is listed, nothing is scanned,
+no Recycle Bin, no registry. Tasks run inline (``InlineRunner``) except in the few tests
+of the real ``QThread`` runner (delivery, ``wait``, closing, ``finish_tasks``). Modal
+dialogs are replaced through the window's ``notify`` / ``ask_confirm`` hooks, so nothing
+ever blocks. The end of the session is tested by calling the native event filter with
+real ``MSG`` layouts (and one message posted to this thread's own queue), with a recording
+``ShutdownBlock`` and ``MoveMutex`` (no block reason or mutex is created). Every page is
+also painted (``grab``) in both themes. Skipped where PySide6 (or its Qt libraries)
+cannot be imported.
 """
 
 from __future__ import annotations
@@ -29,15 +30,24 @@ from PySide6.QtCore import (  # noqa: E402
     QAbstractNativeEventFilter,
     QByteArray,
     QCoreApplication,
+    QPoint,
     Qt,
 )
-from PySide6.QtWidgets import QApplication, QDialogButtonBox  # noqa: E402
+from PySide6.QtGui import QFontMetrics, QGuiApplication  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
-from fixtures.gui import UID, FakeBackend, results_data  # noqa: E402
+from fixtures.gui import UID_C, UID_D, FakeBackend, drive_choices, space_data  # noqa: E402
 from storage_advisor.core.errors import LockBusyError, StadvError  # noqa: E402
 from storage_advisor.gui import app as gui_app  # noqa: E402
-from storage_advisor.gui.backend import CleanStatus  # noqa: E402
-from storage_advisor.gui.presenter import ConfirmContent  # noqa: E402
+from storage_advisor.gui import theme  # noqa: E402
+from storage_advisor.gui import widgets as wd  # noqa: E402
+from storage_advisor.gui.backend import CleanStatus, Suggestion  # noqa: E402
+from storage_advisor.gui.presenter import (  # noqa: E402
+    ConfirmContent,
+    folder_target,
+    scan_targets,
+)
 from storage_advisor.gui.shutdown import (  # noqa: E402
     MOVE_MUTEX_NAME,
     MoveMutex,
@@ -45,7 +55,8 @@ from storage_advisor.gui.shutdown import (  # noqa: E402
 )
 from storage_advisor.gui.tasks import InlineRunner, ThreadRunner  # noqa: E402
 from storage_advisor.gui.window import ConfirmDialog, MainWindow, error_text  # noqa: E402
-from storage_advisor.trash.service import CleanRefusedError  # noqa: E402
+from storage_advisor.trash.model import ItemResult, Outcome, Reason  # noqa: E402
+from storage_advisor.trash.service import CleanRefusedError, Excluded  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -64,7 +75,13 @@ def win(qapp: QApplication) -> Iterator[MainWindow]:
 
 
 def make_window(backend: FakeBackend, **kw: Any) -> MainWindow:
-    w = MainWindow(backend, runner=InlineRunner(), opener=kw.pop("opener", lambda p: None))
+    w = MainWindow(
+        backend,
+        runner=InlineRunner(),
+        opener=kw.pop("opener", lambda p: None),
+        theme=kw.pop("theme", "light"),
+        **kw,
+    )
     w.messages = []  # type: ignore[attr-defined]
     w.notify = lambda level, text: w.messages.append((level, text))  # type: ignore[attr-defined,method-assign]
     return w
@@ -78,163 +95,521 @@ def pump(cond: Callable[[], bool], timeout: float = 10.0) -> bool:
     return cond()
 
 
+def settle(w: MainWindow) -> None:
+    """Wait for the start-up drive list of a window with the real ``ThreadRunner``."""
+    assert pump(lambda: w.busy is None and not w.runner.busy)
+
+
+def labels(widget: Any) -> list[str]:
+    return [label.text() for label in widget.findChildren(QLabel)]
+
+
+def results_window(backend: FakeBackend | None = None, **kw: Any) -> MainWindow:
+    w = make_window(backend or FakeBackend(), **kw)
+    w.show_results(w.backend.load_space([UID_C, UID_D]))  # type: ignore[attr-defined]
+    return w
+
+
+# --- shell and drives page ---------------------------------------------------------------------
+
+
 def test_window_basics(win: MainWindow, qapp: QApplication) -> None:
     assert win.windowTitle() == "Storage Advisor"
-    assert win.stack.currentWidget() is win.home
-    labels = [b.text() for b in win.home.suggestion_buttons]
-    assert labels[0].startswith("Downloads\n") and "C:\\dev" in labels[1]
-    assert not win.home.last.isVisible()
-    assert qapp.style().name().casefold() == "fusion"
+    assert win.stack.currentWidget() is win.drives
+    assert list(win.nav.buttons) == ["drives", "results", "history", "about"]
+    assert win.nav.buttons["drives"].isChecked()
+    assert not win.nav.buttons["results"].isEnabled()  # no results yet
+    page = win.drives
+    assert list(page.cards) == ["C:\\", "D:\\", "E:\\", "Z:\\"]
+    assert page.cards["C:\\"].checked and not page.cards["D:\\"].checked
+    assert page.start_button.text() == "Scan 1 drive" and page.start_button.isEnabled()
+    assert not page.last_button.isVisible()
+    # Fusion, wrapped by Qt's style-sheet style once the theme's style sheet is set
+    assert qapp.style().metaObject().className() in ("QFusionStyle", "QStyleSheetStyle")
+    assert qapp.style().name().casefold() in ("fusion", "")
     assert not qapp.windowIcon().isNull()
+    assert "Malgun Gothic" in qapp.font().families()
+    assert "OneDrive" in page.hint.text()
 
 
-def test_results_default_checks_are_safe_only(win: MainWindow) -> None:
-    win.show_results(results_data())
-    page = win.results
-    assert win.stack.currentWidget() is page
-    checked = Qt.CheckState.Checked
-    states = {fid: page.tree_item(fid).checkState(0) for fid in (1, 2, 3, 4, 5)}  # type: ignore[union-attr]
-    assert {f for f, s in states.items() if s == checked} == {1, 2}
-    # rows that are not in the pool have no check box at all
-    for item, row in page.all_rows():
-        flagged = bool(item.flags() & Qt.ItemFlag.ItemIsUserCheckable)
-        assert flagged is row.checkable
-        if not row.checkable:
-            assert page.tree_item(row.finding_id or -1) is None
-    assert page.group_item("g3") is None  # REVIEW-only group: no group check box
-    assert page.selection.text() == "Selected: 2 items, about 2.0 KB freed"
+def test_drive_cards_toggle_and_disabled_cards(win: MainWindow) -> None:
+    page = win.drives
+    d, e = page.cards["D:\\"], page.cards["E:\\"]
+    QTest.mouseClick(d, Qt.MouseButton.LeftButton)
+    assert d.checked and page.start_button.text() == "Scan 2 drives"
+    e.set_checked(True)
+    QTest.mouseClick(e, Qt.MouseButton.LeftButton)
+    assert not e.checked  # exFAT: shown with its reason, never checkable
+    assert e.focusPolicy() == Qt.FocusPolicy.NoFocus and "exFAT" in e.toolTip()
+    d.setFocus()
+    QTest.keyClick(d, Qt.Key.Key_Space)
+    assert not d.checked
+    page.cards["C:\\"].set_checked(False)
+    assert not page.start_button.isEnabled()
+    assert page.start_button.text() == "Choose a drive to scan"
+    assert "free" in page.cards["C:\\"].accessibleName()
+
+
+def test_drives_are_read_on_a_task_and_errors_are_shown(qapp: QApplication) -> None:
+    backend = FakeBackend(fail_drives=OSError(5, "Access is denied"))
+    w = make_window(backend)
+    assert backend.calls == ["drives"]
+    assert "Access is denied" in w.drives.status.text() and w.drives.cards == {}
+    backend.fail_drives = None
+    backend.choices = []
+    w.refresh_drives()
+    assert "Scan a folder instead" in w.drives.status.text()
+    w.close()
+
+
+def test_a_whole_run_scans_drive_after_drive(win: MainWindow) -> None:
+    backend: FakeBackend = win.backend  # type: ignore[assignment]
+    win.drives.cards["D:\\"].set_checked(True)
+    win.drives.start_button.click()
+    assert backend.scans == ["C:\\", "D:\\"]
+    assert backend.loaded == [[UID_C, UID_D]]
+    assert win.stack.currentWidget() is win.results
+    assert win.nav.buttons["results"].isEnabled() and win.nav.buttons["results"].isChecked()
+    view = win.scan_view
+    assert view is not None and [s.value for s in view.states] == ["done", "done"]
+
+
+def test_failed_drive_keeps_the_scan_page_with_the_reason(qapp: QApplication) -> None:
+    backend = FakeBackend(fail_scan={"D:\\": LockBusyError("busy", code="lock_busy")})
+    w = make_window(backend)
+    w.drives.cards["D:\\"].set_checked(True)
+    w.start_drive_scan()
+    assert w.stack.currentWidget() is w.scanning
+    page = w.scanning
+    assert page.title.text() == "Some places could not be scanned"
+    assert "Another Storage Advisor" in page.cards[1].error.text()
+    assert page.results_button.isVisibleTo(page) and page.back_button.isVisibleTo(page)
+    assert not page.cancel.isVisibleTo(page)
+    page.results_button.click()
+    assert w.stack.currentWidget() is w.results
+    page.back_button.click()
+    assert w.stack.currentWidget() is w.drives
+    # every drive failing: no results to show
+    backend.fail_scan["C:\\"] = OSError(28, "There is not enough space on the disk")
+    w.start_drive_scan(["C:\\", "D:\\"])
+    assert not w.scanning.results_button.isVisibleTo(w.scanning)
+    assert "not enough space" in w.scanning.cards[0].error.text()
+    w.close()
+
+
+def test_cancelled_scan_returns_to_the_drives(qapp: QApplication) -> None:
+    backend = FakeBackend(fail_scan={"C:\\": StadvError("stopped", code="cancelled")})
+    w = make_window(backend)
+    w.drives.cards["D:\\"].set_checked(True)
+    w.start_drive_scan()
+    assert w.stack.currentWidget() is w.drives and backend.scans == ["C:\\"]  # D: not started
+    assert w.messages[-1] == (  # type: ignore[attr-defined]
+        "info",
+        "The scan was cancelled. The drive that was being scanned was not saved.",
+    )
+
+
+def test_scan_error_after_cancel_is_still_an_error(qapp: QApplication) -> None:
+    @dataclasses.dataclass
+    class CancelThenFail(FakeBackend):
+        error: BaseException = dataclasses.field(
+            default_factory=lambda: OSError(28, "There is not enough space on the disk")
+        )
+
+        def scan(self, root: str, **kw: Any) -> Any:
+            kw["cancel"].set()  # the user pressed Cancel...
+            raise self.error  # ...but the scan ended with a real error
+
+    w = make_window(CancelThenFail())
+    w.start_drive_scan(["C:\\"])
+    assert w.stack.currentWidget() is w.scanning
+    assert "not enough space" in w.scanning.cards[0].error.text()
+    w.backend.error = StadvError("stopped", code="cancelled")  # type: ignore[attr-defined]
+    w.start_drive_scan(["C:\\"])
+    assert w.messages[-1][0] == "info"  # type: ignore[attr-defined]
+    w.close()
+
+
+def test_load_failure_after_the_scans_is_an_error(qapp: QApplication) -> None:
+    class Broken(FakeBackend):
+        def load_space(self, scan_uids: Any) -> Any:
+            raise StadvError("no scan", code="no_scan")
+
+    w = make_window(Broken())
+    w.start_drive_scan(["C:\\"])
+    assert w.stack.currentWidget() is w.drives
+    assert w.messages[-1] == (
+        "error",
+        "The scan could not run: There is no scan yet. Scan a drive first.",
+    )  # type: ignore[attr-defined]
+    w.close()
+
+
+def test_scan_page_progress_and_cancel(win: MainWindow) -> None:
+    from storage_advisor.core.models import ScanProgress
+    from storage_advisor.gui.presenter import ScanRunView, scan_targets
+
+    view = ScanRunView("en", scan_targets(win.drives.models[:2]))
+    win.scan_view = view
+    win.scanning.start(view)
+    win._scan_progress(("begin", 0))
+    win._scan_progress(("progress", 0, ScanProgress(2, 3, 0, 4096, 0, 1.0, current="C:\\x")))
+    card = win.scanning.cards[0]
+    assert card.values[0].text() == "2" and card.values[2].text() == "4.0 KB"
+    assert card.current.text() == "C:\\x" and card.state.text() == "Scanning"
+    assert win.scanning.cards[1].state.text() == "Next, after C:"
+    win._scan_progress(("phase", 0, "judging"))
+    assert card.state.text() == "Grading" and card.bar.state == "running"
+    win._scan_progress(("failed", 1, "plain text"))
+    assert win.scanning.cards[1].error.text() == "plain text"
+    win._scan_progress("not a tuple")
+    win._cancel = threading.Event()
+    win.cancel_scan()
+    assert win._cancel.is_set() and not win.scanning.cancel.isEnabled()
+    assert win.scanning.cancel.text() == "Cancelling..."
+    card.bar._tick()
+    assert card.bar.offset > 0
+
+
+def test_folder_scan_keeps_the_location_checks(win: MainWindow) -> None:
+    backend: FakeBackend = win.backend  # type: ignore[assignment]
+    backend.problems["C:\\Users\\me\\OneDrive"] = "sync_root"
+    backend.problems["\\\\server\\share"] = "remote"
+    win.scan_folder("C:\\Users\\me\\OneDrive")
+    assert backend.scans == [] and win.messages[-1][0] == "warning"  # type: ignore[attr-defined]
+    assert "sync folder" in win.messages[-1][1]  # type: ignore[attr-defined]
+    win.scan_folder("\\\\server\\share")
+    assert backend.scans == []
+    assert win.messages[-1][1] == "Network and mapped drives are never scanned."  # type: ignore[attr-defined]
+    win.drives._fill_menu()
+    paths = [p for _label, p in win.drives.menu_actions]
+    assert paths == ["C:\\Users\\me\\Downloads", "C:\\dev"]
+    actions = win.drives.folder_menu.actions()
+    assert actions[-1].text() == "Choose a folder..."
+    actions[1].trigger()  # C:\dev
+    assert backend.scans == ["C:\\dev"]
+    assert win.scan_view is not None and win.scan_view.title() == "Scanning the folder"
+    assert win.stack.currentWidget() is win.results
+
+
+def test_last_results_open_the_drives_current_scans(qapp: QApplication) -> None:
+    backend = FakeBackend(choices=drive_choices(last=True))
+    w = make_window(backend)
+    assert w.drives.last_button.isVisibleTo(w.drives)
+    w.drives.last_button.click()
+    assert backend.loaded == [[UID_C]] and w.stack.currentWidget() is w.results
+    w.drives.cards["C:\\"].set_checked(False)
+    assert w.drives.last_scans() == [UID_C]  # none selected: every drive with a scan
+
+    class Broken(FakeBackend):
+        def load_space(self, scan_uids: Any) -> Any:
+            raise StadvError("gone", code="scan_not_found")
+
+    b = make_window(Broken(choices=drive_choices(last=True)))
+    b.open_last_results()
+    assert "no longer exists" in b.messages[-1][1]  # type: ignore[attr-defined]
+    w.close()
+    b.close()
+
+
+# --- results page -------------------------------------------------------------------------------
+
+
+def test_results_page_defaults(qapp: QApplication) -> None:
+    w = results_window()
+    page = w.results
+    assert page.title.text() == "Found 10 items that use a lot of space"
+    assert page.list_model.rowCount() == 10
+    assert page.selection.text() == "3 selected" and page.freed.text() == "about 1.6 GB to free"
     assert page.move_button.isEnabled()
-    assert page.summary.text().startswith("4.9 KB can be cleaned")
-    assert (
-        page.commands.rowCount() == 1 and page.commands.item(0, 0).text() == "docker system prune"
-    )  # type: ignore[union-attr]
+    assert [b.text() for b in page.chip_buttons.values()] == [
+        "All drives",
+        "C: · 14.6 GB free",
+        "D: · 212.0 GB free",
+    ]
+    assert [b.view.label for b in page.bins if b.view] == ["Safe", "Needs a look", "Don't touch"]
+    assert any("could not be read" in t for t in labels(page))
+    first = page.current_key()
+    assert first is not None and page.detail.view is not None
+    assert page.detail.view.title == "Cyberpunk 2077"
+    w.close()
 
 
-def test_clicks_follow_the_model(win: MainWindow) -> None:
-    win.show_results(results_data())
-    page = win.results
-    review = page.tree_item(4)
-    assert review is not None
-    review.setCheckState(0, Qt.CheckState.Checked)  # explicit click on a REVIEW item
-    assert win.results_model is not None and win.results_model.is_checked(4)
-    group = page.group_item("g2")
-    assert group is not None and group.checkState(0) == Qt.CheckState.PartiallyChecked
-    group.setCheckState(0, Qt.CheckState.Checked)  # adds the bulk item (3) only
-    assert win.results_model.selected == frozenset({1, 2, 3, 4})
-    assert group.checkState(0) == Qt.CheckState.Checked
-    group.setCheckState(0, Qt.CheckState.Unchecked)  # all bulk checked: clears the group
-    assert win.results_model.selected == frozenset({1, 2})
+def test_list_clicks_follow_the_model(qapp: QApplication) -> None:
+    w = results_window()
+    page = w.results
+    model = w.results_model
+    assert model is not None
+    rows = page.list_model.rows
+    venv = next(n for n, r in enumerate(rows) if r.title.startswith("Python virtual"))
+    w.show()
+    QCoreApplication.processEvents()
+    rect = page.list.visualRect(page.list_model.index(venv))
+    box = wd.RowDelegate.box_rect(rect).center().toPoint()
+    QTest.mouseClick(page.list.viewport(), Qt.MouseButton.LeftButton, pos=box)
+    assert model.is_checked(f"{UID_C}:5")  # a CHECK item: its own click
+    assert page.selection.text() == "4 selected"
+    rect = page.list.visualRect(page.list_model.index(venv))  # the click may have scrolled
+    QTest.mouseClick(
+        page.list.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=QPoint(rect.center().x(), rect.center().y()),
+    )
+    assert model.is_checked(f"{UID_C}:5")  # a click elsewhere only selects the row
+    assert page.current_key() == rows[venv].key
+    QTest.keyClick(page.list, Qt.Key.Key_Space)
+    assert not model.is_checked(f"{UID_C}:5")
+    game = next(r.key for r in rows if r.title == "Cyberpunk 2077")
+    page.toggle_row(game)
+    assert model.row_state(game) == "locked" and page.selection.text() == "3 selected"
     page.clear_button.click()
     assert not page.move_button.isEnabled()
+    page.safe_button.click()
+    assert page.selection.text() == "4 selected"
     page.defaults.click()
-    assert win.results_model.selected == frozenset({1, 2})
+    assert model.selected == model.initial
+    w.close()
 
 
-def test_elevated_banner_disables_the_move_button(qapp: QApplication) -> None:
-    w = make_window(FakeBackend(status=CleanStatus(True, True)))
-    w.show_results(results_data())
+def test_bins_and_chips_filter_the_list(qapp: QApplication) -> None:
+    w = results_window()
+    page = w.results
+    page.bins[0].click()  # Safe
+    assert {r.grade.value for r in page.list_model.rows} == {"safe"}
+    assert page.bins[0].isChecked() and page.bins[1].dimmed
+    assert page.list_label.text() == "Safe · 3 items"
+    page.bins[0].click()
+    assert page.list_model.rowCount() == 10
+    page.chip_buttons["D:"].click()
+    assert {r.drive for r in page.list_model.rows} == {"D:"}
+    assert page.chip_buttons["D:"].isChecked() and not page.chip_buttons[""].isChecked()
+    page.bins[0].click()
+    assert page.list_model.rowCount() == 0 and page.empty.isVisibleTo(page)
+    w.close()
+
+
+def test_detail_pane_actions(qapp: QApplication) -> None:
+    opened: list[str] = []
+    backend = FakeBackend()
+    w = results_window(backend, opener=opened.append)
+    page = w.results
+    assert page.detail.open_button is not None
+    page.detail.open_button.click()
+    assert opened == ["D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077"]
+    assert page.detail.inside_button is not None
+    page.detail.inside_button.click()
+    assert backend.inside_of == [(UID_D, opened[0])]
+    texts = labels(page.detail)
+    assert any(t.startswith("Inside D:\\SteamLibrary") for t in texts) and "3.0 GB" in texts
+    w.inside_down(opened[0] + "\\cache")
+    assert backend.inside_of[-1][1].endswith("\\cache") and len(w.inside_stack) == 2
+    w.inside_up()
+    assert len(w.inside_stack) == 1
+    w.inside_down(opened[0] + "\\gone")
+    assert any("no longer in the scan" in t for t in labels(page.detail))
+    assert page.select_key(
+        next(r.key for r in page.list_model.rows if r.title == "Hibernation file")
+    )
+    assert page.detail.open_button is None and page.detail.inside_button is None
+    page.copy_command("powercfg /h off")
+    assert QApplication.clipboard().text() == "powercfg /h off"
+    assert page.detail.copied is not None and page.detail.copied.text().startswith("Copied")
+    assert page.detail.details_frame is not None and not page.detail.details_frame.isVisibleTo(page)
+    assert not page.select_key("nope")
+    w.close()
+
+
+def test_group_members_are_checked_one_by_one(qapp: QApplication) -> None:
+    w = results_window()
+    page = w.results
+    model = w.results_model
+    assert model is not None
+    tox = next(r.key for r in page.list_model.rows if r.title == "Tox environments")
+    page.select_key(tox)
+    boxes = page.detail.member_boxes
+    assert len(boxes) == 2 and not any(b.isChecked() for b in boxes.values())
+    page.toggle_row(tox)  # no bulk add of CHECK items
+    assert not any(model.is_checked(i) for i in boxes)
+    first = next(iter(boxes))
+    boxes[first].setChecked(True)
+    assert model.is_checked(first) and model.row_state(tox) == "some"
+    page.toggle_row(tox)  # clears the row and the member check boxes
+    assert not boxes[first].isChecked()
+    w.close()
+
+
+def test_elevated_and_stale_results_disable_the_move(qapp: QApplication) -> None:
+    w = results_window(FakeBackend(status=CleanStatus(True, True)))
     assert not w.results.move_button.isEnabled()
-    texts = [
-        w.results.banners.itemAt(i).widget().findChild(QtWidgets.QLabel).text()  # type: ignore[union-attr]
-        for i in range(w.results.banners.count())
-    ]
-    assert any("administrator" in t for t in texts)
+    assert any("administrator" in t for t in labels(w.results))
     asked: list[ConfirmContent] = []
     w.ask_confirm = lambda c: asked.append(c) or True  # type: ignore[method-assign]
     w.request_move()
     assert asked == [] and w.backend.executed == []  # type: ignore[attr-defined]
-    home_texts = [w.home.banners.itemAt(i).widget() for i in range(w.home.banners.count())]
-    assert home_texts  # the home page shows the banner too
+    w.show_drives()
+    assert any("administrator" in t for t in labels(w.drives))  # the home page has it too
     w.close()
+    stale = make_window(FakeBackend(data=space_data(age_s=30 * 3600)))
+    stale.show_results(stale.backend.data)  # type: ignore[attr-defined]
+    assert not stale.results.move_button.isEnabled()
+    assert any("30 hours old" in t for t in labels(stale.results))
+    stale.close()
 
 
-def test_stale_scan_disables_the_move_button(win: MainWindow) -> None:
-    win.show_results(results_data(stale=True))
-    assert not win.results.move_button.isEnabled()
+def test_nav_follows_the_busy_state_and_the_width(win: MainWindow) -> None:
+    win.busy = "scan"
+    win._sync_nav()
+    assert not any(b.isEnabled() for b in win.nav.buttons.values())
+    win.show_history()
+    win.show_about()
+    win.show_drives()
+    win.show_results_page()
+    assert win.stack.currentWidget() is win.drives
+    win.busy = None
+    win._sync_nav()
+    win.resize(950, 700)
+    win.show()
+    QCoreApplication.processEvents()
+    assert win.nav.compact and win.nav.width() == wd.NavRail.NARROW
+    assert not win.nav.trust.isVisibleTo(win.nav) and win.nav.buttons["drives"].toolTip()
+    win.resize(1300, 820)
+    QCoreApplication.processEvents()
+    assert not win.nav.compact and win.nav.width() == wd.NavRail.WIDE
+
+
+# --- confirmation and moving ----------------------------------------------------------------------
 
 
 def test_confirm_dialog_content_and_default_cancel(qapp: QApplication) -> None:
-    w = make_window(FakeBackend())
-    w.show_results(results_data())
-    assert w.results_model is not None
-    content = w.results_model.confirm(w.backend.capacity(w.results_model.selected_items()), 1)
+    w = results_window()
+    model = w.results_model
+    assert model is not None
+    content = model.confirm(w.backend.capacity(model.selected_pool()), 1)
     dlg = ConfirmDialog(content, w)
-    assert dlg.windowTitle() == "Move to the Recycle Bin?"
+    assert dlg.windowTitle() == "Move to the Recycle Bin"
+    assert dlg.title.text() == "Move 3 items to the Recycle Bin?"
     assert dlg.cancel_button.isDefault() and not dlg.move_button.isDefault()
-    texts = [label.text() for label in dlg.note_labels]
-    assert any("restore them from the Recycle Bin" in t for t in texts)
+    texts = [label.text() for label in dlg.fact_labels]
+    assert any("restore them any time" in t for t in texts)
     assert any("after 1 day(s)" in t for t in texts)
+    assert [v.text() for v in dlg.size_values] == ["1.6 GB", "1.6 GB"]
     assert dlg.acknowledge is None and dlg.move_button.isEnabled()
+    assert all(lb.textFormat() == Qt.TextFormat.PlainText for lb in dlg.findChildren(QLabel))
     dlg.reject()
-    big = make_window(FakeBackend())
-    big.show_results(results_data(big=True))
+    big = make_window(FakeBackend(data=space_data(big=True)))
+    big.show_results(big.backend.data)  # type: ignore[attr-defined]
     assert big.results_model is not None
-    big_content = big.results_model.confirm([], None)
-    bdlg = ConfirmDialog(big_content, big)
+    bdlg = ConfirmDialog(big.results_model.confirm([], None), big)
     assert bdlg.acknowledge is not None and not bdlg.move_button.isEnabled()
     bdlg.acknowledge.setChecked(True)
     assert bdlg.move_button.isEnabled()
-    role = bdlg.findChild(QDialogButtonBox).buttonRole(bdlg.cancel_button)  # type: ignore[union-attr]
-    assert role == QDialogButtonBox.ButtonRole.RejectRole
     for x in (dlg, bdlg):
         x.deleteLater()
     w.close()
     big.close()
 
 
-def test_move_flow(win: MainWindow) -> None:
-    backend: FakeBackend = win.backend  # type: ignore[assignment]
-    win.show_results(results_data())
+def test_long_confirm_lists_scroll(qapp: QApplication) -> None:
+    w = results_window()
+    model = w.results_model
+    assert model is not None
+    model.select_safe()
+    for item_id in (f"{UID_C}:5", f"{UID_C}:10", f"{UID_C}:11"):
+        model.set_item(item_id, True)
+    content = model.confirm([], None)
+    assert len(content.rows) == 7 and content.review_note
+    dlg = ConfirmDialog(content, w)
+    scroll = dlg.findChild(QtWidgets.QScrollArea)
+    assert scroll is not None and scroll.height() == 6 * (ConfirmDialog.ROW_HEIGHT + 1) + 2
+    assert dlg.review_label is not None
+    dlg.deleteLater()
+    w.close()
+
+
+def test_real_confirm_dialog_enter_cancels(qapp: QApplication) -> None:
+    from PySide6.QtCore import QTimer
+
+    w = results_window()
+    assert w.results_model is not None
+    content = w.results_model.confirm([], None)
+    dlg = ConfirmDialog(content, w)
+    dlg.show()
+    QTest.keyClick(dlg, Qt.Key.Key_Return)
+    assert dlg.result() == QtWidgets.QDialog.DialogCode.Rejected
+    dlg.deleteLater()
+
+    def press_enter() -> None:
+        modal = QApplication.activeModalWidget()
+        assert isinstance(modal, ConfirmDialog)
+        QTest.keyClick(modal, Qt.Key.Key_Return)
+
+    QTimer.singleShot(0, press_enter)
+    assert MainWindow.ask_confirm(w, content) is False  # the real modal exec, Enter = Cancel
+    w.close()
+
+
+def test_move_flow(qapp: QApplication) -> None:
+    backend = FakeBackend(
+        excluded=[Excluded(f"{UID_C[:6]}:6", "C:\\dev\\web-shop\\node_modules", Reason.APP_RUNNING)]
+    )
+    w = results_window(backend)
     asked: list[ConfirmContent] = []
-    win.ask_confirm = lambda c: asked.append(c) is None and False  # type: ignore[method-assign]
-    win.request_move()
+    w.ask_confirm = lambda c: asked.append(c) is None and False  # type: ignore[method-assign]
+    w.request_move()
     assert len(asked) == 1 and backend.executed == []  # cancelled: nothing moved
-    win.ask_confirm = lambda c: True  # type: ignore[method-assign]
-    win.request_move()
-    assert backend.executed == [[f"{UID[:6]}:1", f"{UID[:6]}:2"]]
-    page = win.executing
-    assert win.stack.currentWidget() is page
-    assert page.table.topLevelItemCount() == 2
-    assert page.table.topLevelItem(0).text(0) == "Moved"  # type: ignore[union-attr]
-    assert page.home_button.isEnabled() and win.busy is None
-    assert win.last_report is not None and win.last_report.summary.recycled == 2
+    w.ask_confirm = lambda c: True  # type: ignore[method-assign]
+    w.request_move()
+    assert backend.executed == [[f"{UID_C[:6]}:9", f"{UID_C[:6]}:7", f"{UID_C[:6]}:8"]]
+    page = w.executing
+    assert w.stack.currentWidget() is page
+    assert page.outcomes.rowCount() == 4
+    assert page.outcomes.rows[0].label == "Moved" and page.outcomes.rows[0].title == "Chrome cache"
+    assert page.outcomes.rows[3].reason == "the app that uses it is running"
+    assert page.title.text() == "Some items were not moved"
+    assert page.home_button.isEnabled() and w.busy is None
+    assert w.last_report is not None and w.last_report.summary.recycled == 3
+    model = w.results_model
+    assert model is not None and model.selected == frozenset()  # moved: no longer checkable
+    chrome = next(r.key for r in model.rows if r.title == "Chrome cache")
+    assert model.row_state(chrome) == "locked"
     page.history_button.click()
-    assert win.stack.currentWidget() is win.history_page
-    assert win.history_page.table.rowCount() == 1
-    assert "1 malformed audit lines skipped" in win.history_page.info.text()
-    assert "after 30 day(s)" in win.history_page.storage_sense.text()
+    assert w.stack.currentWidget() is w.history_page
+    assert w.history_page.table.rowCount() == 2
+    assert "1 malformed audit lines skipped" in w.history_page.info.text()
+    assert "after 30 day(s)" in w.history_page.storage_sense.text()
+    w.close()
 
 
-def banner_texts(layout: Any) -> list[str]:
-    return [
-        layout.itemAt(i).widget().findChild(QtWidgets.QLabel).text() for i in range(layout.count())
-    ]
-
-
-def test_refused_run_is_not_completed(qapp: QApplication) -> None:
-    """CleanRefusedError (elevated, scan too old) reaches the page: "Not completed", the
+def test_refused_run_is_not_finished(qapp: QApplication) -> None:
+    """A refused session (elevated, scan too old) reaches the page: "Not finished", the
     progress bar is not at 100 % and nothing claims success."""
     for code, text in (
         ("elevated", "Running as administrator"),
         ("scan_too_old", "older than 24 hours"),
     ):
-        w = make_window(FakeBackend(refuse=CleanRefusedError(code, code=code)))
-        w.show_results(results_data())
+        w = results_window(FakeBackend(refuse=CleanRefusedError(code, code=code)))
         w.ask_confirm = lambda c: True  # type: ignore[method-assign]
         w.request_move()
         page = w.executing
-        assert page.title.text() == "Not completed"
-        assert page.bar.value() == 0 and page.bar.maximum() == 2
-        assert any(text in t for t in banner_texts(page.banners))
-        assert page.table.topLevelItemCount() == 0
+        assert page.title.text() == "Not finished"
+        assert page.bar.value() == 0 and page.bar.maximum() == 3
+        assert any(text in t for t in labels(page))
+        assert page.outcomes.rowCount() == 0
         assert w.busy is None and page.home_button.isEnabled()
         w.close()
 
 
-def test_interrupted_move_shows_the_unfinished_state(qapp: QApplication) -> None:
-    from storage_advisor.trash.model import ItemResult, Outcome, Reason
+def test_lock_busy_move_is_not_finished(qapp: QApplication) -> None:
+    w = results_window(FakeBackend(fail_execute=LockBusyError("busy", code="lock_busy")))
+    w.ask_confirm = lambda c: True  # type: ignore[method-assign]
+    w.request_move()
+    assert w.executing.title.text() == "Not finished"
+    assert any("Another Storage Advisor" in t for t in labels(w.executing))
+    w.close()
 
-    handle = f"{UID[:6]}:1"
+
+def test_interrupted_move_shows_the_unfinished_state(qapp: QApplication) -> None:
+    handle = f"{UID_C[:6]}:7"
     backend = FakeBackend(
         outcomes={
             handle: lambda it: ItemResult(
@@ -247,129 +622,34 @@ def test_interrupted_move_shows_the_unfinished_state(qapp: QApplication) -> None
         },
         fail_execute=RuntimeError("stopped"),
     )
-    w = make_window(backend)
-    w.show_results(results_data())
+    w = results_window(backend)
     w.ask_confirm = lambda c: True  # type: ignore[method-assign]
     w.request_move()
     page = w.executing
-    assert page.title.text() == "Not completed"
-    texts = banner_texts(page.banners)
-    assert any("check the Recycle Bin" in t for t in texts)
+    assert page.title.text() == "Not finished"
+    texts = labels(page)
+    assert any("Check the Recycle Bin" in t for t in texts)
     assert not any("deleted permanently" in t for t in texts)
     assert any("The move stopped" in t for t in texts)
-    first = page.table.topLevelItem(0)
-    assert first is not None and "check the Recycle Bin" in first.text(2)
-    assert page.bar.value() == 2 and page.bar.maximum() == 2  # two reported, then the error
+    unfinished = [r for r in page.outcomes.rows if r.unfinished]
+    assert len(unfinished) == 1 and "check the Recycle Bin" in unfinished[0].reason
+    assert page.bar.value() == 3 and page.bar.maximum() == 3  # three reported, then the error
     w.close()
 
 
 def test_timeout_with_the_target_gone_is_not_a_permanent_delete(qapp: QApplication) -> None:
-    from storage_advisor.trash.model import ItemResult, Outcome, Reason
-
-    handle = f"{UID[:6]}:2"
+    handle = f"{UID_C[:6]}:8"
     backend = FakeBackend(
         outcomes={
             handle: lambda it: ItemResult(it, Outcome.TIMEOUT, Reason.TIMEOUT, target_present=False)
         }
     )
-    w = make_window(backend)
-    w.show_results(results_data())
+    w = results_window(backend)
     w.ask_confirm = lambda c: True  # type: ignore[method-assign]
     w.request_move()
-    page = w.executing
-    assert page.title.text() == "Done"
-    texts = banner_texts(page.banners)
-    assert any("check the Recycle Bin" in t for t in texts)
+    texts = labels(w.executing)
+    assert any("Check the Recycle Bin" in t for t in texts)
     assert not any("deleted permanently" in t for t in texts)
-    w.close()
-
-
-def test_scan_flow_and_sync_root_refusal(win: MainWindow) -> None:
-    backend: FakeBackend = win.backend  # type: ignore[assignment]
-    backend.problems["C:\\Users\\me\\OneDrive"] = "sync_root"
-    backend.problems["\\\\server\\share"] = "remote"
-    win.start_scan("C:\\Users\\me\\OneDrive")
-    assert backend.scans == [] and win.messages[-1][0] == "warning"  # type: ignore[attr-defined]
-    assert "sync folder" in win.messages[-1][1]  # type: ignore[attr-defined]
-    win.start_scan("\\\\server\\share")
-    assert backend.scans == []
-    assert win.messages[-1][1] == "Network and mapped drives are never scanned."  # type: ignore[attr-defined]
-    win.home.suggestion_buttons[1].click()  # C:\dev
-    assert backend.scans == ["C:\\dev"]
-    assert win.stack.currentWidget() is win.results
-    assert win.results_model is not None and win.results_model.selected == frozenset({1, 2})
-
-
-def test_scan_failures(qapp: QApplication) -> None:
-    w = make_window(FakeBackend(fail_scan=LockBusyError("busy", code="lock_busy")))
-    w.start_scan("C:\\dev")
-    assert w.stack.currentWidget() is w.home
-    assert w.messages[-1][0] == "error" and "Another Storage Advisor" in w.messages[-1][1]  # type: ignore[attr-defined]
-    w.backend.fail_scan = StadvError("stopped", code="cancelled")  # type: ignore[attr-defined]
-    w.start_scan("C:\\dev")
-    assert w.messages[-1] == ("info", "The scan was cancelled; nothing was saved.")  # type: ignore[attr-defined]
-    w.close()
-
-
-def test_scan_page_progress_and_cancel(win: MainWindow) -> None:
-    from storage_advisor.core.models import ScanProgress
-
-    win.scanning.start("C:\\dev")
-    win._scan_progress(ScanProgress(2, 3, 0, 4096, 0, 1.0, current="C:\\dev\\x"))
-    assert win.scanning.counts.text() == "2 folders, 3 files, 4.0 KB"
-    win._scan_progress("judging")
-    assert win.scanning.speed.text() == "Applying the rules..."
-    win._cancel = threading.Event()
-    win.cancel_scan()
-    assert win._cancel.is_set() and not win.scanning.cancel.isEnabled()
-
-
-def test_last_scan_button_and_load_errors(qapp: QApplication) -> None:
-    from fixtures.gui import scan_row
-
-    backend = FakeBackend(last=scan_row())
-    w = make_window(backend)
-    assert not w.home.last.isHidden() and "C:\\work" in w.home.last.text()
-    w.home.last.click()
-    assert w.stack.currentWidget() is w.results
-
-    def broken(scan_uid: str | None = None) -> Any:
-        raise StadvError("no scan", code="no_scan")
-
-    backend.load_results = broken  # type: ignore[method-assign]
-    w.show_home()
-    w.open_results(None)
-    assert "There is no scan yet" in w.messages[-1][1]  # type: ignore[attr-defined]
-    w.close()
-
-
-def test_about_and_diagnostics(win: MainWindow) -> None:
-    win.home.about_button.click()
-    assert win.stack.currentWidget() is win.about
-    win.about.run_button.click()
-    assert win.about.tree.topLevelItemCount() == 1
-    section = win.about.tree.topLevelItem(0)
-    assert section is not None and section.isFirstColumnSpanned()
-    assert section.text(0)  # the spanned column carries the section title
-    assert win.about.summary.text() == "1 OK, 1 WARN, 0 FAIL, 0 INFO"
-    win.go_back()
-    assert win.stack.currentWidget() is win.home
-
-
-def test_copy_command_and_open_in_explorer(qapp: QApplication) -> None:
-    opened: list[str] = []
-    w = make_window(FakeBackend(), opener=opened.append)
-    w.show_results(results_data())
-    w.results.copy_command("docker system prune")
-    assert QApplication.clipboard().text() == "docker system prune"
-    assert "Copied" in w.results.copied.text()
-    item = w.results.tree_item(1)
-    w.results.tree.setCurrentItem(item)
-    assert w.results.open_button.isEnabled()
-    w.results.open_button.click()
-    assert opened == ["C:\\work\\a\\__pycache__"]
-    w.results.tree.setCurrentItem(w.results.tree.topLevelItem(0))  # a group row
-    assert not w.results.open_button.isEnabled()
     w.close()
 
 
@@ -377,23 +657,187 @@ def test_close_is_refused_while_moving(win: MainWindow) -> None:
     win.busy = "execute"
     assert not win.close()
     assert "Please wait" in win.messages[-1][1]  # type: ignore[attr-defined]
+    assert not win.closing
     win.busy = None
 
 
-def test_korean_window(qapp: QApplication) -> None:
-    w = make_window(FakeBackend(lang="ko"))
-    w.show_results(results_data())
-    assert w.results.move_button.text() == "휴지통으로 옮기기..."
-    assert w.results.summary.text().startswith("정리 가능")
+# --- history and diagnostics ---------------------------------------------------------------------
+
+
+def test_history_columns_are_not_truncated(win: MainWindow) -> None:
+    win.resize(1280, 820)
+    win.show()
+    win.nav.buttons["history"].click()
+    table = win.history_page.table
+    assert table.rowCount() == 2
+    QCoreApplication.processEvents()
+    fm = QFontMetrics(table.font())
+    for column in (0, 1, 2):
+        text = table.item(0, column).text()  # type: ignore[union-attr]
+        assert table.columnWidth(column) >= fm.horizontalAdvance(text), (column, text)
+    assert table.item(1, 1).text() == "Refused · the app that uses it is running"  # type: ignore[union-attr]
+
+
+def test_diagnostics_titles_and_status_are_visible(win: MainWindow) -> None:
+    win.nav.buttons["about"].click()
+    assert win.stack.currentWidget() is win.about
+    win.about.run_button.click()
+    assert [t.text() for t in win.about.section_titles] == ["System", "Recycle Bin"]
+    assert win.about.summary.text() == "1 OK · 1 to look at · 0 problems · 1 for information"
+    for chip in win.about.status_chips:
+        fm = QFontMetrics(wd.font(12, 700))
+        assert chip.width() >= fm.horizontalAdvance(chip.text) + 26
+    assert [c.text for c in win.about.status_chips] == ["OK", "Look", "Info"]
+
+
+def test_history_and_diagnostics_wait_for_other_tasks(win: MainWindow) -> None:
+    backend: FakeBackend = win.backend  # type: ignore[assignment]
+    backend.calls.clear()
+    win.busy = "load"
+    win.show_history()
+    assert backend.calls == [] and "still running" in win.history_page.info.text()
+    win.show_about()
+    win.run_diagnostics()
+    assert backend.calls == [] and "still running" in win.about.summary.text()
+    win.scan_folder("C:\\dev")
+    assert backend.scans == []
+    assert win.messages[-1] == (  # type: ignore[attr-defined]
+        "info",
+        "Another task is still running. Try again when it has finished.",
+    )
+    win.refresh_drives()
+    assert backend.calls == []
+    win.busy = None
+    win.run_diagnostics()
+    assert backend.calls == ["diagnostics"] and win.busy is None
+
+
+def test_history_errors(win: MainWindow) -> None:
+    def broken(limit: int = 500) -> Any:
+        raise OSError(13, "Permission denied")
+
+    win.backend.history = broken  # type: ignore[method-assign]
+    win.show_history()
+    assert "could not be read: Permission denied" in win.history_page.info.text()
+
+    def bad() -> Any:
+        raise RuntimeError("doctor failed")
+
+    win.backend.diagnostics = bad  # type: ignore[method-assign]
+    win.run_diagnostics()
+    assert win.about.summary.text() == "doctor failed" and win.about.run_button.isEnabled()
+
+
+def test_about_opens_bundled_or_tag_pinned_documents(qapp: QApplication) -> None:
+    from storage_advisor import __version__
+
+    opened: list[str] = []
+    w = MainWindow(
+        FakeBackend(), runner=InlineRunner(), url_opener=lambda u: opened.append(u.toString())
+    )
+    w.about.doc_buttons["lgpl"].click()
+    w.about.doc_buttons["notices"].click()
+    assert opened[0].endswith(f"/blob/v{__version__}/packaging/licenses/LGPL-3.0.txt")
+    assert opened[1].endswith(f"/blob/v{__version__}/THIRD_PARTY_NOTICES.md")
     w.close()
 
 
-def test_error_text() -> None:
+# --- theme, text and painting -------------------------------------------------------------------
+
+
+def test_theme_follows_the_setting(qapp: QApplication, monkeypatch: pytest.MonkeyPatch) -> None:
+    w = make_window(FakeBackend(), theme="dark")
+    assert w.theme_name == "dark" and wd.current() is theme.DARK
+    assert theme.DARK.bg in qapp.styleSheet()
+    w.apply_theme("light")
+    assert wd.current() is theme.LIGHT and theme.LIGHT.bg in qapp.styleSheet()
+    monkeypatch.delenv("STADV_THEME", raising=False)
+    sys_window = MainWindow(FakeBackend(), runner=InlineRunner())
+    expected = theme.scheme_name(sys_window.system_dark())
+    assert sys_window.theme_name == expected
+    sys_window.close()
+    w.close()
+
+
+def test_every_page_paints_in_both_themes(qapp: QApplication) -> None:
+    w = results_window(FakeBackend(), theme="light")
+    w.resize(1280, 820)
+    w.show()
+    for name in ("light", "dark"):
+        w.apply_theme(name)
+        for page in (w.drives, w.results, w.history_page, w.about):
+            w.stack.setCurrentWidget(page)
+            QCoreApplication.processEvents()
+            assert not w.grab().isNull()
+        w.drives.loading()
+        assert not w.grab().isNull()
+        w.start_drive_scan(["C:\\"])
+        w.ask_confirm = lambda c: True  # type: ignore[method-assign]
+        w.request_move()
+        assert not w.grab().isNull()
+        w.show_results(w.backend.data)  # type: ignore[attr-defined]
+    w.apply_theme("light")
+    w.close()
+
+
+def test_korean_window(qapp: QApplication) -> None:
+    w = results_window(FakeBackend(lang="ko"))
+    assert w.results.move_button.text() == "휴지통으로 옮기기"
+    assert w.results.title.text() == "공간을 많이 쓰는 항목 10개를 찾았어요"
+    assert w.nav.buttons["drives"].text() == "드라이브 검사"
+    assert w.nav.trust_label.text().startswith("확인한 항목만 휴지통으로")
+    assert w.drives.start_button.text() == "드라이브 1개 검사 시작"
+    w.close()
+
+
+def test_error_text_is_reexported() -> None:
     assert error_text(StadvError("x", code="remote"), "en").startswith("Network")
-    assert error_text(StadvError("x", code="not_one_scan"), "ko").startswith("선택한 항목이")
-    assert error_text(StadvError("bad\u0007 thing", code="other"), "en") == "bad? thing"
-    assert error_text(OSError(5, "Access is denied"), "en") == "Access is denied"
-    assert error_text(RuntimeError(), "en") == "RuntimeError"
+
+
+def test_tooltips_and_message_boxes_are_plain_text(win: MainWindow) -> None:
+    from storage_advisor.gui.window import tip
+
+    assert tip("<b>x</b> & y\nz") == "<qt>&lt;b&gt;x&lt;/b&gt; &amp; y<br>z</qt>"
+    assert tip("") == ""
+    box = win.message_box("error", "<b>not bold</b>")
+    assert box.textFormat() == Qt.TextFormat.PlainText and box.text() == "<b>not bold</b>"
+    assert box.icon() == QtWidgets.QMessageBox.Icon.Critical
+    assert win.message_box("info", "x").icon() == QtWidgets.QMessageBox.Icon.Information
+    box.deleteLater()
+    win.show_results(win.backend.data)  # type: ignore[attr-defined]
+    central = win.centralWidget()
+    assert central is not None
+    assert all(
+        label.textFormat() == Qt.TextFormat.PlainText for label in central.findChildren(QLabel)
+    )
+    index = win.results.list_model.index(0)
+    assert win.results.list_model.data(index, Qt.ItemDataRole.ToolTipRole).startswith("<qt>")
+    assert win.results.list_model.data(win.results.list_model.index(99), wd.ROW_ROLE) is None
+
+
+def test_scan_warnings_are_localized(qapp: QApplication) -> None:
+    from storage_advisor.core.models import Notice
+    from storage_advisor.gui import window as window_module
+
+    outcome = FakeBackend().scan(
+        "C:\\", progress=lambda p: None, cancel=threading.Event(), on_phase=lambda p: None
+    )
+    outcome.preflight.warnings = (Notice("media_unknown", "storage medium unknown"),)  # type: ignore[attr-defined]
+    noted = window_module._with_scan_notes(space_data(), [outcome, outcome], "ko")
+    assert noted.warnings == ("저장 장치 종류를 알 수 없어 폴더를 하나씩 검사했어요.",)
+    w = make_window(FakeBackend())
+    w.show_results(noted)
+    assert any("검사했어요" in t for t in labels(w.results))
+    w.close()
+
+
+def test_open_path_reports_errors(win: MainWindow) -> None:
+    def broken(path: str) -> None:
+        raise OSError(2, "The system cannot find the file specified")
+
+    win.opener = broken
+    win.open_path("C:\\gone")
+    assert win.messages[-1] == ("warning", "The system cannot find the file specified")  # type: ignore[attr-defined]
 
 
 def test_thread_runner_delivers_on_the_gui_thread(qapp: QApplication) -> None:
@@ -564,15 +1008,6 @@ def test_select_in_explorer_falls_back_to_a_quoted_command(
     assert len(launched) == 1
 
 
-def test_open_path_reports_errors(win: MainWindow) -> None:
-    def broken(path: str) -> None:
-        raise OSError(2, "The system cannot find the file specified")
-
-    win.opener = broken
-    win.open_path("C:\\gone")
-    assert win.messages[-1] == ("warning", "The system cannot find the file specified")  # type: ignore[attr-defined]
-
-
 def test_shell_select_load_matches_the_platform() -> None:
     import sys
 
@@ -611,6 +1046,7 @@ def test_close_never_destroys_a_running_thread(qapp: QApplication) -> None:
     w.notify = lambda level, text: w.messages.append((level, text)) if not w.closing else None  # type: ignore[attr-defined,method-assign]
     w.CLOSE_WAIT_MS = 50  # type: ignore[misc]
     w.show()
+    settle(w)
     w.run_diagnostics()
     assert backend.started.wait(5)
     assert w.close() is False  # the task is still running: close is postponed
@@ -620,99 +1056,6 @@ def test_close_never_destroys_a_running_thread(qapp: QApplication) -> None:
     assert not w.runner.busy
     assert w.messages == []  # type: ignore[attr-defined]  # no popup after closing
     assert w.about.summary.text() == "Checking..."  # the late failure did not touch the UI
-
-
-def test_closing_while_moving_is_refused(win: MainWindow) -> None:
-    win.busy = "execute"
-    assert not win.close()
-    assert not win.closing
-    win.busy = None
-
-
-def test_history_and_diagnostics_wait_for_other_tasks(win: MainWindow) -> None:
-    backend: FakeBackend = win.backend  # type: ignore[assignment]
-    win.busy = "scan"
-    win.show_history()
-    assert backend.calls == [] and "still running" in win.history_page.info.text()
-    win.show_about()
-    win.run_diagnostics()
-    assert backend.calls == [] and "still running" in win.about.summary.text()
-    win.start_scan("C:\\dev")
-    win.open_results(None)
-    assert backend.scans == []
-    assert win.messages[-1] == (
-        "info",
-        "Another task is still running. Try again when it has finished.",
-    )  # type: ignore[attr-defined]
-    win.busy = None
-    win.run_diagnostics()
-    assert backend.calls == ["diagnostics"] and win.busy is None
-
-
-def test_tooltips_and_message_boxes_are_plain_text(win: MainWindow) -> None:
-    from storage_advisor.gui.window import tip
-
-    assert tip("<b>x</b> & y\nz") == "<qt>&lt;b&gt;x&lt;/b&gt; &amp; y<br>z</qt>"
-    assert tip("") == ""
-    win.show_results(results_data())
-    item = win.results.tree_item(1)
-    assert item is not None and item.toolTip(1) == tip("C:\\work\\a\\__pycache__")
-    box = win.message_box("error", "<b>not bold</b>")
-    assert box.textFormat() == Qt.TextFormat.PlainText and box.text() == "<b>not bold</b>"
-    assert box.icon() == QtWidgets.QMessageBox.Icon.Critical
-    assert win.message_box("info", "x").icon() == QtWidgets.QMessageBox.Icon.Information
-    box.deleteLater()
-
-
-def test_about_opens_bundled_or_tag_pinned_documents(qapp: QApplication) -> None:
-    from storage_advisor import __version__
-
-    opened: list[str] = []
-    w = MainWindow(
-        FakeBackend(), runner=InlineRunner(), url_opener=lambda u: opened.append(u.toString())
-    )
-    w.about.doc_buttons["lgpl"].click()
-    w.about.doc_buttons["notices"].click()
-    assert opened[0].endswith(f"/blob/v{__version__}/packaging/licenses/LGPL-3.0.txt")
-    assert opened[1].endswith(f"/blob/v{__version__}/THIRD_PARTY_NOTICES.md")
-    w.close()
-
-
-def test_scan_warnings_are_localized(qapp: QApplication) -> None:
-    from storage_advisor.core.models import Notice
-    from storage_advisor.gui import window as window_module
-
-    data = results_data()
-    outcome = FakeBackend().scan(
-        "C:\\dev", progress=lambda p: None, cancel=threading.Event(), on_phase=lambda p: None
-    )
-    outcome.preflight.warnings = (Notice("media_unknown", "storage medium unknown"),)  # type: ignore[attr-defined]
-    noted = window_module._with_scan_notes(data, outcome, "ko")
-    assert noted.warnings == ("저장 장치 종류를 알 수 없어 폴더를 하나씩 스캔했습니다.",)
-
-
-def test_real_confirm_dialog_enter_cancels(qapp: QApplication) -> None:
-    from PySide6.QtCore import QTimer
-    from PySide6.QtTest import QTest
-
-    w = make_window(FakeBackend())
-    w.show_results(results_data())
-    assert w.results_model is not None
-    content = w.results_model.confirm([], None)
-    dlg = ConfirmDialog(content, w)
-    dlg.show()
-    QTest.keyClick(dlg, Qt.Key.Key_Return)
-    assert dlg.result() == QtWidgets.QDialog.DialogCode.Rejected
-    dlg.deleteLater()
-
-    def press_enter() -> None:
-        modal = QApplication.activeModalWidget()
-        assert isinstance(modal, ConfirmDialog)
-        QTest.keyClick(modal, Qt.Key.Key_Return)
-
-    QTimer.singleShot(0, press_enter)
-    assert MainWindow.ask_confirm(w, content) is False  # the real modal exec, Enter = Cancel
-    w.close()
 
 
 # --- app icon and --smoke (installer build check, ADR-0010) --------------------------------------
@@ -741,7 +1084,8 @@ def test_smoke_mode_never_looks_at_folders_or_the_scan_db(
         raise AssertionError("smoke mode touched the disk")
 
     monkeypatch.setattr(gui_backend, "suggest_folders", touched)
-    monkeypatch.setattr(gui_backend, "open_scan_db", touched)
+    monkeypatch.setattr(gui_backend, "drive_choices", touched)
+    monkeypatch.setattr(gui_backend, "load_space", touched)
     monkeypatch.setattr(gui_backend, "run_scan", touched)
     monkeypatch.setattr(gui_app, "_set_app_id", touched)  # the smoke path returns earlier
     out = tmp_path / "smoke.json"
@@ -818,7 +1162,7 @@ def test_session_end_filter_refuses_only_while_moving(win: MainWindow) -> None:
     query = _msg(WM_QUERYENDSESSION)
     other = _msg(0x0010)  # WM_CLOSE
     ptr = ctypes.addressof
-    for busy in (None, "scan", "load", "history", "diagnostics"):
+    for busy in (None, "drives", "scan", "load", "inside", "history", "diagnostics"):
         win.busy = busy
         assert not win.blocks_session_end
         assert f.nativeEventFilter(NATIVE_WINDOW_MESSAGE, ptr(query)) == (False, 0)
@@ -902,9 +1246,9 @@ def test_move_registers_a_shutdown_block_reason_while_it_runs(qapp: QApplication
         during.append(block.block.active and block.mutex.active)
         return ItemResult(it, Outcome.RECYCLED, recycle_path="C:\\$Recycle.Bin\\S-1\\$R1")
 
-    backend = FakeBackend(outcomes={f"{UID[:6]}:1": recycled})
+    backend = FakeBackend(outcomes={f"{UID_C[:6]}:9": recycled})
     w = _blocked_window(backend, block)
-    w.show_results(results_data())
+    w.show_results(backend.data)
     w.ask_confirm = lambda c: True  # type: ignore[method-assign]
     w.request_move()
     hwnd = int(w.winId())
@@ -919,28 +1263,32 @@ def test_move_registers_a_shutdown_block_reason_while_it_runs(qapp: QApplication
     assert not block.block.active and not block.mutex.active and w.busy is None
     # a refused run (and any failed one) removes both too
     block.calls.clear()
+    w.show_results(backend.data)
+    assert w.results_model is not None and w.results_model.set_item(f"{UID_C}:5", True)
     w.backend.refuse = CleanRefusedError("elevated", code="elevated")  # type: ignore[attr-defined]
     w.request_move()
     assert [c[0] for c in block.calls] == ["create", "mutex", "destroy", "close"]
     block.calls.clear()
     w.backend.refuse = None  # type: ignore[attr-defined]
     w.backend.fail_execute = RuntimeError("stopped")  # type: ignore[attr-defined]
+    w.show_results(backend.data)
+    assert w.results_model is not None and w.results_model.set_item(f"{UID_C}:6", True)
     w.request_move()
     assert [c[0] for c in block.calls] == ["create", "mutex", "destroy", "close"]
     w.close()
     ko = _Block()
     k = _blocked_window(FakeBackend(lang="ko"), ko)
-    k.show_results(results_data())
+    k.show_results(k.backend.data)  # type: ignore[attr-defined]
     k.ask_confirm = lambda c: True  # type: ignore[method-assign]
     k.request_move()
-    assert ko.calls[0][2].startswith("Storage Advisor가 항목을 휴지통으로 옮기는 중입니다")
+    assert ko.calls[0][2].startswith("Storage Advisor가 항목을 휴지통으로 옮기고 있어요")
     k.close()
 
 
 def test_no_shutdown_block_outside_a_native_windows_window(win: MainWindow) -> None:
     # offscreen tests: the default block and mutex never call user32 or kernel32
     assert not win.shutdown_block.enabled and not win.move_mutex.enabled
-    win.show_results(results_data())
+    win.show_results(win.backend.data)  # type: ignore[attr-defined]
     win.ask_confirm = lambda c: True  # type: ignore[method-assign]
     win.request_move()
     assert not win.shutdown_block.active and not win.move_mutex.active
@@ -988,6 +1336,7 @@ def test_finish_tasks_keeps_a_real_thread_alive_until_it_ends(qapp: QApplication
     backend = _SlowBackend()
     w = MainWindow(backend)  # the real ThreadRunner
     w.notify = lambda level, text: None  # type: ignore[method-assign]
+    settle(w)
     w.run_diagnostics()
     assert backend.started.wait(5) and w.runner.busy
     threading.Timer(0.3, backend.release.set).start()
@@ -1038,6 +1387,7 @@ def test_closing_after_a_quick_task_does_not_wait_for_the_timeout(qapp: QApplica
     w = Window(Quick())  # the real ThreadRunner, CLOSE_WAIT_MS = 3 s
     w.notify = lambda level, text: None  # type: ignore[method-assign]
     w.show()
+    settle(w)
     w.run_diagnostics()
     start = time.monotonic()
     assert w.close() is True and accepted == [True]
@@ -1045,43 +1395,248 @@ def test_closing_after_a_quick_task_does_not_wait_for_the_timeout(qapp: QApplica
     assert pump(lambda: not w.runner.busy)
 
 
-def test_scan_error_after_cancel_is_still_an_error(qapp: QApplication) -> None:
-    @dataclasses.dataclass
-    class CancelThenFail(FakeBackend):
-        error: BaseException = dataclasses.field(
-            default_factory=lambda: OSError(28, "There is not enough space on the disk")
-        )
+# --- review round 2 ------------------------------------------------------------------------
 
-        def scan(self, root: str, **kw: Any) -> Any:
-            kw["cancel"].set()  # the user pressed Cancel...
-            raise self.error  # ...but the scan ended with a real error
 
-    w = make_window(CancelThenFail())
-    w.start_scan("C:\\dev")
-    assert w.messages[-1] == (  # type: ignore[attr-defined]
-        "error",
-        "The scan could not run: There is not enough space on the disk",
+class DeferredRunner(InlineRunner):
+    """Keeps tasks until :meth:`flush` (a task "in flight")."""
+
+    def __init__(self) -> None:
+        self.pending: list[tuple[Any, ...]] = []
+
+    @property  # type: ignore[override]
+    def busy(self) -> bool:
+        return bool(self.pending)
+
+    def run(self, task: Any, *, done: Any, failed: Any, progress: Any = None) -> None:
+        self.pending.append((task, done, failed, progress))
+
+    def flush(self) -> None:
+        while self.pending:
+            task, done, failed, progress = self.pending.pop(0)
+            InlineRunner.run(self, task, done=done, failed=failed, progress=progress)
+
+
+def deferred_window(backend: FakeBackend) -> tuple[MainWindow, DeferredRunner]:
+    runner = DeferredRunner()
+    w = MainWindow(backend, runner=runner, opener=lambda p: None, theme="light")
+    w.messages = []  # type: ignore[attr-defined]
+    w.notify = lambda level, text: w.messages.append((level, text))  # type: ignore[attr-defined,method-assign]
+    runner.flush()  # the drive list
+    return w, runner
+
+
+def test_moved_items_stay_moved_when_the_results_are_opened_again(qapp: QApplication) -> None:
+    backend = FakeBackend()
+    w = results_window(backend)
+    w.ask_confirm = lambda c: True  # type: ignore[method-assign]
+    w.request_move()
+    assert w.moved_ids == {f"{UID_C}:{n}" for n in (7, 8, 9)}
+    w.show_drives()
+    w.show_results(backend.data)  # e.g. "open the last results" again
+    model = w.results_model
+    assert model is not None and model.selected == frozenset() and model.initial == frozenset()
+    chrome = next(r.key for r in model.rows if r.title == "Chrome cache")
+    assert model.row_state(chrome) == "locked" and not model.set_item(f"{UID_C}:9", True)
+    assert w.results.selection.text() == "0 selected"
+    w.close()
+
+
+def test_a_failed_drive_stays_visible_after_a_cancel(qapp: QApplication) -> None:
+    backend = FakeBackend(
+        fail_scan={
+            "C:\\": OSError(5, "Access is denied"),
+            "D:\\": StadvError("stopped", code="cancelled"),
+        }
     )
-    w.backend.error = StadvError("stopped", code="cancelled")  # type: ignore[attr-defined]
-    w.start_scan("C:\\dev")
-    assert w.messages[-1] == ("info", "The scan was cancelled; nothing was saved.")  # type: ignore[attr-defined]
-    w.backend.error = LockBusyError("busy", code="lock_busy")  # type: ignore[attr-defined]
-    w.start_scan("C:\\dev")
-    assert w.messages[-1][0] == "error"  # type: ignore[attr-defined]
-    assert "Another Storage Advisor" in w.messages[-1][1]  # type: ignore[attr-defined]
+    w = make_window(backend)
+    w.start_drive_scan(["C:\\", "D:\\"])
+    assert backend.scans == ["C:\\", "D:\\"]
+    assert w.stack.currentWidget() is w.scanning
+    assert w.scanning.cards[0].error.text() == "Access is denied"
+    assert w.scanning.cards[1].state.text() == "Cancelled"
+    assert w.scanning.title.text() == "Some places could not be scanned"
+    assert not w.scanning.results_button.isVisibleTo(w.scanning)  # nothing finished
+    assert w.messages[-1][0] == "info"  # type: ignore[attr-defined]
+    # C: finished, D: failed, then a cancel before E: would start: results still offered
+    backend.fail_scan = {"D:\\": OSError(5, "Access is denied")}
+    w.drives.cards["C:\\"].set_checked(True)
+    original = backend.scan
+
+    def scan_then_cancel(root: str, **kw: Any) -> Any:
+        if root == "D:\\":
+            kw["cancel"].set()
+        return original(root, **kw)
+
+    backend.scan = scan_then_cancel  # type: ignore[method-assign]
+    w._run_scans([*scan_targets(w.drives.models[:2]), folder_target("C:\\x")])
+    assert w.stack.currentWidget() is w.scanning
+    assert w.scanning.results_button.isVisibleTo(w.scanning)
     w.close()
 
 
-def test_confirm_dialog_shows_both_sizes(qapp: QApplication) -> None:
-    w = make_window(FakeBackend())
-    w.show_results(results_data())
-    assert w.results_model is not None
-    dlg = ConfirmDialog(w.results_model.confirm([], None), w)
-    texts = [label.text() for label in dlg.size_labels]
-    assert texts[0].startswith("Size in the Recycle Bin: 8.0 KB")
-    assert texts[1].startswith("Expected to free: about 2.0 KB")
-    assert "about 2.0 KB freed" in w.results.selection.text()  # the same figure
-    assert all(label.textFormat() == Qt.TextFormat.PlainText for label in dlg.size_labels)
-    assert dlg.cancel_button.isDefault()
-    dlg.deleteLater()
+def test_rows_and_drive_cards_expose_their_checked_state(qapp: QApplication) -> None:
+    w = results_window(FakeBackend())
+    lm = w.results.list_model
+    keys = [r.key for r in lm.rows]
+    chrome = lm.index(next(n for n, r in enumerate(lm.rows) if r.title == "Chrome cache"))
+    venv = lm.index(next(n for n, r in enumerate(lm.rows) if r.title.startswith("Python")))
+    game = lm.index(next(n for n, r in enumerate(lm.rows) if r.title == "Cyberpunk 2077"))
+    tox = lm.index(next(n for n, r in enumerate(lm.rows) if r.title == "Tox environments"))
+    assert lm.data(chrome, Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked
+    assert lm.data(chrome, Qt.ItemDataRole.AccessibleTextRole).endswith(", checked")
+    assert lm.data(venv, Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Unchecked
+    assert lm.data(game, Qt.ItemDataRole.CheckStateRole) is None
+    assert lm.data(game, Qt.ItemDataRole.AccessibleTextRole).endswith("cannot be moved")
+    assert lm.data(tox, Qt.ItemDataRole.AccessibleTextRole).endswith("pick its items one by one")
+    w.results.toggle_row(keys[venv.row()])
+    assert lm.data(venv, Qt.ItemDataRole.AccessibleTextRole).endswith(", checked")
     w.close()
+    k = make_window(FakeBackend(lang="ko"))
+    c, e = k.drives.cards["C:\\"], k.drives.cards["E:\\"]
+    assert c.isCheckable() and c.isChecked() and c.accessibleName().endswith(", 선택됨")
+    c.set_checked(False)
+    assert c.accessibleName().endswith(", 선택 안 됨")
+    assert not e.isCheckable() and "선택" not in e.accessibleName()
+    k.close()
+
+
+def test_ampersands_in_names_are_shown_literally(qapp: QApplication) -> None:
+    import dataclasses
+
+    data = space_data()
+    items = tuple(
+        dataclasses.replace(i, explanation=dataclasses.replace(i.explanation, title="R&D builds"))
+        if i.id.endswith(":10")
+        else i
+        for i in data.view.items
+    )
+    backend = FakeBackend(
+        data=dataclasses.replace(data, view=dataclasses.replace(data.view, items=items))
+    )
+
+    def inside(scan_uid: str, path: str, view: Any) -> Any:
+        from storage_advisor.session.space import Inside, InsideEntry
+
+        return Inside(path, 1, (InsideEntry(f"{path}\\R&D", "R&D", True, 1, 1),), ())
+
+    backend.inside = inside  # type: ignore[method-assign]
+    backend.suggestions = lambda: [Suggestion("dev", "C:\\R&D")]  # type: ignore[method-assign]
+    w = results_window(backend)
+    page = w.results
+    tox = next(r.key for r in page.list_model.rows if r.group and r.items[0].id.endswith(":10"))
+    page.select_key(tox)
+    texts = [b.text() for b in page.detail.member_boxes.values()]
+    assert texts[0].startswith("R&&D builds")
+    game = next(r.key for r in page.list_model.rows if r.title == "Cyberpunk 2077")
+    page.select_key(game)
+    assert page.detail.inside_button is not None
+    page.detail.inside_button.click()
+    links = [b.text() for b in page.detail.findChildren(QtWidgets.QPushButton)]
+    assert "R&&D" in links
+    w.drives._fill_menu()
+    assert w.drives.folder_menu.actions()[0].text().endswith("C:\\R&&D")
+    w.close()
+
+
+def test_the_confirmation_is_prepared_off_the_ui_thread(qapp: QApplication) -> None:
+    backend = FakeBackend()
+    w, runner = deferred_window(backend)
+    w.show_results(backend.data)
+    asked: list[ConfirmContent] = []
+    w.ask_confirm = lambda c: asked.append(c) is None and False  # type: ignore[method-assign]
+    w.request_move()
+    assert w.busy == "prepare" and asked == [] and len(runner.pending) == 1
+    assert not w.results.move_button.isEnabled()
+    assert not any(b.isEnabled() for b in w.nav.buttons.values())
+    w.request_move()  # a second click while it is prepared: ignored
+    assert len(runner.pending) == 1
+    runner.flush()
+    assert len(asked) == 1 and w.busy is None and backend.executed == []
+    assert w.results.move_button.isEnabled() and w.nav.buttons["drives"].isEnabled()
+
+    def broken(items: Any) -> Any:
+        raise OSError(21, "The device is not ready")
+
+    backend.capacity = broken  # type: ignore[method-assign]
+    w.request_move()
+    runner.flush()
+    assert "not ready" in w.messages[-1][1] and w.busy is None  # type: ignore[attr-defined]
+    w.close()
+
+
+def test_results_that_age_past_a_day_disable_moving(qapp: QApplication) -> None:
+    w = results_window(FakeBackend())
+    asked: list[ConfirmContent] = []
+    w.ask_confirm = lambda c: asked.append(c) or True  # type: ignore[method-assign]
+    model = w.results_model
+    assert model is not None and w.results.move_button.isEnabled()
+    model.clock = lambda: time.time() + 25 * 3600
+    w.request_move()
+    assert asked == [] and w.backend.executed == []  # type: ignore[attr-defined]
+    assert not w.results.move_button.isEnabled()
+    assert any("hours old" in t for t in labels(w.results))
+    w.close()
+
+
+def test_drill_down_only_changes_after_a_successful_load(qapp: QApplication) -> None:
+    backend = FakeBackend()
+    w, runner = deferred_window(backend)
+    w.show_results(backend.data)
+    page = w.results
+    game = next(r.key for r in page.list_model.rows if r.title == "Cyberpunk 2077")
+    page.select_key(game)
+    path = "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077"
+    w.show_inside(UID_D, path)
+    assert w.inside_stack == [] and w.busy == "inside"
+    w.inside_down(path + "\\cache")  # clicks while it loads are ignored
+    w.show_inside(UID_D, path + "\\other")
+    assert len(runner.pending) == 1 and w.messages == []  # type: ignore[attr-defined]
+    runner.flush()
+    assert w.inside_stack == [(UID_D, path)] and backend.inside_of == [(UID_D, path)]
+    # another row becomes current while a drill-down loads: the late result is dropped
+    w.inside_down(path + "\\cache")
+    page.select_key(next(r.key for r in page.list_model.rows if r.title == "Windows system folder"))
+    runner.flush()
+    assert w.inside_stack == [] and page.detail.inside_anchor is None
+    w.close()
+
+
+def test_a_closed_window_stops_following_the_colour_scheme(qapp: QApplication) -> None:
+    calls: list[str] = []
+
+    class Window(MainWindow):
+        def apply_theme(self, name: str | None = None) -> None:
+            calls.append("theme")
+            super().apply_theme(name)
+
+    w = Window(FakeBackend(), runner=InlineRunner(), theme="light")
+    hints = QGuiApplication.styleHints()
+    calls.clear()
+    w._scheme_changed(Qt.ColorScheme.Dark)
+    assert calls == ["theme"]
+    w.close()
+    calls.clear()
+    hints.colorSchemeChanged.emit(Qt.ColorScheme.Light)
+    assert calls == [] and w._hints is None
+    w.apply_theme("light")
+
+
+def test_unsupported_drive_cards_are_compact(win: MainWindow) -> None:
+    win.resize(1280, 820)
+    win.show()
+    QCoreApplication.processEvents()
+    c, e = win.drives.cards["C:\\"], win.drives.cards["E:\\"]
+    assert e.height() == wd.DriveCardWidget.COMPACT < c.height() == wd.DriveCardWidget.HEIGHT
+    grid = win.drives.grid
+    assert grid.heightForWidth(700) == 206 + 16 + 150  # rows sized by their tallest card
+    assert grid.heightForWidth(320) == 206 * 2 + 150 * 2 + 16 * 3
+    hint = win.drives.hint.parentWidget()
+    assert hint is not None and abs(hint.width() - grid.width()) <= 1  # aligned
+
+
+def test_diagnostics_use_plain_titles(win: MainWindow) -> None:
+    win.show_about()
+    win.run_diagnostics()
+    names = labels(win.about)
+    assert "Running as administrator" in names and "Elevation" not in names

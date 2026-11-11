@@ -1,90 +1,116 @@
-"""Qt widgets of the GUI (DESIGN §10.5): thin views over :mod:`.presenter`.
+"""Qt widgets of the GUI (DESIGN §10.5, docs/UI-DESIGN.md): thin views over :mod:`.presenter`.
 
-Pages (one ``QStackedWidget``): home (folder suggestions), scanning (progress, Cancel),
-results (summary, grouped checklist, commands to copy), moving (live results), history
-and diagnostics/about. Every decision about what may be checked is made by
-:class:`~.presenter.ResultsModel`; the tree only mirrors it. All untrusted text is shown
-as plain text (``Qt.TextFormat.PlainText``), never as rich text.
-
-Tooltips and message boxes would auto-detect rich text, so tooltips are built with
-:func:`tip` (escaped) and message boxes are created with ``Qt.TextFormat.PlainText``.
+A left nav rail (drive scan, results, cleanup history, diagnostics and about) and one
+``QStackedWidget`` of pages: drives (home), scanning, results, moving, history and
+diagnostics. Every decision about what may be checked is made by
+:class:`~.presenter.ResultsModel`; the list and the detail pane only mirror it. All
+untrusted text is shown as plain text (``Qt.TextFormat.PlainText`` or ``drawText``),
+never as rich text. Tooltips would auto-detect rich text, so they are built with
+:func:`~.widgets.tip` (escaped); message boxes are created with ``PlainText``.
 
 Long work runs through a :class:`~.tasks.TaskRunner` (``QThread`` s); the window only
 reacts to results on the GUI thread. Only one task runs at a time (``MainWindow.busy``):
 history and diagnostics wait as well, because the doctor's lock probe could otherwise make
-a scan or a move fail. Closing the window never destroys a running ``QThread``: the window
-cancels the scan, waits briefly and, if the task is still running (judging, for example),
-hides itself and closes for real when the task has finished. While items are moving
+a scan or a move fail. The drive list is read on a task thread too (its probes may block
+for seconds). Closing the window never destroys a running ``QThread``: the window cancels
+the scan, waits briefly and, if the task is still running (judging, for example), hides
+itself and closes for real when the task has finished. While items are moving
 (:attr:`MainWindow.blocks_session_end`), the app's native event filter refuses
 ``WM_QUERYENDSESSION`` (sign-out, shutdown, Restart Manager; ``gui.app``), the window
 registers a ``ShutdownBlockReasonCreate`` reason and holds the installer's mutex
 (:mod:`.shutdown`); :meth:`MainWindow.finish_tasks` waits for any task still running
-after the event loop has returned. Message boxes go through
-:meth:`MainWindow.notify` and the move confirmation through :meth:`MainWindow.ask_confirm`,
-so tests can drive the window without modal dialogs.
+after the event loop has returned. Message boxes go through :meth:`MainWindow.notify` and
+the move confirmation through :meth:`MainWindow.ask_confirm`, so tests can drive the
+window without modal dialogs.
+
+The colours follow Windows' light / dark setting live (``QStyleHints.colorScheme``;
+``STADV_THEME=light|dark`` overrides it), see :meth:`MainWindow.apply_theme`.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
-import html
 import os
 import subprocess
 import sys
 import threading
-import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QAction, QCloseEvent, QColor, QDesktopServices, QFont, QGuiApplication
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QDesktopServices,
+    QGuiApplication,
+    QResizeEvent,
+    QStyleHints,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QDialog,
-    QDialogButtonBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
+    QListView,
     QMainWindow,
     QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
-    QTreeWidget,
-    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from storage_advisor import __version__
 from storage_advisor.core import appdirs
-from storage_advisor.core.errors import ExitCode, StadvError
+from storage_advisor.core.errors import StadvError
 from storage_advisor.core.models import ScanProgress
-from storage_advisor.core.sizes import format_size
 from storage_advisor.core.text import clean
 from storage_advisor.locales import tr
 from storage_advisor.scan.service import ScanOutcome
-from storage_advisor.session.scan import exit_code_for
-from storage_advisor.trash.model import Item, ItemResult
+from storage_advisor.session.clean import Confirmed
+from storage_advisor.session.drives import DriveChoice
+from storage_advisor.session.explain import Grade
+from storage_advisor.session.space import Inside
+from storage_advisor.trash.model import ItemResult
+from storage_advisor.trash.service import Excluded, VolumePlan
 
-from .backend import Backend, ExecutionReport, ResultsData, document_location
+from . import theme as th
+from . import widgets as wd
+from .backend import Backend, MoveReport, SpaceData, document_location
 from .presenter import (
     Banner,
     ConfirmContent,
+    DetailView,
+    DriveCard,
     ExecutionView,
+    InsideView,
     OutcomeRow,
-    ResultRow,
     ResultsModel,
+    ScanRunView,
+    ScanTarget,
     diagnostics_rows,
     diagnostics_summary,
+    drive_cards,
+    error_text,
+    folder_target,
     history_rows,
-    progress_lines,
+    scan_targets,
+    start_label,
+    status_banners,
     storage_sense_line,
     suggestion_label,
     warning_text,
@@ -95,71 +121,21 @@ from .tasks import Progress, TaskRunner, ThreadRunner
 __all__ = [
     "ConfirmDialog",
     "MainWindow",
+    "ScanRunResult",
     "ShellSelect",
     "error_text",
     "open_in_file_manager",
     "select_in_explorer",
     "tip",
 ]
-_ROLE = Qt.ItemDataRole.UserRole
-_RISK_COLORS = {
-    "safe": "#2e9e5b",
-    "likely_safe": "#1f8fa3",
-    "review": "#c47f00",
-    "never": "#8a8a8a",
-}
-_BANNER_STYLE = {
-    "error": "rgba(220, 53, 69, 0.14)",
-    "warning": "rgba(255, 170, 0, 0.16)",
-    "info": "rgba(13, 110, 253, 0.12)",
-}
-#: ``StadvError.code`` values with a GUI message of their own (``gui.err.<code>``).
-_ERROR_CODES = (
-    "lock_busy",
-    "remote",
-    "sync_root",
-    "not_found",
-    "not_a_directory",
-    "device_path",
-    "elevated",
-    "not_windows",
-    "scan_too_old",
-    "scan_not_current",
-    "no_scan",
-    "executor_unavailable",
-    "scan_not_found",
-    "not_one_scan",
-    "unreadable",
-    "bad_name",
-    "unc",
-    "disk_full",
-    "writer_failed",
-    "not_owned",
-    "protected_folder",
-    "drive_root",
-    "reparse",
-    "root_is_reparse",
-    "unresolvable",
-    "not_absolute",
-)
 
+tip = wd.tip
+plain = wd.plain
 
-def error_text(exc: BaseException, lang: str) -> str:
-    """A user-facing message for ``exc`` (localized for the known ``StadvError`` codes)."""
-    if isinstance(exc, StadvError):
-        if exc.code in _ERROR_CODES:
-            return tr(lang, f"gui.err.{exc.code}")
-        return clean(exc.message)
-    detail = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
-    return clean(str(detail))
-
-
-def tip(text: str) -> str:
-    """A tooltip that shows ``text`` literally (Qt would render ``<b>`` in a file name as
-    rich text otherwise): escaped and wrapped in ``<qt>`` so the escapes are decoded."""
-    if not text:
-        return ""
-    return "<qt>" + html.escape(text).replace("\n", "<br>") + "</qt>"
+#: Tasks during which the nav rail is locked (the page must not change under them).
+LOCKING_TASKS = ("scan", "execute", "prepare")
+#: Window width below which the nav rail shows icons only.
+COMPACT_BELOW = 1120
 
 
 class ShellSelect:
@@ -263,685 +239,1006 @@ def open_in_file_manager(path: str) -> None:
         QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path) or path))  # noqa: PTH120
 
 
-def _plain(text: str = "", *, wrap: bool = True, point: float | None = None) -> QLabel:
-    label = QLabel(text)
-    label.setTextFormat(Qt.TextFormat.PlainText)
-    label.setWordWrap(wrap)
-    if point is not None:
-        font = label.font()
-        font.setPointSizeF(point)
-        font.setBold(point >= 14)
-        label.setFont(font)
-    return label
+# --- small helpers ------------------------------------------------------------------------------
 
 
-def _banner(b: Banner) -> QFrame:
-    frame = QFrame()
-    frame.setObjectName("banner")
-    frame.setProperty("level", b.level)
-    frame.setStyleSheet(
-        f"QFrame#banner {{ background: {_BANNER_STYLE.get(b.level, _BANNER_STYLE['info'])};"
-        " border-radius: 6px; }"
-    )
-    layout = QHBoxLayout(frame)
-    layout.setContentsMargins(12, 8, 12, 8)
-    layout.addWidget(_plain(b.text))
-    return frame
-
-
-def _clear(layout: QVBoxLayout | QHBoxLayout) -> None:
+def _clear(layout: QLayout) -> None:
     while layout.count():
         child = layout.takeAt(0)
-        widget = child.widget() if child is not None else None
+        if child is None:
+            continue
+        widget = child.widget()
         if widget is not None:
+            widget.hide()
             widget.deleteLater()
+        else:
+            inner = child.layout()
+            if inner is not None:
+                _clear(inner)
 
 
-def _page(margins: int = 24) -> tuple[QWidget, QVBoxLayout]:
-    page = QWidget()
-    layout = QVBoxLayout(page)
-    layout.setContentsMargins(margins, margins, margins, margins)
-    layout.setSpacing(12)
-    return page, layout
+def _button(text: str, kind: str = "", slot: Callable[[], None] | None = None) -> QPushButton:
+    b = QPushButton(text)
+    if kind:
+        b.setProperty("kind", kind)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    if slot is not None:
+        b.clicked.connect(lambda _=False: slot())
+    return b
+
+
+def _frame(name: str) -> QFrame:
+    f = QFrame()
+    f.setObjectName(name)
+    return f
+
+
+def _vbox(
+    widget: QWidget | None = None,
+    margins: tuple[int, int, int, int] = (0, 0, 0, 0),
+    spacing: int = 0,
+) -> QVBoxLayout:
+    box = QVBoxLayout(widget) if widget is not None else QVBoxLayout()
+    box.setContentsMargins(*margins)
+    box.setSpacing(spacing)
+    return box
+
+
+def _hbox(
+    widget: QWidget | None = None,
+    margins: tuple[int, int, int, int] = (0, 0, 0, 0),
+    spacing: int = 0,
+) -> QHBoxLayout:
+    box = QHBoxLayout(widget) if widget is not None else QHBoxLayout()
+    box.setContentsMargins(*margins)
+    box.setSpacing(spacing)
+    return box
+
+
+def _scroll(content: QWidget) -> QScrollArea:
+    area = QScrollArea()
+    area.setWidget(content)
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    content.setObjectName("transparent")
+    return area
+
+
+def _header(title_role: str = "display") -> tuple[QVBoxLayout, QLabel, QLabel]:
+    box = _vbox(spacing=6)
+    title = plain("", title_role)
+    sub = plain("", "lead")
+    box.addWidget(title)
+    box.addWidget(sub)
+    return box, title, sub
+
+
+def _banners(layout: QVBoxLayout, banners: Sequence[Banner]) -> None:
+    _clear(layout)
+    for b in banners:
+        layout.addWidget(wd.BannerFrame(b))
+
+
+def _section(title: str, body: str) -> QWidget:
+    w = QWidget()
+    box = _vbox(w, spacing=4)
+    box.addWidget(plain(title, "section"))
+    box.addWidget(plain(body))
+    return w
+
+
+# --- confirmation dialog -----------------------------------------------------------------------
 
 
 class ConfirmDialog(QDialog):
     """The explicit confirmation before anything moves. Cancel is the default button."""
 
+    ROW_HEIGHT = 44
+    ROWS_SHOWN = 6
+
     def __init__(self, content: ConfirmContent, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.content = content
-        self.setWindowTitle(content.title)
+        self.setObjectName("confirm")
+        self.setWindowTitle(content.window_title)
         self.setModal(True)
-        self.setMinimumWidth(560)
-        layout = QVBoxLayout(self)
-        layout.addWidget(_plain(content.headline, point=13))
-        self.size_labels = [_plain(text) for text in content.sizes]
-        for label in self.size_labels:
-            layout.addWidget(label)
-        lines = QLabel("\n".join(content.lines))
-        lines.setTextFormat(Qt.TextFormat.PlainText)
-        lines.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        scroll = QScrollArea()
-        scroll.setWidget(lines)
-        scroll.setWidgetResizable(True)
-        scroll.setMaximumHeight(160)
-        layout.addWidget(scroll)
-        for v in content.volumes:
-            layout.addWidget(_plain(v))
-        self.note_labels = [_plain(n) for n in content.notes]
-        for label in self.note_labels:
-            layout.addWidget(label)
+        self.setMinimumWidth(540)
+        self.setMaximumWidth(680)
+        layout = _vbox(self, (28, 28, 28, 22), 16)
+        self.title = plain(content.title, "dialog")
+        layout.addWidget(self.title)
+        self.lead = plain(content.lead, "secondary")
+        layout.addWidget(self.lead)
+        items = _frame("panel")
+        rows = QWidget()
+        rows_box = _vbox(rows)
+        for n, row in enumerate(content.rows):
+            line = QWidget()
+            line.setFixedHeight(self.ROW_HEIGHT)
+            h = _hbox(line, (14, 0, 14, 0), 10)
+            chip = wd.GradeChip(row.grade_label, row.grade.value)
+            h.addWidget(chip)
+            name = plain(row.title, wrap=False)
+            name.setMinimumWidth(80)
+            name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            name.setToolTip(tip(row.title))
+            h.addWidget(name, 1)
+            h.addWidget(plain(row.size, "strong", wrap=False))
+            rows_box.addWidget(line)
+            if n < len(content.rows) - 1:
+                rows_box.addWidget(_frame("divider"))
+        rows_box.addStretch(1)
+        scroll = _scroll(rows)
+        shown = max(1, min(len(content.rows), self.ROWS_SHOWN))
+        scroll.setFixedHeight(shown * (self.ROW_HEIGHT + 1) + 2)
+        if len(content.rows) > self.ROWS_SHOWN:
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        ib = _vbox(items, (1, 1, 1, 1))
+        ib.addWidget(scroll)
+        layout.addWidget(items)
+        sums = _hbox(spacing=12)
+        self.size_values: list[QLabel] = []
+        for label, value in (content.freed, content.bin_size):
+            tile = _frame("note")
+            tb = _vbox(tile, (14, 10, 14, 10), 2)
+            tb.addWidget(plain(label, "meta"))
+            v = plain(value, "heading", wrap=False)
+            self.size_values.append(v)
+            tb.addWidget(v)
+            sums.addWidget(tile, 1)
+        layout.addLayout(sums)
+        self.fact_labels = [plain(f"•  {f}", "small") for f in content.facts]
+        facts = _vbox(spacing=3)
+        for fact in self.fact_labels:
+            facts.addWidget(fact)
+        layout.addLayout(facts)
+        self.problem_labels = [plain(p, "error") for p in content.problems]
+        for problem in self.problem_labels:
+            layout.addWidget(problem)
+        self.review_label: QLabel | None = None
+        if content.review_note:
+            self.review_label = plain(content.review_note, "strong")
+            layout.addWidget(self.review_label)
         self.acknowledge: QCheckBox | None = None
-        buttons = QDialogButtonBox()
-        self.move_button = buttons.addButton(
-            content.confirm_label, QDialogButtonBox.ButtonRole.AcceptRole
-        )
-        self.cancel_button = buttons.addButton(
-            content.cancel_label, QDialogButtonBox.ButtonRole.RejectRole
-        )
+        if content.big_batch:
+            self.acknowledge = QCheckBox(content.acknowledge)
+            layout.addWidget(self.acknowledge)
+        buttons = _hbox(spacing=10)
+        buttons.addStretch(1)
+        self.cancel_button = _button(content.cancel_label)
+        self.move_button = _button(content.confirm_label, "primary")
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.move_button)
+        layout.addLayout(buttons)
         self.move_button.setAutoDefault(False)
         self.move_button.setDefault(False)
         self.cancel_button.setAutoDefault(True)
         self.cancel_button.setDefault(True)
-        if content.big_batch:
-            self.acknowledge = QCheckBox(content.acknowledge)
+        if self.acknowledge is not None:
             self.acknowledge.toggled.connect(self.move_button.setEnabled)
             self.move_button.setEnabled(False)
-            layout.addWidget(self.acknowledge)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        self.move_button.clicked.connect(self.accept)
+        self.cancel_button.clicked.connect(self.reject)
         self.cancel_button.setFocus()
 
 
-class _HomePage(QWidget):
+# --- drives page -------------------------------------------------------------------------------
+
+
+class DrivesPage(QWidget):
     def __init__(self, win: MainWindow) -> None:
         super().__init__()
+        self.setObjectName("page")
         self.win = win
         lang = win.lang
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(32, 28, 32, 28)
-        outer.setSpacing(14)
-        outer.addWidget(_plain(tr(lang, "gui.home.title"), point=18))
-        outer.addWidget(_plain(tr(lang, "gui.home.subtitle")))
-        self.banners = QVBoxLayout()
-        outer.addLayout(self.banners)
-        outer.addWidget(_plain(tr(lang, "gui.home.pick_title"), point=12))
-        self.suggestions = QVBoxLayout()
-        self.suggestions.setSpacing(6)
-        outer.addLayout(self.suggestions)
-        self.browse = QPushButton(tr(lang, "gui.home.browse"))
-        self.browse.clicked.connect(win.browse_folder)
-        outer.addWidget(self.browse, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.last = QPushButton()
-        self.last.clicked.connect(lambda: win.open_results(None))
-        self.last.hide()
-        outer.addWidget(self.last, alignment=Qt.AlignmentFlag.AlignLeft)
-        outer.addStretch(1)
-        links = QHBoxLayout()
-        self.history_button = QPushButton(tr(lang, "gui.home.history"))
-        self.history_button.clicked.connect(win.show_history)
-        self.about_button = QPushButton(tr(lang, "gui.home.about"))
-        self.about_button.clicked.connect(win.show_about)
-        links.addWidget(self.history_button)
-        links.addWidget(self.about_button)
-        links.addStretch(1)
-        outer.addLayout(links)
-        self.suggestion_buttons: list[QPushButton] = []
+        outer = _vbox(self)
+        content = QWidget()
+        col = _vbox(content, (48, 40, 48, 8), 24)
+        head, self.title, self.sub = _header()
+        self.title.setText(tr(lang, "gui.drives.title"))
+        self.sub.setText(tr(lang, "gui.drives.subtitle"))
+        self.sub.setMaximumWidth(760)
+        col.addLayout(head)
+        self.banners = _vbox(spacing=8)
+        col.addLayout(self.banners)
+        self.status = plain("", "secondary")
+        col.addWidget(self.status)
+        self.grid = wd.FlowGrid()
+        col.addWidget(self.grid)
+        hint = _frame("hint")  # as wide as the card grid above it
+        hb = _hbox(hint, (14, 12, 14, 12), 10)
+        hb.addWidget(wd.IconLabel("info", 18), 0, Qt.AlignmentFlag.AlignTop)
+        self.hint = plain(tr(lang, "gui.drives.hint"), "small")
+        hb.addWidget(self.hint, 1)
+        col.addWidget(hint)
+        col.addStretch(1)
+        outer.addWidget(_scroll(content), 1)
+        actions = _hbox(margins=(48, 12, 48, 32), spacing=12)
+        self.folder_button = _button(tr(lang, "gui.drives.folder"))
+        self.folder_menu = QMenu(self.folder_button)
+        self.folder_menu.aboutToShow.connect(self._fill_menu)
+        self.folder_button.setMenu(self.folder_menu)
+        actions.addWidget(self.folder_button)
+        self.last_button = _button(tr(lang, "gui.drives.last"), "link", win.open_last_results)
+        actions.addWidget(self.last_button)
+        actions.addStretch(1)
+        self.start_button = _button(start_label(0, lang), "primary", win.start_drive_scan)
+        actions.addWidget(self.start_button)
+        outer.addLayout(actions)
+        self.cards: dict[str, wd.DriveCardWidget] = {}
+        self.models: list[DriveCard] = []
+        self.menu_actions: list[tuple[str, str]] = []
 
-    def refresh(self) -> None:
-        win, lang = self.win, self.win.lang
-        _clear(self.banners)
-        status = win.status
-        if not status.platform_ok:
-            self.banners.addWidget(_banner(Banner("error", tr(lang, "gui.banner.platform"))))
-        elif status.elevated:
-            self.banners.addWidget(_banner(Banner("error", tr(lang, "gui.banner.elevated"))))
-        _clear(self.suggestions)
-        self.suggestion_buttons = []
-        found = win.backend.suggestions()
-        for s in found:
-            button = QPushButton(f"{suggestion_label(s, lang)}\n{clean(s.path)}")
-            button.setMinimumHeight(48)
-            button.setStyleSheet("text-align: left; padding: 6px 12px;")
-            button.clicked.connect(lambda _=False, p=s.path: win.start_scan(p))
-            self.suggestions.addWidget(button)
-            self.suggestion_buttons.append(button)
-        if not found:
-            self.suggestions.addWidget(_plain(tr(lang, "gui.home.no_suggestions")))
-        last = win.backend.latest_scan()
-        if last is not None and last.finished_at is not None:
-            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last.finished_at))
-            self.last.setText(tr(lang, "gui.home.last", root=clean(last.root), when=when))
-            self.last.show()
+    def loading(self) -> None:
+        self.status.setText(tr(self.win.lang, "gui.drives.loading"))
+        self.status.show()
+        self.cards = {}
+        self.grid.set_widgets([wd.SkeletonCard(), wd.SkeletonCard()])
+        self._sync()
+
+    def show_banners(self) -> None:
+        _banners(self.banners, status_banners(self.win.status, self.win.lang))
+
+    def show_cards(self, cards: Sequence[DriveCard], keep: set[str] | None = None) -> None:
+        lang = self.win.lang
+        self.models = list(cards)
+        texts = {"free": tr(lang, "gui.drives.free_label"), "low": tr(lang, "gui.drives.low")}
+        widgets: list[QWidget] = []
+        self.cards = {}
+        for c in cards:
+            w = wd.DriveCardWidget(c, lang, texts)
+            w.set_checked(c.root in keep if keep is not None else c.preselect)
+            w.picked.connect(lambda _root, _on: self._sync())
+            self.cards[c.root] = w
+            widgets.append(w)
+        self.grid.set_widgets(widgets)
+        if not cards:
+            self.status.setText(tr(lang, "gui.drives.none"))
+            self.status.show()
         else:
-            self.last.hide()
+            self.status.hide()
+        self._sync()
+
+    def show_error(self, text: str) -> None:
+        self.cards = {}
+        self.grid.set_widgets([])
+        self.status.setText(tr(self.win.lang, "gui.drives.error", message=text))
+        self.status.show()
+        self._sync()
+
+    def selected(self) -> list[DriveCard]:
+        return [c for c in self.models if c.root in self.cards and self.cards[c.root].checked]
+
+    def last_scans(self) -> list[str]:
+        """Current scans of the selected drives (or of every drive when none selected
+        has one)."""
+        chosen = [c.last_scan_uid for c in self.selected() if c.last_scan_uid]
+        if chosen:
+            return chosen
+        return [c.last_scan_uid for c in self.models if c.scannable and c.last_scan_uid]
+
+    def _sync(self) -> None:
+        n = len(self.selected())
+        self.start_button.setText(start_label(n, self.win.lang))
+        self.start_button.setEnabled(n > 0)
+        self.last_button.setVisible(bool(self.last_scans()))
+
+    def _fill_menu(self) -> None:
+        win, lang = self.win, self.win.lang
+        self.folder_menu.clear()
+        self.menu_actions = []
+        for s in win.backend.suggestions():
+            label = f"{suggestion_label(s, lang)}  ·  {clean(s.path)}"
+            action = self.folder_menu.addAction(wd.amp(label))
+            action.triggered.connect(lambda _=False, p=s.path: win.scan_folder(p))
+            self.menu_actions.append((label, s.path))
+        if self.menu_actions:
+            self.folder_menu.addSeparator()
+        other = self.folder_menu.addAction(tr(lang, "gui.drives.browse"))
+        other.triggered.connect(lambda _=False: win.browse_folder())
 
 
-class _ScanPage(QWidget):
+# --- scanning page -----------------------------------------------------------------------------
+
+
+class ScanCard(QFrame):
+    def __init__(self, target: ScanTarget, lang: str) -> None:
+        super().__init__()
+        self.setObjectName("card")
+        self.setMaximumWidth(820)
+        col = _vbox(self, (24, 22, 24, 22), 14)
+        head = _hbox(spacing=12)
+        self.name = plain(target.name, "name", wrap=False)
+        self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.state = plain("", "state", wrap=False)
+        head.addWidget(self.name, 1)
+        head.addWidget(self.state)
+        col.addLayout(head)
+        self.bar = wd.RunBar()
+        col.addWidget(self.bar)
+        self.stats = QWidget()
+        grid = QGridLayout(self.stats)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(0)
+        self.values: list[QLabel] = []
+        self.labels: list[QLabel] = []
+        for i in range(3):
+            v = plain("0", "stat", wrap=False)
+            label = plain("", "meta")
+            self.values.append(v)
+            self.labels.append(label)
+            grid.addWidget(v, 0, i)
+            grid.addWidget(label, 1, i)
+            grid.setColumnStretch(i, 1)
+        col.addWidget(self.stats)
+        self.current = plain("", "mono", wrap=False)
+        self.current.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        col.addWidget(self.current)
+        self.steps = wd.Steps([tr(lang, "gui.scan.step.read"), tr(lang, "gui.scan.step.grade")])
+        col.addWidget(self.steps)
+        self.error = plain("", "error")
+        col.addWidget(self.error)
+
+    def show_state(self, view: ScanRunView, i: int) -> None:
+        text, tone = view.state(i)
+        self.state.setText(text)
+        self.state.setProperty("tone", tone)
+        self.state.style().unpolish(self.state)
+        self.state.style().polish(self.state)
+        s = view.states[i].value
+        self.bar.set_state(
+            {"running": "running", "done": "done", "failed": "failed"}.get(s, "waiting")
+        )
+        active = s in ("running", "done")
+        self.stats.setVisible(active)
+        self.steps.setVisible(active)
+        if active:
+            for (value, label), vl, ll in zip(view.stats(i), self.values, self.labels, strict=True):
+                vl.setText(value)
+                ll.setText(label)
+            self.steps.set_states(view.steps(i))
+        current = view.current(i)
+        self.current.setText(current)
+        self.current.setToolTip(tip(current))
+        self.current.setVisible(bool(current))
+        self.error.setText(view.errors[i])
+        self.error.setVisible(bool(view.errors[i]))
+
+
+class ScanPage(QWidget):
     def __init__(self, win: MainWindow) -> None:
         super().__init__()
+        self.setObjectName("page")
         self.win = win
         lang = win.lang
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(12)
-        self.title = _plain("", point=16)
-        layout.addWidget(self.title)
-        layout.addWidget(_plain(tr(lang, "gui.scan.only_names")))
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 0)
-        self.bar.setTextVisible(False)
-        layout.addWidget(self.bar)
-        self.counts = _plain(tr(lang, "gui.scan.starting"), point=12)
-        self.speed = _plain("")
-        self.current = _plain("", wrap=False)
-        self.current.setStyleSheet("color: palette(mid);")
-        for w in (self.counts, self.speed, self.current):
-            layout.addWidget(w)
-        layout.addStretch(1)
-        self.cancel = QPushButton(tr(lang, "gui.scan.cancel"))
-        self.cancel.clicked.connect(win.cancel_scan)
-        layout.addWidget(self.cancel, alignment=Qt.AlignmentFlag.AlignRight)
+        outer = _vbox(self)
+        content = QWidget()
+        col = _vbox(content, (48, 40, 48, 8), 24)
+        head, self.title, self.sub = _header()
+        col.addLayout(head)
+        self.cards_box = _vbox(spacing=16)
+        col.addLayout(self.cards_box)
+        col.addStretch(1)
+        outer.addWidget(_scroll(content), 1)
+        foot_w = QWidget()
+        foot_w.setMaximumWidth(820 + 96)
+        foot = _hbox(foot_w, (48, 12, 48, 32), 12)
+        self.note = plain(tr(lang, "gui.scan.cancel_note"), "small")
+        foot.addWidget(self.note, 1)
+        self.back_button = _button(tr(lang, "gui.scan.back"), "", win.show_drives)
+        self.results_button = _button(
+            tr(lang, "gui.scan.open_results"), "primary", win.open_scanned
+        )
+        self.cancel = _button(tr(lang, "gui.scan.cancel"), "", win.cancel_scan)
+        for b in (self.back_button, self.results_button, self.cancel):
+            foot.addWidget(b)
+        outer.addWidget(foot_w)
+        self.view: ScanRunView | None = None
+        self.cards: list[ScanCard] = []
 
-    def start(self, root: str) -> None:
-        self.title.setText(tr(self.win.lang, "gui.scan.title", root=clean(root)))
-        self.counts.setText(tr(self.win.lang, "gui.scan.starting"))
-        self.speed.setText("")
-        self.current.setText("")
+    def start(self, view: ScanRunView) -> None:
+        self.view = view
+        _clear(self.cards_box)
+        self.cards = [ScanCard(t, self.win.lang) for t in view.targets]
+        for c in self.cards:
+            self.cards_box.addWidget(c)
         self.cancel.setEnabled(True)
         self.cancel.setText(tr(self.win.lang, "gui.scan.cancel"))
+        self.refresh()
 
-    def progress(self, p: ScanProgress) -> None:
-        counts, speed, current = progress_lines(p, self.win.lang)
-        self.counts.setText(counts)
-        self.speed.setText(speed)
-        self.current.setText(current)
+    def refresh(self) -> None:
+        view = self.view
+        if view is None:
+            return
+        self.title.setText(view.title())
+        self.sub.setText(view.subtitle())
+        for i, card in enumerate(self.cards):
+            card.show_state(view, i)
+        finished = view.finished
+        self.cancel.setVisible(not finished)
+        self.note.setVisible(not finished)
+        self.back_button.setVisible(finished)
+        self.results_button.setVisible(finished and self.win.scanned is not None)
 
-    def phase(self, phase: str) -> None:
-        key = "gui.scan.judging" if phase == "judging" else "gui.scan.loading"
-        self.speed.setText(tr(self.win.lang, key))
-        self.current.setText("")
+
+# --- results page ------------------------------------------------------------------------------
 
 
-class _ResultsPage(QWidget):
-    COLUMNS = ("gui.col.item", "gui.col.path", "gui.col.size", "gui.col.verdict", "gui.col.reason")
+class DetailPane(QWidget):
+    """The explanation of the current row (plain text only)."""
 
+    def __init__(self, page: ResultsPage) -> None:
+        super().__init__()
+        self.page = page
+        self.setObjectName("transparent")
+        self.box = _vbox(self, (20, 20, 20, 20), 14)
+        self.view: DetailView | None = None
+        self.inside_box = _vbox(spacing=6)
+        self.copied: QLabel | None = None
+        self.open_button: QPushButton | None = None
+        self.inside_button: QPushButton | None = None
+        self.member_boxes: dict[str, QCheckBox] = {}
+        self.details_frame: QFrame | None = None
+        self.inside_anchor: QFrame | None = None
+        self.scroll_pending = False
+
+    def show_view(self, view: DetailView | None) -> None:
+        self.view = view
+        _clear(self.box)
+        self.inside_box = _vbox(spacing=6)
+        self.inside_anchor = None
+        self.scroll_pending = False
+        self.member_boxes = {}
+        self.open_button = self.inside_button = None
+        self.copied = None
+        lang = self.page.win.lang
+        if view is None:
+            self.box.addWidget(plain(tr(lang, "gui.detail.pick"), "secondary"))
+            self.box.addStretch(1)
+            return
+        head = _hbox(spacing=10)
+        head.addWidget(wd.IconTile(view.icon, 36))
+        head.addWidget(wd.GradeChip(view.chip, view.grade.value), 0, Qt.AlignmentFlag.AlignVCenter)
+        head.addStretch(1)
+        self.box.addLayout(head)
+        self.box.addWidget(plain(view.title, "heading"))
+        self.box.addWidget(plain(view.size, "big", wrap=False))
+        self.box.addWidget(_section(tr(lang, "gui.detail.what"), view.what))
+        self.box.addWidget(_section(view.why_title, view.why))
+        how = _section(tr(lang, "gui.detail.how"), view.how)
+        self.box.addWidget(how)
+        if view.command:
+            code = _frame("codebox")
+            cb = _hbox(code, (12, 8, 8, 8), 8)
+            cmd = plain(view.command, "code")
+            cmd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            cb.addWidget(cmd, 1)
+            copy = _button(tr(lang, "gui.detail.copy"), "small")
+            copy.setIcon(wd.button_icon("copy", wd.current().ink2, 14))
+            copy.clicked.connect(lambda _=False, c=view.command: self.page.copy_command(c))
+            cb.addWidget(copy)
+            self.box.addWidget(code)
+            if view.command_note:
+                self.box.addWidget(plain(view.command_note, "meta"))
+            self.copied = plain("", "meta")
+            self.box.addWidget(self.copied)
+            self.copied.hide()
+        if view.note:
+            self.box.addWidget(plain(view.note, "meta"))
+        if view.members:
+            self.box.addWidget(plain(tr(lang, "gui.detail.members"), "section"))
+            for m in view.members:
+                box = QCheckBox(wd.amp(f"{m.title}  ·  {m.size}"))
+                box.setChecked(m.checked)
+                box.setEnabled(m.movable)
+                box.setToolTip(tip(m.path))
+                box.toggled.connect(lambda on, i=m.item_id: self.page.member_toggled(i, on))
+                self.member_boxes[m.item_id] = box
+                self.box.addWidget(box)
+            if view.group_hint:
+                self.box.addWidget(plain(view.group_hint, "meta"))
+        buttons = _hbox(spacing=8)
+        if view.open_path is not None:
+            self.open_button = _button(tr(lang, "gui.detail.open"), "small")
+            self.open_button.setIcon(wd.button_icon("folder", wd.current().ink2, 14))
+            path = view.open_path
+            self.open_button.clicked.connect(lambda _=False: self.page.win.open_path(path))
+            buttons.addWidget(self.open_button)
+        if view.inside is not None:
+            self.inside_button = _button(tr(lang, "gui.detail.inside"), "small")
+            self.inside_button.setIcon(wd.button_icon("search", wd.current().ink2, 14))
+            uid, ipath = view.inside
+            self.inside_button.clicked.connect(
+                lambda _=False: self.page.win.show_inside(uid, ipath)
+            )
+            buttons.addWidget(self.inside_button)
+        buttons.addStretch(1)
+        if buttons.count() > 1:
+            self.box.addLayout(buttons)
+        self.box.addLayout(self.inside_box)
+        if view.path:
+            self.box.addWidget(_frame("divider"))
+            path_label = plain(view.path, "mono")
+            path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.box.addWidget(path_label)
+        more = _button(tr(lang, "gui.detail.more"), "link")
+        more.setCheckable(True)
+        self.details_frame = QFrame()
+        grid = QGridLayout(self.details_frame)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
+        for n, (label, value) in enumerate(view.details):
+            grid.addWidget(plain(label, "meta", wrap=False), n, 0, Qt.AlignmentFlag.AlignTop)
+            v = plain(value, "mono")
+            v.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            grid.addWidget(v, n, 1)
+        grid.setColumnStretch(1, 1)
+        self.details_frame.hide()
+        more.toggled.connect(self.details_frame.setVisible)
+        self.box.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
+        self.box.addWidget(self.details_frame)
+        self.box.addStretch(1)
+
+    def _down(self, path: str) -> Callable[[], None]:
+        return lambda: self.page.win.inside_down(path)
+
+    def show_inside(self, view: InsideView, depth: int) -> None:
+        lang = self.page.win.lang
+        _clear(self.inside_box)
+        self.inside_anchor = _frame("divider")
+        self.inside_box.addWidget(self.inside_anchor)
+        head = _hbox(spacing=6)
+        if depth > 0:
+            up = _button(tr(lang, "gui.inside.up"), "link", self.page.win.inside_up)
+            up.setIcon(wd.button_icon("back", wd.current().accent, 14))
+            head.addWidget(up)
+        head.addWidget(plain(view.title, "section"), 1)
+        self.inside_box.addLayout(head)
+        if not view.entries:
+            self.inside_box.addWidget(plain(view.empty, "meta"))
+        for e in view.entries:
+            row = _hbox(spacing=8)
+            row.addWidget(wd.IconLabel("folder" if e.is_dir else "file", 16, "ink3"))
+            if e.is_dir:
+                name: QWidget = _button(wd.amp(e.name), "link", self._down(e.path))
+                name.setToolTip(tip(e.path))
+            else:
+                name = plain(e.name, wrap=False)
+                name.setToolTip(tip(e.path))
+            name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            row.addWidget(name, 1)
+            row.addWidget(plain(e.size, "strong", wrap=False))
+            self.inside_box.addLayout(row)
+        self.scroll_pending = True
+        QTimer.singleShot(0, self.scroll_to_inside)
+
+    def scroll_to_inside(self) -> None:
+        """Bring the drill-down (below the explanation) into view once laid out."""
+        anchor = self.inside_anchor
+        if not self.scroll_pending or anchor is None:
+            return
+        bar = self.page.detail_scroll.verticalScrollBar()
+        y = anchor.mapTo(self, QPoint(0, 0)).y() - 12
+        if bar.maximum() >= min(y, 1):
+            bar.setValue(y)
+            self.scroll_pending = bar.value() < y  # the layout may still grow
+
+
+class ResultsPage(QWidget):
     def __init__(self, win: MainWindow) -> None:
         super().__init__()
+        self.setObjectName("page")
         self.win = win
         lang = win.lang
         self.model: ResultsModel | None = None
-        self._updating = False
-        self._items: dict[int, QTreeWidgetItem] = {}
-        self._groups: dict[str, QTreeWidgetItem] = {}
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(10)
-        self.summary = _plain("", point=17)
-        self.scan_line = _plain("")
-        layout.addWidget(self.summary)
-        layout.addWidget(self.scan_line)
-        self.banners = QVBoxLayout()
-        layout.addLayout(self.banners)
-        layout.addWidget(_plain(tr(lang, "gui.results.hint")))
-        tools = QHBoxLayout()
-        self.defaults = QPushButton(tr(lang, "gui.results.defaults"))
-        self.defaults.clicked.connect(self._reset)
-        self.clear_button = QPushButton(tr(lang, "gui.results.clear"))
-        self.clear_button.clicked.connect(self._clear_selection)
-        self.open_button = QPushButton(tr(lang, "gui.results.open"))
-        self.open_button.clicked.connect(self._open_current)
-        self.open_button.setEnabled(False)
-        tools.addWidget(self.defaults)
-        tools.addWidget(self.clear_button)
-        tools.addWidget(self.open_button)
-        tools.addStretch(1)
-        layout.addLayout(tools)
-        self.tree = QTreeWidget()
-        self.tree.setColumnCount(len(self.COLUMNS))
-        self.tree.setHeaderLabels([tr(lang, c) for c in self.COLUMNS])
-        self.tree.setUniformRowHeights(True)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        header = self.tree.header()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
-        self.tree.setColumnWidth(0, 300)
-        self.tree.setColumnWidth(4, 260)
-        self.tree.itemChanged.connect(self._on_changed)
-        self.tree.currentItemChanged.connect(self._on_current)
-        self.tree.customContextMenuRequested.connect(self._menu)
-        layout.addWidget(self.tree, 3)
-        self.commands_title = _plain(tr(lang, "gui.results.commands"), point=11)
-        layout.addWidget(self.commands_title)
-        self.commands = QTableWidget(0, 4)
-        self.commands.setHorizontalHeaderLabels(
-            [tr(lang, "gui.col.command"), tr(lang, "gui.col.for"), tr(lang, "gui.col.size"), ""]
+        outer = _vbox(self)
+        top = QWidget()
+        tcol = _vbox(top, (40, 32, 40, 0), 16)
+        head, self.title, self.sub = _header("title")
+        tcol.addLayout(head)
+        self.banners = _vbox(spacing=8)
+        tcol.addLayout(self.banners)
+        self.chips_row = _hbox(spacing=8)
+        tcol.addLayout(self.chips_row)
+        bins = _hbox(spacing=12)
+        self.bins = [wd.GradeBin() for _ in Grade]
+        for g, b in zip(Grade, self.bins, strict=True):
+            b.clicked.connect(lambda _=False, grade=g: self._grade_clicked(grade))
+            bins.addWidget(b)
+        tcol.addLayout(bins)
+        self.notices = _vbox(spacing=4)
+        tcol.addLayout(self.notices)
+        outer.addWidget(top)
+        mid = _hbox(margins=(40, 16, 40, 16), spacing=20)
+        listp = _frame("panel")
+        lcol = _vbox(listp, (1, 1, 1, 1))
+        lhead = _hbox(margins=(16, 10, 12, 10), spacing=4)
+        self.list_label = plain("", "meta", wrap=False)
+        lhead.addWidget(self.list_label, 1)
+        self.safe_button = _button(tr(lang, "gui.results.select_safe"), "link", self._select_safe)
+        self.safe_button.setToolTip(tip(tr(lang, "gui.results.select_safe_tip")))
+        self.defaults = _button(tr(lang, "gui.results.defaults"), "link", self._reset)
+        self.clear_button = _button(tr(lang, "gui.results.clear"), "link", self._clear_selection)
+        for link in (self.safe_button, self.defaults, self.clear_button):
+            lhead.addWidget(link)
+        lcol.addLayout(lhead)
+        lcol.addWidget(_frame("divider"))
+        self.list_model = wd.RowListModel(self)
+        self.list = wd.RowList()
+        self.list.setModel(self.list_model)
+        self.list.setItemDelegate(wd.RowDelegate(self.list))
+        self.list.toggle.connect(self.toggle_row)
+        self.list.selectionModel().currentChanged.connect(lambda *_: self._current_changed())
+        lcol.addWidget(self.list, 1)
+        self.empty = plain("", "secondary")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setContentsMargins(16, 32, 16, 32)
+        lcol.addWidget(self.empty)
+        mid.addWidget(listp, 1)
+        self.detail_panel = _frame("panel")
+        self.detail_panel.setFixedWidth(360)
+        dcol = _vbox(self.detail_panel, (1, 1, 1, 1))
+        self.detail = DetailPane(self)
+        self.detail_scroll = _scroll(self.detail)
+        self.detail_scroll.verticalScrollBar().rangeChanged.connect(
+            lambda *_: self.detail.scroll_to_inside()
         )
-        self.commands.verticalHeader().hide()
-        self.commands.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        ch = self.commands.horizontalHeader()
-        ch.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        ch.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        ch.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        ch.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.commands.setMaximumHeight(150)
-        layout.addWidget(self.commands, 1)
-        self.copied = _plain("")
-        layout.addWidget(self.copied)
-        bottom = QHBoxLayout()
-        self.rescan = QPushButton(tr(lang, "gui.results.rescan"))
-        self.rescan.clicked.connect(win.show_home)
-        self.selection = _plain("", wrap=False, point=11)
-        self.move_button = QPushButton(tr(lang, "gui.results.move"))
-        self.move_button.setMinimumHeight(36)
-        self.move_button.clicked.connect(win.request_move)
-        bottom.addWidget(self.rescan)
-        bottom.addStretch(1)
-        bottom.addWidget(self.selection)
-        bottom.addWidget(self.move_button)
-        layout.addLayout(bottom)
+        dcol.addWidget(self.detail_scroll)
+        mid.addWidget(self.detail_panel)
+        outer.addLayout(mid, 1)
+        bar = _frame("bottombar")
+        bb = _hbox(bar, (40, 14, 40, 14), 16)
+        self.selection = plain("", "strong", wrap=False)
+        self.freed = plain("", "strong", wrap=False)
+        self.fine = plain(tr(lang, "gui.results.fine"), "meta")
+        self.fine.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        bb.addWidget(self.selection)
+        bb.addWidget(plain("·", "meta", wrap=False))
+        bb.addWidget(self.freed)
+        bb.addWidget(self.fine, 1)
+        self.move_button = _button(tr(lang, "gui.results.move"), "primary", win.request_move)
+        bb.addWidget(self.move_button)
+        outer.addWidget(bar)
+        self.chip_buttons: dict[str, QPushButton] = {}
+        self.stale_shown = False
 
     # -- filling -------------------------------------------------------------------------
 
-    def show_model(self, model: ResultsModel, recoverable_days: int | None) -> None:
+    def show_model(self, model: ResultsModel) -> None:
         self.model = model
-        self.summary.setText(model.summary_text())
-        self.scan_line.setText(model.scan_text())
-        _clear(self.banners)
-        for b in model.banners(recoverable_days):
-            self.banners.addWidget(_banner(b))
-        self._fill_tree(model)
-        self._fill_commands(model)
-        self.copied.setText("")
-        self._sync()
+        self.stale_shown = model.stale
+        self.title.setText(model.title())
+        self.sub.setText(model.subtitle())
+        _banners(self.banners, model.banners())
+        _clear(self.chips_row)
+        self.chip_buttons = {}
+        free = {f"{c.letter}:": c.free for c in self.win.drives.models if c.free}
+        for chip in model.chips(free):
+            b = _button(chip.label, "chip")
+            b.setCheckable(True)
+            b.setFixedHeight(30)
+            b.clicked.connect(lambda _=False, k=chip.key: self._drive_clicked(k))
+            self.chip_buttons[chip.key] = b
+            self.chips_row.addWidget(b)
+        self.chips_row.addStretch(1)
+        _clear(self.notices)
+        for text in model.notices():
+            row = _hbox(spacing=8)
+            row.addWidget(wd.IconLabel("info", 16, "ink3"))
+            row.addWidget(plain(text, "small"), 1)
+            self.notices.addLayout(row)
+        self.refresh(keep_current=False)
 
-    def _row_item(self, parent: QTreeWidgetItem, row: ResultRow) -> QTreeWidgetItem:
-        item = QTreeWidgetItem(parent)
-        item.setText(0, row.title)
-        item.setText(1, row.path)
-        item.setToolTip(1, tip(row.full_path))
-        item.setText(2, format_size(row.size))
-        item.setTextAlignment(2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        item.setText(3, row.badge)
-        item.setText(4, row.reason)
-        item.setToolTip(4, tip(row.reason))
-        color = _RISK_COLORS.get(row.risk)
-        if color is not None:
-            item.setForeground(3, QColor(color))
-            font = item.font(3)
-            font.setBold(True)
-            item.setFont(3, font)
-        item.setData(0, _ROLE, ("row", row))
-        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        if row.checkable and row.finding_id is not None:
-            item.setFlags(flags | Qt.ItemFlag.ItemIsUserCheckable)
-            self._items[row.finding_id] = item
-        else:
-            item.setFlags(flags)
-            grey = self.palette().color(self.palette().ColorRole.PlaceholderText)
-            for col in (0, 1, 2, 4):
-                item.setForeground(col, grey)
-        return item
-
-    def _fill_tree(self, model: ResultsModel) -> None:
-        self._updating = True
-        try:
-            self.tree.clear()
-            self._items.clear()
-            self._groups.clear()
-            for g in model.groups:
-                top = QTreeWidgetItem(self.tree)
-                top.setText(0, f"{g.title}  —  {len(g.rows):,} · {format_size(g.size)}")
-                top.setFirstColumnSpanned(True)
-                font = top.font(0)
-                font.setBold(True)
-                top.setFont(0, font)
-                top.setToolTip(0, tip(g.note))
-                top.setData(0, _ROLE, ("group", g.key))
-                flags = Qt.ItemFlag.ItemIsEnabled
-                if g.checkable:
-                    top.setFlags(flags | Qt.ItemFlag.ItemIsUserCheckable)
-                    self._groups[g.key] = top
-                else:
-                    top.setFlags(flags)
-                for row in g.rows:
-                    self._row_item(top, row)
-                if g.hidden:
-                    more = QTreeWidgetItem(top)
-                    more.setText(0, tr(model.lang, "gui.results.more_blocked", n=g.hidden))
-                    more.setFlags(Qt.ItemFlag.ItemIsEnabled)
-                top.setExpanded(g.key not in ("blocked",))
-        finally:
-            self._updating = False
-
-    def _fill_commands(self, model: ResultsModel) -> None:
-        self.commands.setRowCount(len(model.commands))
-        for i, c in enumerate(model.commands):
-            cell = QTableWidgetItem(c.command)
-            cell.setFont(QFont("Consolas" if sys.platform == "win32" else "Monospace"))
-            cell.setToolTip(tip(c.note))
-            self.commands.setItem(i, 0, cell)
-            self.commands.setItem(i, 1, QTableWidgetItem(c.title))
-            self.commands.setItem(i, 2, QTableWidgetItem(format_size(c.size)))
-            button = QPushButton(tr(model.lang, "gui.results.copy"))
-            button.clicked.connect(lambda _=False, text=c.command: self.copy_command(text))
-            self.commands.setCellWidget(i, 3, button)
-        visible = bool(model.commands)
-        self.commands.setVisible(visible)
-        self.commands_title.setVisible(visible)
-
-    # -- interaction ---------------------------------------------------------------------
-
-    def copy_command(self, command: str) -> None:
-        QGuiApplication.clipboard().setText(command)
-        self.copied.setText(tr(self.win.lang, "gui.results.copied", command=command))
-
-    def _on_changed(self, item: QTreeWidgetItem, column: int) -> None:
-        if self._updating or column != 0 or self.model is None:
-            return
-        data = item.data(0, _ROLE)
-        if not isinstance(data, tuple):
-            return
-        kind, value = data
-        if kind == "group":
-            self.model.toggle_group(value)
-        elif kind == "row" and value.finding_id is not None:
-            self.model.set_checked(value.finding_id, item.checkState(0) == Qt.CheckState.Checked)
-        self._sync()
-
-    def _sync(self) -> None:
-        """Mirror the model's selection into the check boxes and the bottom bar."""
+    def refresh(self, *, keep_current: bool = True) -> None:
         model = self.model
         if model is None:
             return
-        self._updating = True
-        try:
-            checked, unchecked = Qt.CheckState.Checked, Qt.CheckState.Unchecked
-            for fid, item in self._items.items():
-                item.setCheckState(0, checked if model.is_checked(fid) else unchecked)
-            states = {"all": checked, "some": Qt.CheckState.PartiallyChecked, "none": unchecked}
-            for key, item in self._groups.items():
-                item.setCheckState(0, states[model.group_state(key)])
-        finally:
-            self._updating = False
-        self.selection.setText(model.selection_text())
-        self.move_button.setEnabled(model.can_clean and bool(model.selected))
+        current = self.current_key() if keep_current else None
+        rows = model.visible_rows()
+        self.list_model.set_rows(rows, model.row_state, model.lang)
+        self.list_label.setText(model.list_header())
+        self.list.setVisible(bool(rows))
+        self.empty.setVisible(not rows)
+        self.empty.setText(model.empty_text())
+        for key, b in self.chip_buttons.items():
+            b.setChecked(key == model.drive_filter)
+        for v, grade_bin in zip(model.bins(), self.bins, strict=True):
+            grade_bin.set_view(
+                v,
+                checked=model.grade_filter is v.grade,
+                dimmed=model.grade_filter not in (None, v.grade),
+            )
+        target = next((n for n, r in enumerate(rows) if r.key == current), 0 if rows else -1)
+        if target >= 0:
+            self.list.setCurrentIndex(self.list_model.index(target))
+        self._current_changed()
+        self._sync()
+
+    def _sync(self) -> None:
+        model = self.model
+        if model is None:
+            return
+        count, freed = model.selection_text()
+        self.selection.setText(count)
+        self.freed.setText(freed)
+        if model.stale != self.stale_shown:  # results left open have aged past 24 hours
+            self.stale_shown = model.stale
+            _banners(self.banners, model.banners())
+        self.move_button.setEnabled(
+            model.can_clean and bool(model.selected) and self.win.busy is None
+        )
+        self.list_model.changed()
+        self.list.viewport().update()
+
+    # -- interaction ---------------------------------------------------------------------
+
+    def current_key(self) -> str | None:
+        index = self.list.currentIndex()
+        row = index.data(wd.ROW_ROLE) if index.isValid() else None
+        return row.key if row is not None else None
+
+    def select_key(self, key: str) -> bool:
+        for n, r in enumerate(self.list_model.rows):
+            if r.key == key:
+                self.list.setCurrentIndex(self.list_model.index(n))
+                return True
+        return False
+
+    def _current_changed(self) -> None:
+        key = self.current_key()
+        model = self.model
+        self.win.reset_inside()
+        self.detail.show_view(model.detail(key) if model is not None and key is not None else None)
+
+    def toggle_row(self, key: str) -> None:
+        if self.model is None:
+            return
+        self.model.toggle_row(key)
+        self._sync()
+        if key == self.current_key():
+            self._refresh_members()
+
+    def member_toggled(self, item_id: str, on: bool) -> None:
+        if self.model is not None:
+            self.model.set_item(item_id, on)
+            self._sync()
+
+    def _refresh_members(self) -> None:
+        model = self.model
+        if model is None:
+            return
+        for item_id, box in self.detail.member_boxes.items():
+            box.blockSignals(True)
+            box.setChecked(model.is_checked(item_id))
+            box.blockSignals(False)
+
+    def _grade_clicked(self, grade: Grade) -> None:
+        if self.model is not None:
+            self.model.set_grade(grade)
+            self.refresh()
+
+    def _drive_clicked(self, key: str) -> None:
+        if self.model is not None:
+            self.model.set_drive(key)
+            self.refresh()
+
+    def _select_safe(self) -> None:
+        if self.model is not None:
+            self.model.select_safe()
+            self._sync()
+            self._refresh_members()
 
     def _reset(self) -> None:
         if self.model is not None:
             self.model.reset()
             self._sync()
+            self._refresh_members()
 
     def _clear_selection(self) -> None:
         if self.model is not None:
             self.model.clear()
             self._sync()
+            self._refresh_members()
 
-    def _current_row(self) -> ResultRow | None:
-        item = self.tree.currentItem()
-        data = item.data(0, _ROLE) if item is not None else None
-        if isinstance(data, tuple) and data[0] == "row":
-            row: ResultRow = data[1]
-            return row
-        return None
-
-    def _on_current(self, *_: object) -> None:
-        row = self._current_row()
-        self.open_button.setEnabled(row is not None and row.raw_path is not None)
-
-    def _open_current(self) -> None:
-        row = self._current_row()
-        if row is not None and row.raw_path is not None:
-            self.win.open_path(row.raw_path)
-
-    def _menu(self, pos: Any) -> None:
-        row = self._current_row()
-        if row is None or row.raw_path is None:
-            return
-        menu = QMenu(self)
-        action = QAction(tr(self.win.lang, "gui.results.open"), menu)
-        path = row.raw_path
-        action.triggered.connect(lambda: self.win.open_path(path))
-        menu.addAction(action)
-        menu.exec(self.tree.viewport().mapToGlobal(pos))
-
-    # -- test helpers ----------------------------------------------------------------------
-
-    def tree_item(self, finding_id: int) -> QTreeWidgetItem | None:
-        return self._items.get(finding_id)
-
-    def group_item(self, key: str) -> QTreeWidgetItem | None:
-        return self._groups.get(key)
-
-    def all_rows(self) -> list[tuple[QTreeWidgetItem, ResultRow]]:
-        out: list[tuple[QTreeWidgetItem, ResultRow]] = []
-        for i in range(self.tree.topLevelItemCount()):
-            top = self.tree.topLevelItem(i)
-            if top is None:
-                continue
-            for j in range(top.childCount()):
-                child = top.child(j)
-                data = child.data(0, _ROLE) if child is not None else None
-                if child is not None and isinstance(data, tuple) and data[0] == "row":
-                    out.append((child, data[1]))
-        return out
+    def copy_command(self, command: str) -> None:
+        QGuiApplication.clipboard().setText(command)
+        if self.detail.copied is not None:
+            self.detail.copied.setText(tr(self.win.lang, "gui.detail.copied"))
+            self.detail.copied.show()
 
 
-class _ExecutePage(QWidget):
+# --- moving page -------------------------------------------------------------------------------
+
+
+class ExecutePage(QWidget):
     def __init__(self, win: MainWindow) -> None:
         super().__init__()
+        self.setObjectName("page")
         self.win = win
         lang = win.lang
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.setSpacing(10)
-        self.title = _plain(tr(lang, "gui.execute.title"), point=16)
-        layout.addWidget(self.title)
-        self.note = _plain(tr(lang, "gui.execute.note"))
-        layout.addWidget(self.note)
+        col = _vbox(self, (48, 40, 48, 32), 18)
+        head, self.title, self.sub = _header()
+        col.addLayout(head)
         self.bar = QProgressBar()
-        layout.addWidget(self.bar)
-        self.status = _plain("")
-        layout.addWidget(self.status)
-        self.banners = QVBoxLayout()
-        layout.addLayout(self.banners)
-        self.table = QTreeWidget()
-        self.table.setRootIsDecorated(False)
-        self.table.setHeaderLabels(
-            [tr(lang, "gui.col.outcome"), tr(lang, "gui.col.path"), tr(lang, "gui.col.reason")]
-        )
-        self.table.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.setColumnWidth(0, 160)
-        layout.addWidget(self.table, 1)
-        self.summary = QVBoxLayout()
-        layout.addLayout(self.summary)
-        buttons = QHBoxLayout()
-        self.history_button = QPushButton(tr(lang, "gui.result.history"))
-        self.history_button.clicked.connect(win.show_history)
-        self.home_button = QPushButton(tr(lang, "gui.result.home"))
-        self.home_button.clicked.connect(win.show_home)
+        self.bar.setTextVisible(False)
+        col.addWidget(self.bar)
+        self.status = plain("", "meta")
+        col.addWidget(self.status)
+        self.banners = _vbox(spacing=8)
+        col.addLayout(self.banners)
+        self.tiles = _hbox(spacing=12)
+        col.addLayout(self.tiles)
+        panel = _frame("panel")
+        pc = _vbox(panel, (1, 1, 1, 1))
+        self.outcomes = wd.OutcomeListModel(self)
+        self.table = QListViewNoFocus()
+        self.table.setModel(self.outcomes)
+        self.table.setItemDelegate(wd.OutcomeDelegate(self.table))
+        pc.addWidget(self.table)
+        col.addWidget(panel, 1)
+        self.lines = _vbox(spacing=4)
+        col.addLayout(self.lines)
+        buttons = _hbox(spacing=10)
         buttons.addStretch(1)
+        self.history_button = _button(tr(lang, "gui.result.history"), "", win.show_history)
+        self.home_button = _button(tr(lang, "gui.result.home"), "primary", win.show_drives)
         buttons.addWidget(self.history_button)
         buttons.addWidget(self.home_button)
-        layout.addLayout(buttons)
+        col.addLayout(buttons)
         self.view: ExecutionView | None = None
 
     def start(self, view: ExecutionView) -> None:
+        lang = self.win.lang
         self.view = view
-        self.title.setText(tr(self.win.lang, "gui.execute.title"))
-        self.table.clear()
+        self.title.setText(tr(lang, "gui.execute.title"))
+        self.sub.setText(tr(lang, "gui.execute.note"))
+        self.sub.show()
+        self.outcomes.clear()
         _clear(self.banners)
-        _clear(self.summary)
+        _clear(self.tiles)
+        _clear(self.lines)
         self.bar.setRange(0, max(1, view.total))
         self.bar.setValue(0)
         self.status.setText(view.progress_text())
+        self.status.show()
         self.history_button.setEnabled(False)
         self.home_button.setEnabled(False)
 
     def add(self, row: OutcomeRow) -> None:
-        item = QTreeWidgetItem(self.table, [row.label, row.path, row.reason])
-        item.setToolTip(1, tip(row.recycle_path or row.path))
-        item.setToolTip(2, tip(row.reason))
-        if not row.ok:
-            serious = row.alarm or row.unfinished or row.outcome == "permanent"
-            item.setForeground(0, QColor("#c0392b" if serious else "#c47f00"))
+        self.outcomes.append(row)
         if self.view is not None:
             self.bar.setValue(min(self.view.done, self.bar.maximum()))
             self.status.setText(self.view.progress_text())
 
-    def finish(self, report: ExecutionReport | None, error: str | None = None) -> None:
-        """Show the outcome. Without a report (the move raised) the page says "Not
-        completed", the progress bar stays where it was, and the alarm / "check the
-        Recycle Bin" state is still derived from the items reported before the error."""
-        lang = self.win.lang
+    def finish(self, report: MoveReport | None, error: str | None = None) -> None:
+        """Show the outcome. Without a report or with an error the page says "Not
+        finished", the progress bar stays where it was, and the alarm / "check the
+        Recycle Bin" state is derived from the items reported before the error."""
         view = self.view
-        completed = report is not None and error is None
-        self.title.setText(
-            tr(lang, "gui.result.title" if completed else "gui.result.not_completed")
-        )
-        if completed:
-            self.bar.setValue(self.bar.maximum())
-        elif view is not None:
-            self.bar.setValue(min(view.done, self.bar.maximum()))
-        if report is not None and view is not None:
-            for row in view.finish(report):
-                QTreeWidgetItem(self.table, [row.label, row.path, row.reason])
-        if view is not None:
-            for b in view.banners():
-                self.banners.addWidget(_banner(b))
+        if view is None:
+            return
+        done = view.finish(report)
+        self.title.setText(done.title)
+        self.sub.setText("")
+        self.sub.hide()
+        completed = report is not None and report.error is None and error is None
+        self.bar.setValue(self.bar.maximum() if completed else min(view.done, self.bar.maximum()))
+        _banners(self.banners, view.banners())
         if error is not None:
-            self.banners.addWidget(_banner(Banner("error", error)))
-        if view is not None:
-            lines = view.summary_lines(report) if report is not None else view.stopped_lines()
-            for line in lines:
-                self.summary.addWidget(_plain(line))
+            self.banners.addWidget(wd.BannerFrame(Banner("error", error)))
+        for label, value in done.tiles:
+            tile = _frame("card")
+            tb = _vbox(tile, (16, 12, 16, 12), 2)
+            tb.addWidget(plain(label, "meta"))
+            tb.addWidget(plain(value, "number", wrap=False))
+            self.tiles.addWidget(tile, 1)
+        for line in done.lines:
+            self.lines.addWidget(plain(line, "secondary"))
         self.status.setText("")
+        self.status.hide()
         self.history_button.setEnabled(True)
         self.home_button.setEnabled(True)
 
 
-class _HistoryPage(QWidget):
+class QListViewNoFocus(QListView):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setUniformItemSizes(True)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+
+
+# --- history page ------------------------------------------------------------------------------
+
+
+class HistoryPage(QWidget):
     COLUMNS = (
-        "history_time",
-        "gui.col.outcome",
-        "gui.col.size",
-        "history_original",
-        "gui.col.bin",
-        "history_in_bin",
+        "gui.history.col.when",
+        "gui.history.col.outcome",
+        "gui.history.col.size",
+        "gui.history.col.path",
+        "gui.history.col.in_bin",
     )
 
     def __init__(self, win: MainWindow) -> None:
         super().__init__()
+        self.setObjectName("page")
         self.win = win
         lang = win.lang
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.addWidget(_plain(tr(lang, "gui.history.title"), point=16))
-        self.info = _plain("")
-        layout.addWidget(self.info)
+        col = _vbox(self, (48, 40, 48, 32), 20)
+        head, self.title, self.sub = _header()
+        self.title.setText(tr(lang, "gui.history.title"))
+        self.sub.setText(tr(lang, "gui.history.subtitle"))
+        col.addLayout(head)
+        self.info = plain("", "secondary")
+        col.addWidget(self.info)
+        panel = _frame("panel")
+        pc = _vbox(panel, (1, 1, 1, 1))
         self.table = QTableWidget(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels([tr(lang, c) for c in self.COLUMNS])
         self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(42)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.table, 1)
-        self.storage_sense = _plain("")
-        layout.addWidget(self.storage_sense)
-        back = QPushButton(tr(lang, "gui.back"))
-        back.clicked.connect(win.go_back)
-        layout.addWidget(back, alignment=Qt.AlignmentFlag.AlignRight)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        header = self.table.horizontalHeader()
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        header.setHighlightSections(False)
+        header.setMinimumSectionSize(72)
+        size_header = QTableWidgetItem(tr(lang, self.COLUMNS[2]))
+        size_header.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.table.setHorizontalHeaderItem(2, size_header)
+        for n in range(len(self.COLUMNS)):
+            mode = (
+                QHeaderView.ResizeMode.Stretch
+                if n == 3
+                else QHeaderView.ResizeMode.ResizeToContents
+            )
+            header.setSectionResizeMode(n, mode)
+        pc.addWidget(self.table)
+        col.addWidget(panel, 1)
+        self.storage_sense = plain("", "meta")
+        col.addWidget(self.storage_sense)
 
     def show_history(self, payload: tuple[Any, Any]) -> None:
         history, ss = payload
         lang = self.win.lang
         rows = history_rows(history, lang)
         self.table.setRowCount(len(rows))
+        t = wd.current()
+        tones = {"ok": t.safe, "warn": t.check, "bad": t.risk}
         for i, r in enumerate(rows):
-            for j, text in enumerate((r.when, r.outcome, r.size, r.path, r.bin_path, r.in_bin)):
+            for j, text in enumerate((r.when, r.outcome, r.size, r.path, r.in_bin)):
                 cell = QTableWidgetItem(text)
-                cell.setToolTip(tip(text))
+                cell.setToolTip(tip(f"{r.path}\n{r.bin_path}" if j == 3 else text))
+                if j == 1:
+                    cell.setForeground(QColor(tones.get(r.tone, t.ink)))
+                if j == 2:
+                    cell.setTextAlignment(
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+                    )
                 self.table.setItem(i, j, cell)
         info = [] if rows else [tr(lang, "gui.history.empty")]
         if history.skipped:
             info.append(tr(lang, "history_skipped", n=history.skipped))
         self.info.setText("\n".join(info))
+        self.info.setVisible(bool(info))
         self.storage_sense.setText(storage_sense_line(ss, lang))
 
     def show_error(self, text: str) -> None:
         self.table.setRowCount(0)
         self.info.setText(text)
+        self.info.show()
 
 
-class _AboutPage(QWidget):
-    def __init__(self, win: MainWindow) -> None:
-        super().__init__()
-        self.win = win
-        lang = win.lang
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 22, 24, 22)
-        layout.addWidget(_plain(tr(lang, "gui.about.title"), point=16))
-        layout.addWidget(_plain(tr(lang, "gui.about.version", version=__version__)))
-        layout.addWidget(_plain(qt_notice(lang)))
-        links = QHBoxLayout()
-        self.doc_buttons: dict[str, QPushButton] = {}
-        for name, key in (
-            ("notices", "gui.about.notices"),
-            ("lgpl", "gui.about.lgpl"),
-            ("license", "gui.about.license"),
-        ):
-            button = QPushButton(tr(lang, key))
-            button.clicked.connect(lambda _=False, n=name: win.open_document(n))
-            links.addWidget(button)
-            self.doc_buttons[name] = button
-        self.run_button = QPushButton(tr(lang, "gui.about.run"))
-        self.run_button.clicked.connect(win.run_diagnostics)
-        links.addStretch(1)
-        links.addWidget(self.run_button)
-        layout.addLayout(links)
-        self.summary = _plain("")
-        layout.addWidget(self.summary)
-        self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["", tr(lang, "gui.col.item"), tr(lang, "gui.col.value")])
-        self.tree.setColumnWidth(0, 70)
-        self.tree.setColumnWidth(1, 220)
-        layout.addWidget(self.tree, 1)
-        back = QPushButton(tr(lang, "gui.back"))
-        back.clicked.connect(win.go_back)
-        layout.addWidget(back, alignment=Qt.AlignmentFlag.AlignRight)
-
-    def running(self) -> None:
-        self.summary.setText(tr(self.win.lang, "gui.about.running"))
-        self.run_button.setEnabled(False)
-
-    def show_report(self, report: Any) -> None:
-        lang = self.win.lang
-        self.tree.clear()
-        for title, checks in diagnostics_rows(report, lang):
-            # A spanned row shows only column 0, so the section title goes there.
-            top = QTreeWidgetItem(self.tree, [title])
-            top.setFirstColumnSpanned(True)
-            font = top.font(0)
-            font.setBold(True)
-            top.setFont(0, font)
-            for status, name, value, hint in checks:
-                child = QTreeWidgetItem(top, [status, name, value])
-                child.setToolTip(2, tip(f"{value}\n{hint}" if hint else value))
-                if hint:
-                    QTreeWidgetItem(child, ["", "", f"-> {hint}"])
-            top.setExpanded(True)
-        self.summary.setText(diagnostics_summary(report, lang))
-        self.run_button.setEnabled(True)
-
-    def show_error(self, text: str) -> None:
-        self.summary.setText(text)
-        self.run_button.setEnabled(True)
+# --- diagnostics and about ---------------------------------------------------------------------
 
 
 def qt_notice(lang: str) -> str:
@@ -950,6 +1247,102 @@ def qt_notice(lang: str) -> str:
     from PySide6 import QtCore
 
     return tr(lang, "gui.about.qt", qt=QtCore.qVersion(), pyside=PySide6.__version__)
+
+
+class AboutPage(QWidget):
+    def __init__(self, win: MainWindow) -> None:
+        super().__init__()
+        self.setObjectName("page")
+        self.win = win
+        lang = win.lang
+        outer = _vbox(self)
+        content = QWidget()
+        col = _vbox(content, (48, 40, 48, 32), 20)
+        head, self.title, self.sub = _header()
+        self.title.setText(tr(lang, "gui.about.title"))
+        self.sub.setText(tr(lang, "gui.about.subtitle"))
+        col.addLayout(head)
+        about = _frame("card")
+        about.setMaximumWidth(860)
+        ac = _vbox(about, (24, 20, 24, 20), 8)
+        ac.addWidget(plain(tr(lang, "gui.about.version", version=__version__), "strong"))
+        ac.addWidget(plain(qt_notice(lang), "secondary"))
+        links = _hbox(spacing=8)
+        self.doc_buttons: dict[str, QPushButton] = {}
+        for name, key in (
+            ("notices", "gui.about.notices"),
+            ("lgpl", "gui.about.lgpl"),
+            ("license", "gui.about.license"),
+        ):
+            button = _button(tr(lang, key), "small")
+            button.clicked.connect(lambda _=False, n=name: win.open_document(n))
+            links.addWidget(button)
+            self.doc_buttons[name] = button
+        links.addStretch(1)
+        ac.addLayout(links)
+        col.addWidget(about)
+        run = _hbox(spacing=16)
+        self.run_button = _button(tr(lang, "gui.about.run"), "primary", win.run_diagnostics)
+        run.addWidget(self.run_button)
+        self.summary = plain(tr(lang, "gui.about.hint"), "secondary")
+        run.addWidget(self.summary, 1)
+        col.addLayout(run)
+        self.sections_box = _vbox(spacing=16)
+        col.addLayout(self.sections_box)
+        col.addStretch(1)
+        outer.addWidget(_scroll(content))
+        self.section_titles: list[QLabel] = []
+        self.status_chips: list[wd.ToneChip] = []
+
+    def running(self) -> None:
+        self.summary.setText(tr(self.win.lang, "gui.about.running"))
+        self.run_button.setEnabled(False)
+
+    def show_report(self, report: Any) -> None:
+        lang = self.win.lang
+        _clear(self.sections_box)
+        self.section_titles = []
+        self.status_chips = []
+        for title, checks in diagnostics_rows(report, lang):
+            card = _frame("card")
+            card.setMaximumWidth(860)
+            cc = _vbox(card, (24, 18, 24, 18), 12)
+            label = plain(title, "name", wrap=False)
+            self.section_titles.append(label)
+            cc.addWidget(label)
+            for c in checks:
+                row = _hbox(spacing=14)
+                chip = wd.ToneChip(c.status, c.tone)
+                self.status_chips.append(chip)
+                row.addWidget(chip, 0, Qt.AlignmentFlag.AlignTop)
+                text = _vbox(spacing=2)
+                name = plain(c.title, "strong")
+                text.addWidget(name)
+                if c.value:
+                    text.addWidget(plain(c.value, "secondary"))
+                if c.hint:
+                    text.addWidget(plain(c.hint, "meta"))
+                row.addLayout(text, 1)
+                cc.addLayout(row)
+            self.sections_box.addWidget(card)
+        self.summary.setText(diagnostics_summary(report, lang))
+        self.run_button.setEnabled(True)
+
+    def show_error(self, text: str) -> None:
+        self.summary.setText(text)
+        self.run_button.setEnabled(True)
+
+
+# --- the window --------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ScanRunResult:
+    """What a scan run task returns."""
+
+    data: SpaceData | None
+    """The space view of the scans that finished (None when none did or on cancel)."""
+    cancelled: bool = False
 
 
 class MainWindow(QMainWindow):
@@ -964,6 +1357,7 @@ class MainWindow(QMainWindow):
         url_opener: Callable[[QUrl], object] = QDesktopServices.openUrl,
         shutdown_block: ShutdownBlock | None = None,
         move_mutex: MoveMutex | None = None,
+        theme: str | None = None,
     ) -> None:
         super().__init__()
         self.backend = backend
@@ -981,21 +1375,44 @@ class MainWindow(QMainWindow):
         self.status = backend.clean_status()
         self.busy: str | None = None
         self.results_model: ResultsModel | None = None
+        self.scan_view: ScanRunView | None = None
+        self.scanned: SpaceData | None = None
         self.execution: ExecutionView | None = None
-        self.last_report: ExecutionReport | None = None
+        self.last_report: MoveReport | None = None
+        self.inside_stack: list[tuple[str, str]] = []
+        self.moved_ids: set[str] = set()
+        """``SpaceItem.id`` of everything moved in this session: never offered again, also
+        when the same results are opened again ("open the last results")."""
+        self._inside_gen = 0
         self._cancel: threading.Event | None = None
-        self._back: QWidget | None = None
+        self._theme_override = theme if theme is not None else os.environ.get("STADV_THEME")
+        self.theme_name = "light"
         self.setWindowTitle("Storage Advisor")
-        self.resize(QSize(1100, 760))
+        self.setMinimumSize(QSize(900, 620))
+        lang = self.lang
+        self.nav = wd.NavRail(
+            [
+                ("drives", "drive", tr(lang, "gui.nav.drives")),
+                ("results", "list", tr(lang, "gui.nav.results")),
+                ("history", "history", tr(lang, "gui.nav.history")),
+                ("about", "about", tr(lang, "gui.nav.about")),
+            ],
+            tr(lang, "gui.nav.trust"),
+        )
+        self.nav.buttons["drives"].clicked.connect(lambda _=False: self.show_drives())
+        self.nav.buttons["results"].clicked.connect(lambda _=False: self.show_results_page())
+        self.nav.buttons["history"].clicked.connect(lambda _=False: self.show_history())
+        self.nav.buttons["about"].clicked.connect(lambda _=False: self.show_about())
         self.stack = QStackedWidget()
-        self.home = _HomePage(self)
-        self.scanning = _ScanPage(self)
-        self.results = _ResultsPage(self)
-        self.executing = _ExecutePage(self)
-        self.history_page = _HistoryPage(self)
-        self.about = _AboutPage(self)
+        self.stack.setObjectName("stack")
+        self.drives = DrivesPage(self)
+        self.scanning = ScanPage(self)
+        self.results = ResultsPage(self)
+        self.executing = ExecutePage(self)
+        self.history_page = HistoryPage(self)
+        self.about = AboutPage(self)
         for page in (
-            self.home,
+            self.drives,
             self.scanning,
             self.results,
             self.executing,
@@ -1003,8 +1420,50 @@ class MainWindow(QMainWindow):
             self.about,
         ):
             self.stack.addWidget(page)
-        self.setCentralWidget(self.stack)
-        self.show_home()
+        central = QWidget()
+        central.setObjectName("content")
+        row = _hbox(central)
+        row.addWidget(self.nav)
+        row.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
+        self.resize(QSize(1280, 820))
+        self.apply_theme()
+        self._hints: QStyleHints | None = QGuiApplication.styleHints()
+        if self._hints is not None:
+            self._hints.colorSchemeChanged.connect(self._scheme_changed)
+        self.show_drives()
+
+    def _scheme_changed(self, _scheme: object) -> None:
+        if not self.closing:
+            self.apply_theme()
+
+    def _stop_following_scheme(self) -> None:
+        """Disconnect from the application-wide colour-scheme signal (on close)."""
+        hints, self._hints = self._hints, None
+        if hints is not None:
+            with contextlib.suppress(RuntimeError, TypeError):
+                hints.colorSchemeChanged.disconnect(self._scheme_changed)
+
+    # -- theme ---------------------------------------------------------------------------
+
+    def system_dark(self) -> bool | None:
+        hints = QGuiApplication.styleHints()
+        scheme = hints.colorScheme() if hints is not None else Qt.ColorScheme.Unknown
+        if scheme == Qt.ColorScheme.Unknown:
+            return None
+        return scheme == Qt.ColorScheme.Dark
+
+    def apply_theme(self, name: str | None = None) -> None:
+        """Paint with ``name`` (``light`` / ``dark``), or follow Windows (``STADV_THEME``
+        overrides it). Called again when the Windows setting changes."""
+        if name is None:
+            name = th.scheme_name(self.system_dark(), self._theme_override)
+        self.theme_name = name
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            wd.apply_theme(app, name)
+        if self.stack.currentWidget() is self.results:
+            self.results.refresh()
 
     # -- hooks tests replace ---------------------------------------------------------------
 
@@ -1054,70 +1513,169 @@ class MainWindow(QMainWindow):
 
     # -- navigation ----------------------------------------------------------------------
 
-    def _show(self, page: QWidget) -> None:
-        current = self.stack.currentWidget()
-        if current not in (self.history_page, self.about):
-            self._back = current
+    def _show(self, page: QWidget, nav: str | None) -> None:
         self.stack.setCurrentWidget(page)
+        self.nav.set_current(nav)
+        self._sync_nav()
 
-    def show_home(self) -> None:
+    def _sync_nav(self) -> None:
+        locked = self.busy in LOCKING_TASKS
+        for key, b in self.nav.buttons.items():
+            enabled = not locked
+            if key == "results":
+                enabled = enabled and self.results_model is not None
+            b.setEnabled(enabled)
+
+    def _set_busy(self, busy: str | None) -> None:
+        self.busy = busy
+        self._sync_nav()
+        if self.results.model is not None:
+            self.results._sync()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self.nav.set_compact(self.width() < COMPACT_BELOW)
+        self.results.detail_panel.setFixedWidth(320 if self.width() < 1200 else 360)
+
+    def show_drives(self) -> None:
+        """The home page; the drive list is read again (on a task thread)."""
         if self.busy in ("scan", "execute"):
             return
         self.status = self.backend.clean_status()
-        self.home.refresh()
-        self._show(self.home)
+        self.drives.show_banners()
+        self._show(self.drives, "drives")
+        self.refresh_drives()
 
-    def go_back(self) -> None:
-        target = self._back if self._back is not None else self.home
-        if target is self.home:
-            self.show_home()
-        else:
-            self.stack.setCurrentWidget(target)
+    def refresh_drives(self) -> None:
+        if self.busy is not None:
+            return
+        keep = {c.root for c in self.drives.selected()} if self.drives.cards else None
+        self._set_busy("drives")
+        self.drives.loading()
+        backend = self.backend
+
+        def task(_progress: Progress) -> list[DriveChoice]:
+            return backend.drives()
+
+        def done(choices: list[DriveChoice]) -> None:
+            self._set_busy(None)
+            if not self.closing:
+                self.drives.show_cards(drive_cards(choices, self.lang), keep)
+
+        def failed(exc: BaseException) -> None:
+            self._set_busy(None)
+            if not self.closing:
+                self.drives.show_error(error_text(exc, self.lang))
+
+        self.runner.run(task, done=done, failed=failed)
+
+    def show_results_page(self) -> None:
+        if self.results_model is not None and self.busy not in ("scan", "execute"):
+            self._show(self.results, "results")
 
     def browse_folder(self) -> None:
         from PySide6.QtWidgets import QFileDialog
 
         start = os.environ.get("USERPROFILE") or os.path.expanduser("~")  # noqa: PTH111
-        path = QFileDialog.getExistingDirectory(self, tr(self.lang, "gui.home.browse_title"), start)
+        path = QFileDialog.getExistingDirectory(
+            self, tr(self.lang, "gui.drives.browse_title"), start
+        )
         if path:
-            self.start_scan(os.path.normpath(path))
+            self.scan_folder(os.path.normpath(path))
 
     # -- scanning ------------------------------------------------------------------------
 
-    def start_scan(self, root: str) -> None:
+    def start_drive_scan(self, roots: Sequence[str] | None = None) -> None:
+        """Scan the selected drives (or ``roots``) one after another."""
+        chosen = self.drives.selected()
+        if roots is not None:
+            chosen = [c for c in self.drives.models if c.root in roots and c.scannable]
+        if not chosen:
+            return
+        self._run_scans(scan_targets(chosen))
+
+    def scan_folder(self, root: str) -> None:
+        """ "Scan a folder" (suggestions menu or the folder picker), after the same
+        location checks as before: network, mapped and sync folders are refused."""
         if self._refuse_busy():
             return
         problem = self.backend.check_location(root)
         if problem is not None:
             self.notify("warning", tr(self.lang, f"gui.err.{problem}"))
             return
+        self._run_scans([folder_target(root)])
+
+    def _run_scans(self, targets: list[ScanTarget]) -> None:
+        if self._refuse_busy():
+            return
         cancel = threading.Event()
         self._cancel = cancel
-        self.busy = "scan"
-        self.scanning.start(root)
-        self._show(self.scanning)
-        backend = self.backend
+        view = ScanRunView(self.lang, targets)
+        self.scan_view = view
+        self.scanned = None
+        self._set_busy("scan")
+        self.scanning.start(view)
+        self._show(self.scanning, "drives")
+        backend, lang = self.backend, self.lang
 
-        def task(progress: Progress) -> ResultsData:
-            outcome = backend.scan(
-                root,
-                progress=lambda p: progress(p),
-                cancel=cancel,
-                on_phase=lambda phase: progress(phase),
-            )
-            progress("loading")
-            data = backend.load_results(outcome.scan.scan_uid)
-            return _with_scan_notes(data, outcome, backend.lang)
+        def task(progress: Progress) -> ScanRunResult:
+            outcomes: list[ScanOutcome] = []
+
+            def stopped(i: int) -> ScanRunResult:
+                progress(("cancelled", i))
+                data = backend.load_space([o.scan.scan_uid for o in outcomes]) if outcomes else None
+                notes = _with_scan_notes(data, outcomes, lang) if data is not None else None
+                return ScanRunResult(notes, cancelled=True)
+
+            for i, t in enumerate(targets):
+                if cancel.is_set():
+                    return stopped(i)
+                progress(("begin", i))
+                try:
+                    outcome = backend.scan(
+                        t.root,
+                        progress=_tagged(progress, "progress", i),
+                        cancel=cancel,
+                        on_phase=_tagged(progress, "phase", i),
+                    )
+                except StadvError as exc:
+                    if exc.code == "cancelled":
+                        return stopped(i)
+                    progress(("failed", i, exc))
+                    continue
+                except Exception as exc:
+                    progress(("failed", i, exc))
+                    continue
+                outcomes.append(outcome)
+                progress(("done", i, outcome.scan.scan_uid))
+            if not outcomes:
+                return ScanRunResult(None)
+            data = backend.load_space([o.scan.scan_uid for o in outcomes])
+            return ScanRunResult(_with_scan_notes(data, outcomes, lang))
 
         self.runner.run(
             task, done=self._scan_done, failed=self._scan_failed, progress=self._scan_progress
         )
 
     def _scan_progress(self, value: object) -> None:
-        if isinstance(value, ScanProgress):
-            self.scanning.progress(value)
-        elif isinstance(value, str):
-            self.scanning.phase(value)
+        view = self.scan_view
+        if view is None or not isinstance(value, tuple) or self.closing:
+            return
+        kind, i = value[0], value[1]
+        if kind == "begin":
+            view.begin(i)
+        elif kind == "progress" and isinstance(value[2], ScanProgress):
+            view.update(i, value[2])
+        elif kind == "phase":
+            view.phase(i, str(value[2]))
+        elif kind == "done":
+            view.done(i, str(value[2]))
+        elif kind == "failed":
+            exc = value[2]
+            view.fail(i, error_text(exc, self.lang) if isinstance(exc, BaseException) else str(exc))
+        elif kind == "cancelled":
+            view.cancel_from(i)
+        self.scanning.refresh()
 
     def cancel_scan(self) -> None:
         if self._cancel is not None:
@@ -1125,112 +1683,242 @@ class MainWindow(QMainWindow):
             self.scanning.cancel.setEnabled(False)
             self.scanning.cancel.setText(tr(self.lang, "gui.scan.cancelling"))
 
-    def _scan_done(self, data: ResultsData) -> None:
-        self.busy = None
+    def _scan_done(self, result: ScanRunResult) -> None:
+        self._set_busy(None)
         self._cancel = None
-        if not self.closing:
-            self.show_results(data)
+        view = self.scan_view
+        if self.closing or view is None:
+            return
+        view.finished = True
+        if result.cancelled and not view.failures:
+            self.show_drives()
+            self.notify("info", tr(self.lang, "gui.scan.cancelled"))
+            return
+        self.scanned = result.data
+        if result.cancelled:  # a drive failed before the cancel: keep its reason on screen
+            self.scanning.refresh()
+            self.notify("info", tr(self.lang, "gui.scan.cancelled"))
+            return
+        if not view.failures and result.data is not None:
+            self.show_results(result.data)
+            return
+        self.scanning.refresh()
 
     def _scan_failed(self, exc: BaseException) -> None:
-        self.busy = None
+        self._set_busy(None)
         self._cancel = None
         if self.closing:
             return
-        self.show_home()
-        # Only a real cancellation reads as one: an error that ends the scan after the user
-        # pressed Cancel is still shown as an error.
-        if isinstance(exc, StadvError) and exc.code == "cancelled":
-            self.notify("info", tr(self.lang, "gui.scan.cancelled"))
-        else:
-            self.notify(
-                "error", tr(self.lang, "gui.error.scan", message=error_text(exc, self.lang))
-            )
+        self.show_drives()
+        self.notify("error", tr(self.lang, "gui.error.scan", message=error_text(exc, self.lang)))
+
+    def open_scanned(self) -> None:
+        """ "Show what was scanned" after a run in which some drives failed."""
+        if self.scanned is not None:
+            self.show_results(self.scanned)
 
     # -- results -------------------------------------------------------------------------
 
-    def open_results(self, scan_uid: str | None) -> None:
-        if self._refuse_busy():
+    def open_last_results(self) -> None:
+        """The results of the drives' current scans (from an earlier session)."""
+        uids = self.drives.last_scans()
+        if not uids or self._refuse_busy():
             return
-        self.busy = "load"
+        self._set_busy("load")
         backend = self.backend
 
-        def task(_progress: Progress) -> ResultsData:
-            return backend.load_results(scan_uid)
+        def task(_progress: Progress) -> SpaceData:
+            return backend.load_space(uids)
 
-        self.runner.run(task, done=self._load_done, failed=self._load_failed)
+        def done(data: SpaceData) -> None:
+            self._set_busy(None)
+            if not self.closing:
+                self.show_results(data)
 
-    def _load_done(self, data: ResultsData) -> None:
-        self.busy = None
-        if not self.closing:
-            self.show_results(data)
+        def failed(exc: BaseException) -> None:
+            self._set_busy(None)
+            self.notify(
+                "error", tr(self.lang, "gui.error.results", message=error_text(exc, self.lang))
+            )
 
-    def _load_failed(self, exc: BaseException) -> None:
-        self.busy = None
-        self.notify("error", tr(self.lang, "gui.error.results", message=error_text(exc, self.lang)))
+        self.runner.run(task, done=done, failed=failed)
 
-    def show_results(self, data: ResultsData) -> None:
+    def show_results(self, data: SpaceData) -> None:
         self.status = self.backend.clean_status()
-        self.results_model = ResultsModel(data, self.lang, self.status)
-        self.results.show_model(self.results_model, self.backend.recoverable_days())
-        self._show(self.results)
+        self.results_model = ResultsModel(data, self.lang, self.status, moved=self.moved_ids)
+        self.results.show_model(self.results_model)
+        self._show(self.results, "results")
+
+    def show_inside(self, scan_uid: str, path: str) -> None:
+        """ "What's inside": the biggest folders and files of a folder (one level)."""
+        self._load_inside([(scan_uid, path)])
+
+    def inside_down(self, path: str) -> None:
+        if self.inside_stack:
+            self._load_inside([*self.inside_stack, (self.inside_stack[0][0], path)])
+
+    def inside_up(self) -> None:
+        if len(self.inside_stack) > 1:
+            self._load_inside(self.inside_stack[:-1])
+
+    def reset_inside(self) -> None:
+        """Forget the drill-down (another row became current); a load still running is
+        dropped when it arrives."""
+        self.inside_stack = []
+        self._inside_gen += 1
+
+    def _load_inside(self, stack: list[tuple[str, str]]) -> None:
+        """Load the folder at the top of ``stack``; the stack is only adopted when the
+        load succeeds for the row that is still current. Clicks while a drill-down is
+        loading are ignored."""
+        model = self.results_model
+        if model is None or not stack or self.busy == "inside" or self._refuse_busy():
+            return
+        uid, path = stack[-1]
+        key = self.results.current_key()
+        self._inside_gen += 1
+        gen = self._inside_gen
+        self._set_busy("inside")
+        backend = self.backend
+        view = model.view
+
+        def task(_progress: Progress) -> Inside | None:
+            return backend.inside(uid, path, view)
+
+        def done(inside: Inside | None) -> None:
+            self._set_busy(None)
+            if self.closing or gen != self._inside_gen or self.results.current_key() != key:
+                return  # another row (or another drill-down) since: drop it
+            self.inside_stack = list(stack)
+            self.results.detail.show_inside(model.inside_view(inside), len(stack) - 1)
+
+        def failed(exc: BaseException) -> None:
+            self._set_busy(None)
+            self.notify(
+                "error", tr(self.lang, "gui.error.results", message=error_text(exc, self.lang))
+            )
+
+        self.runner.run(task, done=done, failed=failed)
 
     # -- moving --------------------------------------------------------------------------
 
     def request_move(self) -> None:
+        """Move button: re-check the scan age, then read the Recycle Bin capacity and the
+        Storage Sense setting on a task thread ("prepare": nav and Move are locked) and
+        open the confirmation when they arrive."""
         model = self.results_model
-        if model is None or self.busy is not None or not model.can_clean:
+        if model is None or self.busy is not None:
             return
-        items = model.selected_items()
-        if not items:
+        if not model.can_clean:  # e.g. the results have just passed 24 hours
+            self.results._sync()
             return
-        content = model.confirm(self.backend.capacity(items), self.backend.recoverable_days())
-        if not self.ask_confirm(content):
+        confirmed = model.confirmed()
+        if not confirmed:
             return
-        self.start_move(items)
-
-    def start_move(self, items: list[Item]) -> None:
-        """Move the confirmed ``items``; the backend plans their handles again and checks
-        that every executed item is the confirmed one."""
-        self.busy = "execute"
-        self._guard_move()
-        view = ExecutionView(self.lang, total=len(items))
-        self.execution = view
-        self.executing.start(view)
-        self._show(self.executing)
+        pool = model.selected_pool()
+        titles, sizes = model.titles(), model.freed_sizes()
+        self._set_busy("prepare")
         backend = self.backend
 
-        def task(progress: Progress) -> ExecutionReport:
-            return backend.execute(items, lambda r: progress(r))
+        def task(_progress: Progress) -> tuple[list[VolumePlan], int | None]:
+            return backend.capacity(pool), backend.recoverable_days()
+
+        def done(found: tuple[list[VolumePlan], int | None]) -> None:
+            self._set_busy(None)
+            if self.closing or self.results_model is not model:
+                return
+            volumes, days = found
+            if not self.ask_confirm(model.confirm(volumes, days)):
+                return
+            self.start_move(confirmed, titles, sizes)
+
+        def failed(exc: BaseException) -> None:
+            self._set_busy(None)
+            self.notify(
+                "error", tr(self.lang, "gui.error.execute", message=error_text(exc, self.lang))
+            )
+
+        self.runner.run(task, done=done, failed=failed)
+
+    def start_move(
+        self,
+        confirmed: list[Confirmed],
+        titles: dict[str, str] | None = None,
+        sizes: dict[str, int] | None = None,
+    ) -> None:
+        """Move the confirmed items; the backend plans each scan again under the lock and
+        checks that every executed item is the confirmed one."""
+        self._set_busy("execute")
+        self._guard_move()
+        view = ExecutionView(
+            self.lang, total=len(confirmed), titles=dict(titles or {}), sizes=dict(sizes or {})
+        )
+        self.execution = view
+        self.executing.start(view)
+        self._show(self.executing, None)
+        backend = self.backend
+
+        def task(progress: Progress) -> MoveReport:
+            return backend.execute(confirmed, lambda r: progress(r), lambda e: progress(e))
 
         self.runner.run(
             task, done=self._move_done, failed=self._move_failed, progress=self._move_progress
         )
 
     def _move_progress(self, value: object) -> None:
-        if isinstance(value, ItemResult) and self.execution is not None:
-            self.executing.add(self.execution.add(value))
+        view = self.execution
+        if view is None:
+            return
+        if isinstance(value, ItemResult):
+            self.executing.add(view.add(value))
+        elif isinstance(value, Excluded):
+            self.executing.add(view.add_excluded(value))
 
-    def _move_done(self, report: ExecutionReport) -> None:
-        self.busy = None
+    def _move_done(self, report: MoveReport) -> None:
+        self._set_busy(None)
         self._unguard_move()
         self.last_report = report
-        self.executing.finish(report)
+        error = (
+            tr(self.lang, "gui.error.execute", message=error_text(report.error, self.lang))
+            if report.error is not None
+            else None
+        )
+        self.executing.finish(report, error)
+        self._forget_moved()
 
     def _move_failed(self, exc: BaseException) -> None:
-        self.busy = None
+        self._set_busy(None)
         self._unguard_move()
         self.executing.finish(
             None, tr(self.lang, "gui.error.execute", message=error_text(exc, self.lang))
         )
+        self._forget_moved()
+
+    def _forget_moved(self) -> None:
+        """Items just moved can no longer be checked in the results."""
+        model, view = self.results_model, self.execution
+        if view is None:
+            return
+        if model is None:
+            self.moved_ids |= {
+                f"{r.item.scan_uid}:{r.item.target.finding.id}" for r in view.recycled
+            }
+            return
+        moved = {f"{r.item.scan_uid}:{r.item.target.finding.id}" for r in view.recycled}
+        self.moved_ids |= moved
+        model.mark_moved(moved)
+        self.results.refresh()
 
     # -- history and diagnostics -----------------------------------------------------------
 
     def show_history(self) -> None:
-        self._show(self.history_page)
+        if self.busy in ("scan", "execute"):
+            return
+        self._show(self.history_page, "history")
         if self.busy is not None:  # e.g. the doctor's lock probe must not race a move
             self.history_page.show_error(tr(self.lang, "gui.busy"))
             return
-        self.busy = "history"
+        self._set_busy("history")
         backend = self.backend
 
         def task(_progress: Progress) -> tuple[Any, Any]:
@@ -1239,25 +1927,27 @@ class MainWindow(QMainWindow):
         self.runner.run(task, done=self._history_done, failed=self._history_failed)
 
     def _history_done(self, payload: tuple[Any, Any]) -> None:
-        self.busy = None
+        self._set_busy(None)
         if not self.closing:
             self.history_page.show_history(payload)
 
     def _history_failed(self, exc: BaseException) -> None:
-        self.busy = None
+        self._set_busy(None)
         if not self.closing:
             self.history_page.show_error(
                 tr(self.lang, "gui.error.history", message=error_text(exc, self.lang))
             )
 
     def show_about(self) -> None:
-        self._show(self.about)
+        if self.busy in ("scan", "execute"):
+            return
+        self._show(self.about, "about")
 
     def run_diagnostics(self) -> None:
         if self.busy is not None:
             self.about.show_error(tr(self.lang, "gui.busy"))
             return
-        self.busy = "diagnostics"
+        self._set_busy("diagnostics")
         backend = self.backend
         self.about.running()
 
@@ -1267,12 +1957,12 @@ class MainWindow(QMainWindow):
         self.runner.run(task, done=self._diagnostics_done, failed=self._diagnostics_failed)
 
     def _diagnostics_done(self, report: Any) -> None:
-        self.busy = None
+        self._set_busy(None)
         if not self.closing:
             self.about.show_report(report)
 
     def _diagnostics_failed(self, exc: BaseException) -> None:
-        self.busy = None
+        self._set_busy(None)
         if not self.closing:
             self.about.show_error(error_text(exc, self.lang))
 
@@ -1337,21 +2027,25 @@ class MainWindow(QMainWindow):
             self.hide()
             self.runner.when_idle(self._close_when_idle)
             return
+        self._stop_following_scheme()
         event.accept()
 
 
-def _with_scan_notes(data: ResultsData, outcome: ScanOutcome, lang: str) -> ResultsData:
-    """Attach the scan's partial flag and its warnings in ``lang`` (pre-flight notices,
-    the data folder inside a sync folder)."""
-    warnings = [warning_text(n.code, n.message, lang) for n in outcome.preflight.warnings]
+def _tagged(progress: Progress, kind: str, index: int) -> Callable[[Any], None]:
+    """A progress callback that reports ``(kind, index, value)``."""
+    return lambda value: progress((kind, index, value))
+
+
+def _with_scan_notes(data: SpaceData, outcomes: Sequence[ScanOutcome], lang: str) -> SpaceData:
+    """Attach the scans' warnings in ``lang`` (pre-flight notices, the data folder inside
+    a sync folder), each once."""
+    warnings: list[str] = []
+    for outcome in outcomes:
+        warnings.extend(warning_text(n.code, n.message, lang) for n in outcome.preflight.warnings)
     try:
         extra = appdirs.sync_root_warning(appdirs.resolve_dirs())
     except StadvError:
         extra = None
     if extra:
         warnings.append(warning_text("data_in_sync_root", extra, lang))
-    return dataclasses.replace(
-        data,
-        partial=exit_code_for(outcome) is ExitCode.PARTIAL,
-        warnings=tuple(warnings),
-    )
+    return dataclasses.replace(data, warnings=tuple(dict.fromkeys(warnings)))

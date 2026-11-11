@@ -144,7 +144,7 @@ def test_rule_without_note_and_unknown_rules() -> None:
     assert e.how.startswith("Check it to move it") and "Afterwards" not in e.how
     gone = row(r"C:\p\thing", rule_ids=("gone.rule",))
     e2 = explain_finding(gone, key="k", rules=RULES, lang="ko", movable=False, block=None)
-    assert e2.description == "gone.rule" and "다시 스캔" in e2.how
+    assert e2.description == "gone.rule" and "다시 검사" in e2.how
     unmatched = row(r"C:\data\big", source="unmatched", block_reason="incomplete_listing")
     e3 = explain_finding(unmatched, key="k", rules=RULES, lang="en", movable=False, block="y")
     assert "can't move it now: y" in e3.how and "File Explorer" in e3.how

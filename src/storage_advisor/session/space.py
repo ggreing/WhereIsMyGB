@@ -8,8 +8,10 @@ CHECK / DANGER), whether Storage Advisor can move it and whether it is pre-selec
 **Single source of truth.** Grades are a display mapping of the stored verdict. An item
 is *movable* only when its finding is in the scan's ``stadv clean`` pool (the unfiltered
 ``trash.service.build_plan``), and *pre-selected* only when it is in that plan's initial
-selection (``default_selected`` and ``bulk_ok``). Nothing here can make an item
-selectable; moving still goes through ``session.clean`` (``open_confirmed`` /
+selection (``default_selected`` and ``bulk_ok``); a movable item also carries the plan's
+``bulk_ok`` and pool ``Item`` (``SpaceItem.bulk_ok``, ``SpaceItem.pool_item``: what a bulk
+selection may add, and the Recycle Bin size). Nothing here can make an item selectable;
+moving still goes through ``session.clean`` (``open_confirmed`` /
 :meth:`~storage_advisor.session.clean.CleanSession.run_confirmed`) and ``trash.service``,
 with :meth:`SpaceItem.confirmed` as the hand-over.
 
@@ -120,6 +122,7 @@ from storage_advisor.trash.service import (
     CleanRequest,
     Excluded,
     Plan,
+    PoolItem,
     build_plan,
 )
 
@@ -195,6 +198,12 @@ class SpaceItem:
     advisory_label: str | None = None
     """Seam for a later advisory labeller of ``none`` items (nothing sets it yet). Display
     only: it never changes the grade, ``movable`` or ``preselected``."""
+    bulk_ok: bool = False
+    """The plan lets a bulk selection add it (``Choice.bulk_ok``: SAFE / LIKELY SAFE pool
+    items). Always False when not movable; a REVIEW item is only ever checked by hand."""
+    pool_item: Item | None = field(default=None, compare=False, repr=False)
+    """The plan's pool ``Item`` of a movable item (sizes for the Recycle Bin and the
+    capacity preview); None when not movable. Moving still re-plans from :meth:`confirmed`."""
     parent_id: str | None = None
     """The nearest listed ancestor in the same scan."""
     group: str | None = None
@@ -357,13 +366,14 @@ class _Draft:
     block_code: str | None
     explanation: Explanation
     subcategory: Subcategory | None = None
+    pool: PoolItem | None = None
     group: str | None = None
     group_title: str | None = None
     parent: str | None = None
 
 
-def _pool(plan: Plan) -> dict[int, Item]:
-    return {p.choice.finding_id: p.item for g in plan.groups for p in g.items}
+def _pool(plan: Plan) -> dict[int, PoolItem]:
+    return {p.choice.finding_id: p for g in plan.groups for p in g.items}
 
 
 def _exclusions(plan: Plan) -> dict[int, Excluded]:
@@ -423,7 +433,8 @@ def _scan_items(
     finding_keys: set[str] = set()
     dirty: set[str] = set()  # folders with a finding strictly below them
     for f in findings:
-        it = pool.get(f.id)
+        pooled = pool.get(f.id)
+        it = pooled.item if pooled is not None else None
         key = it.target.path_key if it is not None else paths.key_from_canonical(f.path)
         finding_keys.add(key)
         dirty.update(keys.ancestor_keys(key))
@@ -470,6 +481,7 @@ def _scan_items(
                     f, key=key, rules=rules, lang=lang, movable=movable, block=block
                 ),
                 subcategory=subcategory_of(f, key, rules, lang),
+                pool=pooled if movable else None,
                 group=group,
                 group_title=group_title,
             )
@@ -664,6 +676,8 @@ def build_space(
                     subcategory=sub.key,
                     subcategory_label=sub.label,
                     subcategory_source=sub.source,
+                    bulk_ok=d.pool is not None and d.pool.choice.bulk_ok,
+                    pool_item=d.pool.item if d.pool is not None else None,
                     parent_id=d.parent,
                     group=d.group,
                     group_title=d.group_title,

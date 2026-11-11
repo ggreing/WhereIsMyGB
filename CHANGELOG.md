@@ -25,8 +25,8 @@ App Control in enforced mode blocks them; see the README FAQ.
 
 ### Added
 
-- Whole-drive scans and the space view engine (ADR-0011; the new window screens follow
-  separately, the current window is unchanged): a list of the fixed local drives
+- Whole-drive scans and the space view (ADR-0011; the window below is built on it): a
+  list of the fixed local drives
   (NTFS/ReFS; other file systems, SUBST aliases and unreadable drives are shown with the
   reason they are not scanned; a drive that does not answer within 5 seconds is reported
   instead of freezing the list), drive-root scans through the usual checks (Storage
@@ -93,34 +93,65 @@ App Control in enforced mode blocks them; see the README FAQ.
   `check_exe.py`, a headless `StorageAdvisor.exe --smoke` start, ISCC); CI compiles the
   installer on every push and the release workflow attaches it, with `SHA256SUMS` and
   build provenance, to the draft release.
-- Desktop window (preview, ADR-0010): installed by the Windows installer above, or
-  `pip install "storage-advisor[gui]"` and run `stadv-gui` (or `stadv gui`). Pick a
-  suggested folder (Downloads, your dev folders, your whole profile without OneDrive;
-  cloud sync folders are never offered or scanned) or choose one, watch the scan with
-  live counts and a Cancel button, then review a plain-language summary ("3.4 GB can be
-  cleaned: 12 safe, 4 to review") and a checklist grouped like `stadv clean`: SAFE items
-  are checked for you, REVIEW items only when you check them yourself, and items that are
-  left out, protected or not selectable are shown greyed out with the reason and cannot
-  be checked. Commands such as `docker system prune` are shown with a Copy button and
-  never run. Moving asks for confirmation (count, the size the Recycle Bin receives and,
-  labelled separately, the space expected to be freed, which is the same figure as the
-  "Selected" total; the Recycle Bin of each drive, "you can restore them from the Recycle
-  Bin", the Storage Sense auto-empty warning; Cancel is the default) and then goes through
-  exactly the same checks as `stadv clean --select ... --execute`, planned against exactly
-  the scan and items you confirmed (anything else is reported as not included, with the
-  reason); items changed since the scan are skipped. While items are moving, closing the
-  window is refused, and so is a Windows sign-out or shutdown: Windows lists Storage
-  Advisor on its sign-out/shutdown screen with the reason "Storage Advisor is moving items
-  to the Recycle Bin". If you choose to sign out or shut down anyway, the history marks
-  the item in progress as interrupted. Setup and the uninstaller do not run during a move
-  either (see the installer above). A scan that fails after you pressed
-  Cancel reports its error instead of "cancelled". When
-  Storage Advisor runs as administrator the window says so and the move button is
-  disabled. Also a history page and a diagnostics and about page. English and Korean
-  (Windows display language by default, `--lang`), light and dark mode, high-DPI. Qt is
-  used through PySide6-Essentials 6.12.0 under the LGPL-3.0 (see
-  `THIRD_PARTY_NOTICES.md`); the plain `storage-advisor` package and the `stadv` command
-  stay CLI-only and never load Qt.
+- Desktop window (preview, ADR-0010; design in `docs/UI-DESIGN.md`): installed by the
+  Windows installer above, or `pip install "storage-advisor[gui]"` and run `stadv-gui`
+  (or `stadv gui`). A modern Windows 11-style window with a left navigation rail (Scan
+  drives, Results, Cleanup history, Diagnostics & about) that shrinks to icons in a
+  narrow window, and light and dark themes that follow the Windows setting live.
+  - Drives: one card per fixed drive (free space, a usage bar that turns red and says
+    "Low on space" when 90 % is used, SSD/HDD, the Windows drive, the last scan); the
+    Windows drive and full drives start checked; drives that cannot be scanned are shown
+    with the reason. The list is read in the background. "Scan a folder only..." keeps
+    the folder choice (suggested folders or any folder; network, mapped and cloud sync
+    folders are refused) and "Open the last results" reopens the current scans.
+  - Scanning: the selected drives one after another, each with live counts, the current
+    folder and two steps (read the file list, grade with the rules); one Cancel button.
+    If a drive fails, its card says why and the other drives' results can still be
+    opened.
+  - Results: "Found 23 items that use a lot of space", drive filters with their free
+    space, three grade summaries (Safe, Needs a look, Don't touch: size, count and what
+    the grade means; always text and an icon, never colour alone) that also filter the
+    list, and the items largest first, each with its kind ("Needs a look · Game
+    (Steam)", "Unknown" when no rule explains it), a size bar and a check box only when
+    it can be moved (a lock otherwise). A detail pane explains what it is, why it has
+    this grade and how to clean it up (commands are shown with a Copy button and never
+    run), opens the folder in Explorer and shows what is inside a folder; rule ids and
+    paths are under "Details". Only the items the plan selects by default start checked,
+    items that need a look are checked one by one, Don't touch items never can be, and
+    "Select all safe" only adds what the plan allows in bulk. A bar at the bottom shows
+    the selection and the space expected to be freed.
+  - Moving: a confirmation ("Move 3 items to the Recycle Bin?") with the list and its
+    grades, the space expected to be freed and the size the Recycle Bin receives, how to
+    restore, when the space is freed, the Storage Sense auto-empty days, Recycle Bin
+    capacity problems and how many items that need a look you picked yourself; Cancel is
+    the default and batches over 10 GB or 1,000 items need an extra tick. Items from
+    several drives move in one run through exactly the same checks as `stadv clean
+    --select ... --execute`, planned against exactly the scans and items you confirmed;
+    the result page lists every item with a plain reason, counts every confirmed item
+    that did not move (also when the run never started or stopped early), keeps what was
+    reported, warns to check the Recycle Bin for unfinished items and raises the alarm
+    only for a detected permanent delete. Items with the same name are told apart by
+    their file or folder name. The space shown as moved is the same "expected to free"
+    measure as in the confirmation. Moved items can no longer be checked, also when the
+    same results are opened again. The Recycle Bin capacity is read in the background
+    before the confirmation opens, and results that pass 24 hours while open stop
+    offering the move.
+  - While items are moving, closing the window is refused, and so is a Windows sign-out
+    or shutdown: Windows lists Storage Advisor on its sign-out/shutdown screen with the
+    reason "Storage Advisor is moving items to the Recycle Bin". If you choose to sign out
+    or shut down anyway, the history marks the item in progress as interrupted. Setup and
+    the uninstaller do not run during a move either (see the installer above). When
+    Storage Advisor runs as administrator, is not on Windows or the results are older
+    than 24 hours, the window says so and the move button is disabled.
+  - Cleanup history (the time column is no longer cut off) and Diagnostics & about (the
+    section titles and status labels are shown in full, checks have plain names such as
+    "Long path support"). Screen readers hear whether a drive or an item is checked;
+    names containing "&" are shown as they are. English and Korean (Windows
+    display language by default, `--lang`), high-DPI, keyboard use with visible focus.
+    File names are always shown as plain text. Icons are drawn in code (no image or SVG
+    module). Qt is used through PySide6-Essentials 6.12.0 under the LGPL-3.0 (see
+    `THIRD_PARTY_NOTICES.md`); the plain `storage-advisor` package and the `stadv`
+    command stay CLI-only and never load Qt.
 - Internal: the `clean` orchestration and the execution plan moved into a UI-neutral
   `storage_advisor.session` package that the CLI and the window share; the CLI's output
   and exit codes are unchanged.

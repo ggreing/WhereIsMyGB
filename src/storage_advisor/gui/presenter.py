@@ -1,81 +1,102 @@
-"""View models of the GUI pages, without Qt (DESIGN §10.5).
+"""View models of the GUI pages, without Qt (DESIGN §10.5, docs/UI-DESIGN.md).
 
-The widgets in :mod:`.window` only display what these classes compute and forward
-clicks to them, so every rule about what may be checked lives here and is unit-tested
-without a display:
+The widgets in :mod:`.window` only display what these classes compute and forward clicks
+to them, so every rule about what may be checked lives here and is unit-tested without a
+display:
 
-* Verdicts come from the rules (``scan.db`` findings, ``trash.service.build_plan``);
-  nothing here changes a risk, a ``bulk_ok`` flag or a reason.
-* Only items of the ``stadv clean`` pool are checkable. Excluded items (application
-  running, path too long, sync folder, ...), protected, structural and other
-  non-selectable findings are listed with their reason but can never be checked.
-* The initial selection is the plan's (default-selected ``bulk_ok`` items). Adding a
-  whole group, like ``g<n>`` in the CLI, only adds its ``bulk_ok`` items; REVIEW items
-  are only added one by one by an explicit click (the GUI equivalent of
-  ``--select <handle>``). Removing works on every item.
-* Native commands (``docker system prune`` ...) are text to copy; nothing runs them.
+* Grades, sub-categories, ``movable``, ``preselected`` and ``bulk_ok`` come from the space
+  view (``session.space``: the stored verdicts and the scan's ``stadv clean`` plan);
+  nothing here changes them.
+* Only movable items can be checked; the initial selection is the plan's (pre-selected
+  items). A row of one item is checked by clicking it (a CHECK item only ever this way:
+  one by one). Bulk actions (a row grouping several items, "select all safe") only add
+  ``bulk_ok`` items; removing works on every item. DANGER items are never movable.
+* Commands in the guidance (``powercfg /h off``, ``docker system prune``) are text to
+  copy; nothing runs them.
 
 All text is localized through ``locales.tr`` (keys ``gui.*`` plus the CLI's ``reason.*``)
-and every path or name from the file system goes through ``core.text.clean``.
+and every path or name from the file system goes through ``core.text.clean``. Rule ids,
+verdict labels and full paths only appear in the "Details" part of the detail pane.
 """
 
 from __future__ import annotations
 
 import enum
 import time
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from storage_advisor.core import paths
-from storage_advisor.core.models import FindingAction, FindingSource, Risk, ScanProgress
+from storage_advisor.core.errors import StadvError
+from storage_advisor.core.models import Media, ScanProgress
 from storage_advisor.core.sizes import format_size
 from storage_advisor.core.text import clean
-from storage_advisor.doctor.checks import SECTIONS, STATUS_LABELS, DoctorReport
+from storage_advisor.doctor.checks import SECTIONS, DoctorReport, Status
 from storage_advisor.locales import MESSAGES, tr
 from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.session.clean import (
-    is_alarm,
-    is_big_batch,
-    is_unfinished,
-    total_size,
-)
-from storage_advisor.session.findings import RISK_LABELS, handle, native_step
+from storage_advisor.session.clean import Confirmed, is_alarm, is_big_batch, is_unfinished
+from storage_advisor.session.drives import DriveChoice
+from storage_advisor.session.explain import Grade, grade_label
+from storage_advisor.session.findings import RISK_LABELS
 from storage_advisor.session.history import storage_sense_text
 from storage_advisor.session.plan import reason_text
-from storage_advisor.store.queries import FindingRow
+from storage_advisor.session.space import Inside, SpaceItem, SpaceRow
 from storage_advisor.trash.history import History
 from storage_advisor.trash.model import Item, ItemResult, Outcome
-from storage_advisor.trash.service import VolumePlan
+from storage_advisor.trash.service import DEFAULT_MAX_SCAN_AGE_S, Excluded, VolumePlan
 
-from .backend import CleanStatus, ExecutionReport, ResultsData, Suggestion
+from .backend import CleanStatus, MoveReport, SpaceData, Suggestion
+from .icons import icon_for
 
 __all__ = [
-    "BLOCKED_ROWS_SHOWN",
+    "LOW_SPACE_RATIO",
     "Banner",
-    "CommandRow",
+    "BinView",
+    "ChipView",
     "ConfirmContent",
+    "ConfirmRow",
+    "DetailView",
+    "DriveCard",
     "ExecutionView",
+    "FinishView",
     "HistoryRow",
-    "ResultGroup",
-    "ResultRow",
+    "InsideView",
+    "MemberView",
+    "OutcomeRow",
     "ResultsModel",
-    "RowKind",
+    "RowView",
+    "ScanRunView",
+    "ScanTarget",
+    "TargetState",
     "count_text",
     "diagnostics_rows",
+    "diagnostics_summary",
+    "drive_cards",
+    "error_text",
     "history_rows",
     "outcome_label",
-    "progress_lines",
+    "reason_label",
+    "start_label",
+    "storage_sense_line",
     "suggestion_label",
     "warning_text",
+    "basename",
+    "check_title",
+    "item_labels",
+    "state_text",
 ]
 
-#: Protected / non-selectable rows listed on the results page (the rest are counted).
-BLOCKED_ROWS_SHOWN = 300
+#: A drive is "low on space" from this share of use on (red bar, "공간 부족").
+LOW_SPACE_RATIO = 0.9
 
 
 def count_text(lang: str, n: int) -> str:
     """``1 item`` / ``3 items`` (``1개`` / ``3개``)."""
     return tr(lang, "item") if n == 1 else tr(lang, "items", n=n)
+
+
+def when_text(ts: float) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
 
 def suggestion_label(s: Suggestion, lang: str) -> str:
@@ -89,93 +110,86 @@ def warning_text(code: str, message: str, lang: str) -> str:
     return tr(lang, key) if key in MESSAGES["en"] else clean(message)
 
 
+#: ``StadvError.code`` values with a GUI message of their own (``gui.err.<code>``).
+_ERROR_CODES = frozenset(
+    {
+        "lock_busy",
+        "remote",
+        "sync_root",
+        "not_found",
+        "not_a_directory",
+        "device_path",
+        "elevated",
+        "not_windows",
+        "scan_too_old",
+        "scan_not_current",
+        "no_scan",
+        "executor_unavailable",
+        "scan_not_found",
+        "not_one_scan",
+        "unreadable",
+        "bad_name",
+        "unc",
+        "disk_full",
+        "writer_failed",
+        "not_owned",
+        "protected_folder",
+        "drive_root",
+        "reparse",
+        "root_is_reparse",
+        "unresolvable",
+        "not_absolute",
+    }
+)
+
+
+def error_text(exc: BaseException, lang: str) -> str:
+    """A user-facing message for ``exc`` (localized for the known ``StadvError`` codes)."""
+    if isinstance(exc, StadvError):
+        if exc.code in _ERROR_CODES:
+            return tr(lang, f"gui.err.{exc.code}")
+        return clean(exc.message)
+    detail = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+    return clean(str(detail))
+
+
+def reason_label(lang: str, code: str) -> str:
+    """A plain-language reason: ``gui.reason.<code>`` when the CLI text is technical
+    (``--select``, reparse points...), else the CLI's ``reason.<code>``."""
+    key = f"gui.reason.{code}"
+    return tr(lang, key) if key in MESSAGES["en"] else reason_text(lang, code)
+
+
+def basename(path: str) -> str:
+    """The last component of ``path`` (cleaned)."""
+    text = clean(path)
+    name = text.rstrip("\\/").replace("/", "\\").rsplit("\\", 1)[-1]
+    return name or text
+
+
+def item_labels(items: Sequence[SpaceItem]) -> dict[str, str]:
+    """``item id -> label``: the title, with `` · <file or folder name>`` added when several
+    of ``items`` share a title (three "Temporary files" become distinguishable)."""
+    counts = Counter(clean(i.title) for i in items)
+    out: dict[str, str] = {}
+    for i in items:
+        title = clean(i.title)
+        name = basename(i.path)
+        out[i.id] = f"{title} · {name}" if counts[title] > 1 and name != title else title
+    return out
+
+
+def state_text(state: str, lang: str) -> str:
+    """Screen-reader text of a row's check box (``all``, ``some``, ``none``, ``locked``,
+    ``pick``)."""
+    return tr(lang, f"gui.a11y.{state}")
+
+
 def _elide_middle(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     keep = max(1, (limit - 3) // 2)
     return f"{text[:keep]}...{text[-keep:]}"
-
-
-def progress_lines(p: ScanProgress, lang: str) -> tuple[str, str, str]:
-    """(counts, speed, current folder) for the scanning page."""
-    entries = p.dirs + p.files
-    rate = entries / p.elapsed_s if p.elapsed_s > 0 else 0.0
-    counts = tr(
-        lang,
-        "gui.scan.counts",
-        dirs=f"{p.dirs:,}",
-        files=f"{p.files:,}",
-        size=format_size(p.alloc_bytes),
-    )
-    speed = tr(lang, "gui.scan.speed", rate=f"{rate:,.0f}", seconds=f"{p.elapsed_s:,.0f}")
-    current = _elide_middle(clean(p.current), 90) if p.current else ""
-    return counts, speed, current
-
-
-# --- results ----------------------------------------------------------------------------------
-
-
-class RowKind(enum.StrEnum):
-    ITEM = "item"
-    """In the ``clean`` pool: checkable."""
-    EXCLUDED = "excluded"
-    """Selectable by the rules but left out now (app running, sync folder, ...)."""
-    BLOCKED = "blocked"
-    """Protected, structural or otherwise not selectable."""
-
-
-@dataclass(frozen=True, slots=True)
-class ResultRow:
-    key: str
-    """The handle ``<scan>:<id>``."""
-    finding_id: int | None
-    kind: RowKind
-    title: str
-    path: str
-    """Display path (cleaned; relative to the scan root when inside it)."""
-    full_path: str
-    """Cleaned full path (tooltips)."""
-    raw_path: str | None
-    """The path as recorded, for "Open in Explorer" (None: not offered)."""
-    size: int
-    risk: str
-    badge: str
-    reason: str
-    bulk_ok: bool = False
-
-    @property
-    def checkable(self) -> bool:
-        return self.kind is RowKind.ITEM
-
-
-@dataclass(frozen=True, slots=True)
-class ResultGroup:
-    key: str
-    """``g<n>`` for pool groups, ``excluded`` or ``blocked``."""
-    title: str
-    risk: str | None
-    rows: tuple[ResultRow, ...]
-    note: str = ""
-    hidden: int = 0
-    """Rows not listed (``blocked`` only)."""
-
-    @property
-    def checkable(self) -> bool:
-        """A group checkbox exists when the group has items bulk selection can take."""
-        return any(r.checkable and r.bulk_ok for r in self.rows)
-
-    @property
-    def size(self) -> int:
-        return sum(r.size for r in self.rows)
-
-
-@dataclass(frozen=True, slots=True)
-class CommandRow:
-    command: str
-    title: str
-    note: str
-    size: int
-    count: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,21 +199,393 @@ class Banner:
     text: str
 
 
+def status_banners(status: CleanStatus, lang: str) -> list[Banner]:
+    """Platform and elevation banners (moving is disabled under both)."""
+    if not status.platform_ok:
+        return [Banner("error", tr(lang, "gui.banner.platform"))]
+    if status.elevated:
+        return [Banner("error", tr(lang, "gui.banner.elevated"))]
+    return []
+
+
+# --- drives page -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class DriveCard:
+    """One drive on the home page."""
+
+    root: str
+    letter: str
+    name: str
+    meta: str
+    """``SSD · Windows 설치 드라이브``."""
+    scannable: bool
+    reason: str
+    """Why it is not offered ("" when scannable)."""
+    free: str
+    """``14.6 GB`` ("" when unknown)."""
+    low: bool
+    ratio: float | None
+    """Used share 0..1 (None when unknown)."""
+    usage: str
+    """``476 GB 중 461 GB 사용``."""
+    percent: str
+    last_scan: str
+    """``마지막 검사 2026-11-09 23:40`` or ""."""
+    last_scan_uid: str | None
+    is_system: bool
+    used_bytes: int | None
+
+    @property
+    def preselect(self) -> bool:
+        """Checked when the page opens: the Windows drive and drives low on space."""
+        return self.scannable and (self.is_system or self.low)
+
+    def accessible(self, lang: str) -> str:
+        parts = [self.name, self.meta]
+        if self.scannable:
+            parts += [tr(lang, "gui.drives.free", size=self.free), self.usage, self.last_scan]
+        else:
+            parts.append(self.reason)
+        return ", ".join(p for p in parts if p)
+
+
+def _media_text(media: Media) -> str:
+    return {Media.SSD: "SSD", Media.HDD: "HDD"}.get(media, "")
+
+
+def drive_cards(choices: Sequence[DriveChoice], lang: str) -> list[DriveCard]:
+    out: list[DriveCard] = []
+    for c in choices:
+        info = c.info
+        meta = [_media_text(info.media)]
+        if info.is_system:
+            meta.append(tr(lang, "gui.drives.system"))
+        if not any(meta) and info.fs_name:
+            meta.append(clean(info.fs_name))
+        used = info.used_bytes
+        total = info.total_bytes
+        ratio = used / total if used is not None and total else None
+        free = format_size(info.free_bytes) if info.free_bytes is not None else ""
+        usage = (
+            tr(lang, "gui.drives.usage", total=format_size(total), used=format_size(used))
+            if used is not None and total
+            else ""
+        )
+        last = c.last_scan
+        when = last.finished_at if last is not None else None
+        out.append(
+            DriveCard(
+                root=info.root,
+                letter=info.letter,
+                name=c.name,
+                meta=" · ".join(m for m in meta if m),
+                scannable=c.scannable,
+                reason="" if c.scannable else c.status,
+                free=free,
+                low=ratio is not None and ratio >= LOW_SPACE_RATIO,
+                ratio=ratio,
+                usage=usage,
+                percent=f"{ratio * 100:.0f}%" if ratio is not None else "",
+                last_scan=tr(lang, "gui.drives.last_scan", when=when_text(when)) if when else "",
+                last_scan_uid=last.scan_uid if last is not None and when else None,
+                is_system=info.is_system,
+                used_bytes=used,
+            )
+        )
+    return out
+
+
+def start_label(n: int, lang: str) -> str:
+    """The primary button of the drives page."""
+    if n == 1:
+        return tr(lang, "gui.drives.start_one")
+    return tr(lang, "gui.drives.start", n=n) if n else tr(lang, "gui.drives.pick")
+
+
+# --- scanning ----------------------------------------------------------------------------------
+
+
+class TargetState(enum.StrEnum):
+    WAITING = "waiting"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True, slots=True)
+class ScanTarget:
+    """A drive (or one folder) of a scan run."""
+
+    root: str
+    name: str
+    short: str
+    """``C:`` (a drive) or the folder name, for "after C:"."""
+    used_bytes: int | None = None
+    drive: bool = True
+    """A whole drive (else one folder)."""
+
+
+@dataclass(slots=True)
+class ScanRunView:
+    """The scanning page: one card per target, scanned one after another."""
+
+    lang: str
+    targets: list[ScanTarget]
+    states: list[TargetState] = field(default_factory=list)
+    progress: list[ScanProgress | None] = field(default_factory=list)
+    judging: list[bool] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    uids: list[str | None] = field(default_factory=list)
+    finished: bool = False
+
+    def __post_init__(self) -> None:
+        n = len(self.targets)
+        self.states = [TargetState.WAITING] * n
+        self.progress = [None] * n
+        self.judging = [False] * n
+        self.errors = [""] * n
+        self.uids = [None] * n
+
+    def begin(self, i: int) -> None:
+        self.states[i] = TargetState.RUNNING
+
+    def update(self, i: int, p: ScanProgress) -> None:
+        self.progress[i] = p
+
+    def phase(self, i: int, phase: str) -> None:
+        self.judging[i] = phase in ("judging", "loading")
+
+    def done(self, i: int, scan_uid: str) -> None:
+        self.states[i] = TargetState.DONE
+        self.uids[i] = scan_uid
+
+    def fail(self, i: int, text: str) -> None:
+        self.states[i] = TargetState.FAILED
+        self.errors[i] = text
+
+    def cancel_from(self, i: int) -> None:
+        for j in range(i, len(self.targets)):
+            if self.states[j] in (TargetState.WAITING, TargetState.RUNNING):
+                self.states[j] = TargetState.CANCELLED
+
+    @property
+    def scanned(self) -> list[str]:
+        return [u for u in self.uids if u is not None]
+
+    @property
+    def failures(self) -> list[int]:
+        return [i for i, s in enumerate(self.states) if s is TargetState.FAILED]
+
+    def title(self) -> str:
+        if self.finished and self.failures:
+            return tr(self.lang, "gui.scan.title_failed")
+        if not any(t.drive for t in self.targets):
+            return tr(self.lang, "gui.scan.title_folder")
+        return tr(self.lang, "gui.scan.title")
+
+    def subtitle(self) -> str:
+        if self.finished and self.failures:
+            return tr(
+                self.lang, "gui.scan.subtitle_failed", n=len(self.failures), ok=len(self.scanned)
+            )
+        return tr(self.lang, "gui.scan.subtitle")
+
+    def state(self, i: int) -> tuple[str, str]:
+        """``(text, tone)``; tone ``run``, ``wait``, ``done`` or ``failed``."""
+        s = self.states[i]
+        if s is TargetState.RUNNING:
+            key = "gui.scan.state.judging" if self.judging[i] else "gui.scan.state.running"
+            return tr(self.lang, key), "run"
+        if s is TargetState.DONE:
+            return tr(self.lang, "gui.scan.state.done"), "done"
+        if s is TargetState.FAILED:
+            return tr(self.lang, "gui.scan.state.failed"), "failed"
+        if s is TargetState.CANCELLED:
+            return tr(self.lang, "gui.scan.state.cancelled"), "wait"
+        if i == 0:
+            return tr(self.lang, "gui.scan.state.queued"), "wait"
+        before = self.targets[i - 1].short
+        return tr(self.lang, "gui.scan.state.waiting", before=before), "wait"
+
+    def stats(self, i: int) -> list[tuple[str, str]]:
+        """Three ``(value, label)`` counters of a running or finished target."""
+        p = self.progress[i]
+        dirs = f"{p.dirs:,}" if p else "0"
+        files = f"{p.files:,}" if p else "0"
+        size = format_size(p.alloc_bytes) if p else "0 B"
+        used = self.targets[i].used_bytes
+        size_label = (
+            tr(self.lang, "gui.scan.stat.size_of", used=format_size(used))
+            if used
+            else tr(self.lang, "gui.scan.stat.size")
+        )
+        return [
+            (dirs, tr(self.lang, "gui.scan.stat.dirs")),
+            (files, tr(self.lang, "gui.scan.stat.files")),
+            (size, size_label),
+        ]
+
+    def current(self, i: int) -> str:
+        p = self.progress[i]
+        if self.states[i] is not TargetState.RUNNING or p is None or self.judging[i]:
+            return ""
+        return _elide_middle(clean(p.current), 120) if p.current else ""
+
+    def steps(self, i: int) -> tuple[str, str]:
+        """States of "reading the file list" and "grading with the rules": ``done``,
+        ``cur`` or ``todo``."""
+        s = self.states[i]
+        if s is TargetState.DONE:
+            return "done", "done"
+        if s is TargetState.RUNNING:
+            return ("done", "cur") if self.judging[i] else ("cur", "todo")
+        return "todo", "todo"
+
+
+def scan_targets(cards: Iterable[DriveCard]) -> list[ScanTarget]:
+    return [ScanTarget(c.root, c.name, f"{c.letter}:", c.used_bytes) for c in cards]
+
+
+def folder_target(path: str) -> ScanTarget:
+    name = clean(path)
+    tail = name.rstrip("\\/").replace("/", "\\").rsplit("\\", 1)[-1] or name
+    return ScanTarget(path, name, tail, drive=False)
+
+
+# --- results -----------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class RowView:
+    key: str
+    title: str
+    description: str
+    grade: Grade
+    grade_label: str
+    chip: str
+    """``확인 필요 · 게임 (Steam)``."""
+    icon: str
+    size: int
+    size_text: str
+    drive: str
+    items: tuple[SpaceItem, ...]
+
+    @property
+    def movable(self) -> tuple[SpaceItem, ...]:
+        return tuple(i for i in self.items if i.movable)
+
+    @property
+    def locked(self) -> bool:
+        return not self.movable
+
+    @property
+    def group(self) -> bool:
+        return len(self.items) > 1
+
+
+@dataclass(frozen=True, slots=True)
+class BinView:
+    grade: Grade
+    label: str
+    size: str
+    count: str
+    meaning: str
+    icon: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChipView:
+    key: str
+    """"" for every drive, else ``C:``."""
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class MemberView:
+    """One item of a grouped row (checked one by one in the detail pane)."""
+
+    item_id: str
+    title: str
+    path: str
+    size: str
+    movable: bool
+    checked: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DetailView:
+    key: str
+    title: str
+    icon: str
+    grade: Grade
+    grade_label: str
+    chip: str
+    size: str
+    what: str
+    why_title: str
+    why: str
+    how: str
+    command: str
+    """A guidance command to copy ("" when there is none)."""
+    command_note: str
+    note: str
+    """Why Storage Advisor does not move it ("" when it can)."""
+    path: str
+    """Cleaned path shown under the buttons."""
+    open_path: str | None
+    """The path for "Open folder" (None: not offered)."""
+    inside: tuple[str, str] | None
+    """``(scan_uid, path)`` for "What's inside" (folders only)."""
+    details: tuple[tuple[str, str], ...]
+    members: tuple[MemberView, ...] = ()
+    group_hint: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class InsideEntryView:
+    name: str
+    size: str
+    is_dir: bool
+    path: str
+    listed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class InsideView:
+    title: str
+    entries: tuple[InsideEntryView, ...]
+    empty: str
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmRow:
+    grade: Grade
+    grade_label: str
+    title: str
+    size: str
+    path: str = ""
+    """The full path (tooltip)."""
+
+
 @dataclass(frozen=True, slots=True)
 class ConfirmContent:
+    window_title: str
     title: str
-    headline: str
-    """How many items move."""
-    sizes: tuple[str, str]
-    """Two labelled sizes: what the Recycle Bin receives (max of logical and allocated, as
-    ``stadv clean``; it drives the big-batch and capacity checks) and the space expected to
-    be freed (the results page's "Selected" total: exclusive allocated reclaim)."""
-    lines: tuple[str, ...]
-    """Per-rule breakdown (Recycle Bin sizes)."""
-    volumes: tuple[str, ...]
-    """Recycle Bin capacity lines."""
-    notes: tuple[str, ...]
-    """Restore hint, REVIEW count, Storage Sense warning."""
+    """``3개를 휴지통으로 옮길까요?``."""
+    lead: str
+    rows: tuple[ConfirmRow, ...]
+    freed: tuple[str, str]
+    """("확보 예상", size): the exclusive allocated size, as the results page shows."""
+    bin_size: tuple[str, str]
+    """("휴지통에 들어갈 크기", size): max(logical, allocated) per item, as ``stadv clean``;
+    it drives the big-batch and capacity checks."""
+    facts: tuple[str, ...]
+    problems: tuple[str, ...]
+    """Recycle Bin capacity problems per volume."""
+    review_note: str
     big_batch: bool
     """An extra explicit acknowledgement is required (10 GB / 1,000 items)."""
     acknowledge: str
@@ -207,380 +593,558 @@ class ConfirmContent:
     cancel_label: str
 
 
-def _relative(path: str, base: str) -> str:
-    if len(path) > len(base) and paths.is_same_or_ancestor(
-        paths.key_from_canonical(base), paths.key_from_canonical(path)
-    ):
-        return path[len(base) :].lstrip("\\/")
-    return path
+_GRADE_ICONS = {Grade.SAFE: "safe", Grade.CHECK: "check", Grade.DANGER: "danger"}
 
 
-def _rule_title(rule_ids: Sequence[str], data: ResultsData, lang: str) -> str:
-    rule = data.rules.get(rule_ids[0]) if rule_ids else None
-    return rule.name.get(lang) if rule is not None else tr(lang, "clean_no_rule")
+def grade_icon(grade: Grade) -> str:
+    return _GRADE_ICONS[grade]
 
 
-def block_text(f: FindingRow, lang: str) -> str:
-    """Why a finding can never be checked."""
-    if f.source == FindingSource.STRUCTURAL:
-        return tr(lang, "reason.structural")
-    reason = f.block_reason or ""
-    if reason.startswith("protected:"):
-        kind = reason.split(":", 1)[1]
-        key = f"gui.protected.{kind}"
-        detail = tr(lang, key) if key in MESSAGES["en"] else clean(kind.replace("_", " "))
-        return f"{tr(lang, 'reason.protected')} ({detail})"
-    key = f"gui.block.{reason}"
-    if reason and key in MESSAGES["en"]:
-        return tr(lang, key)
-    if f.source == FindingSource.PROTECTED or f.risk == Risk.NEVER.value:
-        return tr(lang, "reason.protected")
-    if f.action == FindingAction.EXPLAIN_ONLY:
-        return tr(lang, "gui.block.explain_only")
-    return tr(lang, "reason.not_selectable")
+def _sub_label(item: SpaceItem, lang: str) -> str:
+    if item.advisory_label:
+        return clean(item.advisory_label)
+    return item.subcategory_label or tr(lang, "space.kind.unknown")
+
+
+def _chip(item: SpaceItem, grade: Grade, lang: str) -> str:
+    return f"{grade_label(grade, lang)} · {_sub_label(item, lang)}"
+
+
+def _drive_list(drives: Sequence[str]) -> str:
+    return ", ".join(drives)
 
 
 class ResultsModel:
-    """The results page: groups, the live selection and the confirmation text."""
+    """The results page: rows, filters, the live selection and the confirmation text."""
 
-    def __init__(self, data: ResultsData, lang: str, status: CleanStatus) -> None:
+    def __init__(
+        self,
+        data: SpaceData,
+        lang: str,
+        status: CleanStatus,
+        *,
+        moved: Iterable[str] = (),
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        """``moved``: ids of items already moved to the Recycle Bin in this session (they
+        stay unselectable, also when the same results are opened again)."""
         self.data = data
+        self.view = data.view
         self.lang = lang
         self.status = status
-        self.root = data.scan.root
-        self.groups: list[ResultGroup] = []
-        self._rows: dict[int, ResultRow] = {}
-        self._items: dict[int, Item] = {}
-        self._order: list[int] = []
-        self._build_pool()
-        self._build_excluded_and_blocked()
-        self.commands = [
-            CommandRow(
-                command=r.command or "",
-                title=clean(r.title),
-                note=clean(r.note),
-                size=r.reclaim,
-                count=r.count,
-            )
-            for r in data.xplan.rows
-            if r.kind == "command" and r.command
-        ]
-        self.initial = frozenset(data.plan.initial & self._rows.keys())
-        self._selected: set[int] = set(self.initial)
+        self.clock = clock
+        self.rows = [self._row(r) for r in self.view.rows()]
+        self._by_key = {r.key: r for r in self.rows}
+        movable = {i.id: i for i in self.view.items if i.movable}
+        self._moved: set[str] = set(moved) & movable.keys()
+        self._items = {k: v for k, v in movable.items() if k not in self._moved}
+        self._order = {i.id: n for n, i in enumerate(self.view.items)}
+        self.initial = frozenset(i.id for i in self._items.values() if i.preselected)
+        self._selected: set[str] = set(self.initial)
+        self.drive_filter = ""
+        self.grade_filter: Grade | None = None
+        self._finished = [d.scan.finished_at or d.scan.started_at for d in self.view.drives]
+        self.drives = [d.drive for d in self.view.drives]
 
-    # -- construction --------------------------------------------------------------------
-
-    def _row_for_item(self, item: Item, bulk_ok: bool) -> ResultRow:
-        f = item.target.finding
-        full = clean(f.path)
-        reason = "" if bulk_ok else tr(self.lang, "gui.reason.review")
-        if f.sync_root:
-            reason = tr(self.lang, "reason.sync_root")
-        return ResultRow(
-            key=item.handle,
-            finding_id=f.id,
-            kind=RowKind.ITEM,
-            title=_rule_title(f.rule_ids, self.data, self.lang),
-            path=clean(_relative(f.path, self.root)),
-            full_path=full,
-            raw_path=None if f.sync_root else f.path,
-            size=f.reclaim_alloc,
-            risk=f.risk,
-            badge=RISK_LABELS.get(f.risk, f.risk),
-            reason=reason,
-            bulk_ok=bulk_ok,
+    def _row(self, r: SpaceRow) -> RowView:
+        first = r.items[0]
+        lang = self.lang
+        if len(r.items) > 1:
+            description = tr(lang, "gui.results.group_desc", n=len(r.items))
+            title = clean(r.title)
+        else:
+            description = clean(first.description)
+            title = clean(first.title)
+        return RowView(
+            key=r.key,
+            title=title,
+            description=description,
+            grade=r.grade,
+            grade_label=grade_label(r.grade, lang),
+            chip=_chip(first, r.grade, lang),
+            icon=icon_for(first.subcategory, first.target_kind),
+            size=r.size,
+            size_text=format_size(r.size),
+            drive=first.drive,
+            items=r.items,
         )
-
-    def _build_pool(self) -> None:
-        for g in self.data.plan.groups:
-            rows: list[ResultRow] = []
-            for p in g.items:
-                row = self._row_for_item(p.item, p.choice.bulk_ok)
-                rows.append(row)
-                self._rows[p.choice.finding_id] = row
-                self._items[p.choice.finding_id] = p.item
-                self._order.append(p.choice.finding_id)
-            rule = self.data.rules.get(g.key)
-            title = tr(
-                self.lang,
-                "gui.group.title",
-                badge=RISK_LABELS.get(g.risk, g.risk),
-                title=rule.name.get(self.lang) if rule else tr(self.lang, "clean_no_rule"),
-                n=g.number,
-            )
-            note = clean(rule.regeneration_note.get(self.lang)) if rule is not None else ""
-            self.groups.append(ResultGroup(f"g{g.number}", title, g.risk, tuple(rows), note))
-
-    def _build_excluded_and_blocked(self) -> None:
-        by_handle = {handle(self.data.scan.scan_uid, f.id): f for f in self.data.findings}
-        excluded: list[ResultRow] = []
-        listed = {r.key for r in self._rows.values()}
-        for e in self.data.xplan.excluded:
-            f = by_handle.get(e.handle)
-            listed.add(e.handle)
-            path = e.path or ""
-            sync = f is not None and f.sync_root
-            excluded.append(
-                ResultRow(
-                    key=e.handle,
-                    finding_id=None,
-                    kind=RowKind.EXCLUDED,
-                    title=_rule_title(f.rule_ids, self.data, self.lang) if f else "",
-                    path=clean(_relative(path, self.root)),
-                    full_path=clean(path),
-                    raw_path=path if path and not sync else None,
-                    size=e.size,
-                    risk=f.risk if f is not None else "",
-                    badge=RISK_LABELS.get(f.risk, f.risk) if f is not None else "",
-                    reason=reason_text(self.lang, e.reason, e.detail, e.command),
-                )
-            )
-        if excluded:
-            self.groups.append(
-                ResultGroup(
-                    "excluded",
-                    tr(self.lang, "gui.group.excluded"),
-                    None,
-                    tuple(excluded),
-                    tr(self.lang, "gui.group.excluded_note"),
-                )
-            )
-        blocked: list[ResultRow] = []
-        total = 0
-        for f in self.data.findings:
-            h = handle(self.data.scan.scan_uid, f.id)
-            if h in listed or native_step(f, self.data.rules, self.lang) is not None:
-                continue
-            if f.selectable and f.action == FindingAction.TRASH:
-                continue  # in the pool, or filtered out by nothing: never shown as blocked
-            total += 1
-            if len(blocked) >= BLOCKED_ROWS_SHOWN:
-                continue
-            blocked.append(
-                ResultRow(
-                    key=h,
-                    finding_id=None,
-                    kind=RowKind.BLOCKED,
-                    title=self._source_title(f),
-                    path=clean(_relative(f.path, self.root)),
-                    full_path=clean(f.path),
-                    raw_path=None,
-                    size=f.reclaim_alloc,
-                    risk=f.risk,
-                    badge=RISK_LABELS.get(f.risk, f.risk),
-                    reason=block_text(f, self.lang),
-                )
-            )
-        if blocked:
-            self.groups.append(
-                ResultGroup(
-                    "blocked",
-                    tr(self.lang, "gui.group.blocked"),
-                    None,
-                    tuple(blocked),
-                    tr(self.lang, "gui.group.blocked_note"),
-                    hidden=total - len(blocked),
-                )
-            )
-
-    def _source_title(self, f: FindingRow) -> str:
-        if f.source == FindingSource.RULE:
-            return _rule_title(f.rule_ids, self.data, self.lang)
-        key = f"gui.source.{f.source}"
-        return tr(self.lang, key) if key in MESSAGES["en"] else ""
 
     # -- state ---------------------------------------------------------------------------
 
     @property
-    def can_clean(self) -> bool:
-        """Moving is possible at all (platform, elevation, scan age)."""
-        return self.status.can_clean and not self.data.xplan.stale
+    def scan_age_s(self) -> int:
+        """Age of the oldest scan, now (results left open keep ageing)."""
+        now = self.clock()
+        return int(max((now - f for f in self._finished), default=0))
 
     @property
-    def selected(self) -> frozenset[int]:
+    def stale(self) -> bool:
+        return self.scan_age_s > DEFAULT_MAX_SCAN_AGE_S
+
+    @property
+    def can_clean(self) -> bool:
+        """Moving is possible at all (platform, elevation, scan age)."""
+        return self.status.can_clean and not self.stale
+
+    @property
+    def selected(self) -> frozenset[str]:
         return frozenset(self._selected)
 
-    def is_checked(self, finding_id: int) -> bool:
-        return finding_id in self._selected
+    def row(self, key: str) -> RowView | None:
+        return self._by_key.get(key)
 
-    def set_checked(self, finding_id: int, on: bool) -> bool:
-        """Check or uncheck one item; False (and no change) when it is not checkable."""
-        if finding_id not in self._rows:
+    def visible_rows(self) -> list[RowView]:
+        return [
+            r
+            for r in self.rows
+            if (not self.drive_filter or r.drive == self.drive_filter)
+            and (self.grade_filter is None or r.grade is self.grade_filter)
+        ]
+
+    def set_drive(self, drive: str) -> None:
+        self.drive_filter = drive if drive in self.drives else ""
+
+    def set_grade(self, grade: Grade | None) -> None:
+        """Filter by grade; choosing the current grade again shows every grade."""
+        self.grade_filter = None if grade is self.grade_filter else grade
+
+    def is_checked(self, item_id: str) -> bool:
+        return item_id in self._selected
+
+    def movable(self, row: RowView) -> tuple[SpaceItem, ...]:
+        """The items of ``row`` that can still be checked (movable, not moved yet)."""
+        return tuple(i for i in row.items if i.id in self._items)
+
+    def mark_moved(self, item_ids: Iterable[str]) -> None:
+        """Items just moved to the Recycle Bin (``SpaceItem.id``) can no longer be checked
+        and leave the selection and the totals."""
+        for item_id in item_ids:
+            if item_id in self._items:
+                self._moved.add(item_id)
+                del self._items[item_id]
+                self._selected.discard(item_id)
+
+    @property
+    def moved(self) -> frozenset[str]:
+        return frozenset(self._moved)
+
+    def set_item(self, item_id: str, on: bool) -> bool:
+        """Check or uncheck one item (any grade, one by one); False (and no change) when
+        it cannot be moved."""
+        if item_id not in self._items:
             return False
         if on:
-            self._selected.add(finding_id)
+            self._selected.add(item_id)
         else:
-            self._selected.discard(finding_id)
+            self._selected.discard(item_id)
         return True
 
-    def group(self, key: str) -> ResultGroup | None:
-        return next((g for g in self.groups if g.key == key), None)
-
-    def group_state(self, key: str) -> str:
-        """``all``, ``some`` or ``none`` of the group's checkable items are checked."""
-        g = self.group(key)
-        ids = [r.finding_id for r in g.rows if r.checkable] if g is not None else []
-        hits = sum(1 for i in ids if i in self._selected)
-        if not ids or hits == 0:
+    def row_state(self, key: str) -> str:
+        """``locked`` (nothing movable), ``pick`` (a grouped row whose members are only
+        picked one by one, none picked yet), else ``all``, ``some`` or ``none`` checked."""
+        row = self._by_key.get(key)
+        movable = self.movable(row) if row is not None else ()
+        if row is None or not movable:
+            return "locked"
+        hits = sum(1 for i in movable if i.id in self._selected)
+        if hits == 0:
+            # a grouped row with nothing to add in bulk: its members are picked one by one
+            if row.group and not any(i.bulk_ok for i in movable):
+                return "pick"
             return "none"
-        return "all" if hits == len(ids) else "some"
+        return "all" if hits == len(movable) else "some"
 
-    def toggle_group(self, key: str) -> None:
-        """Group checkbox click: add the group's ``bulk_ok`` items, or, when they are all
-        checked already, remove every item of the group (REVIEW items included)."""
-        g = self.group(key)
-        if g is None or not g.checkable:
-            return
-        bulk = {r.finding_id for r in g.rows if r.checkable and r.bulk_ok}
-        every = {r.finding_id for r in g.rows if r.checkable}
-        bulk_ids = {i for i in bulk if i is not None}
-        if bulk_ids <= self._selected:
-            self._selected -= {i for i in every if i is not None}
-        else:
-            self._selected |= bulk_ids
+    def toggle_row(self, key: str) -> bool:
+        """A click on a row's check box. A row of one item: toggle it (the explicit,
+        one-by-one choice). A grouped row (a bulk action): add its ``bulk_ok`` items only,
+        or, when they are all checked already (or there are none and something is
+        checked), remove every item of the row. Returns False when nothing could change
+        (locked, or a group whose members must be picked one by one, also when a single
+        such member is left)."""
+        row = self._by_key.get(key)
+        movable = self.movable(row) if row is not None else ()
+        if row is None or not movable:
+            return False
+        if not row.group:
+            only = movable[0].id
+            return self.set_item(only, only not in self._selected)
+        bulk = {i.id for i in movable if i.bulk_ok}
+        every = {i.id for i in movable}
+        if bulk and not bulk <= self._selected:
+            self._selected |= bulk
+            return True
+        if every & self._selected:
+            self._selected -= every
+            return True
+        return False
+
+    def select_safe(self) -> int:
+        """ "Select all safe" over the visible rows: every ``bulk_ok`` item (never a CHECK
+        item). Returns how many were added."""
+        added = {
+            i.id
+            for r in self.visible_rows()
+            for i in self.movable(r)
+            if i.bulk_ok and i.id not in self._selected
+        }
+        self._selected |= added
+        return len(added)
 
     def reset(self) -> None:
-        """Back to the plan's default selection."""
-        self._selected = set(self.initial)
+        """Back to the plan's default selection (minus what was moved meanwhile)."""
+        self._selected = set(self.initial) - self._moved
 
     def clear(self) -> None:
         self._selected.clear()
 
-    def selected_items(self) -> list[Item]:
-        """The checked pool items in plan order."""
-        return [self._items[i] for i in self._order if i in self._selected]
+    def bulk_ok_ids(self) -> frozenset[str]:
+        return frozenset(i for i, it in self._items.items() if it.bulk_ok)
 
-    def selected_handles(self) -> list[str]:
-        return [i.handle for i in self.selected_items()]
+    def selected_items(self) -> list[SpaceItem]:
+        """The checked items, largest first (the space view's order)."""
+        return sorted((self._items[i] for i in self._selected), key=lambda i: self._order[i.id])
+
+    def selected_pool(self) -> list[Item]:
+        """The plan's pool items of the selection (Recycle Bin sizes, capacity)."""
+        return [i.pool_item for i in self.selected_items() if i.pool_item is not None]
+
+    def confirmed(self) -> list[Confirmed]:
+        """The hand-over to ``CleanSession.run_confirmed``."""
+        return [c for c in (i.confirmed() for i in self.selected_items()) if c is not None]
 
     @property
     def selected_bytes(self) -> int:
-        """Space expected to be freed: the exclusive allocated reclaim shown on the rows
-        (not the Recycle Bin size of :func:`~storage_advisor.session.clean.total_size`)."""
-        return sum(self._rows[i].size for i in self._selected)
+        """Space expected to be freed: the exclusive allocated sizes shown on the rows
+        (not the Recycle Bin size of ``session.clean.total_size``)."""
+        return sum(self._items[i].size for i in self._selected)
 
     # -- text ----------------------------------------------------------------------------
 
-    def summary_text(self) -> str:
-        rows = list(self._rows.values())
-        if not rows:
-            return tr(self.lang, "gui.results.nothing")
-        safe = sum(1 for r in rows if r.bulk_ok)
-        review = len(rows) - safe
-        return tr(
-            self.lang,
-            "gui.results.summary",
-            size=format_size(sum(r.size for r in rows)),
-            safe=f"{safe:,}",
-            review=f"{review:,}",
-        )
+    def title(self) -> str:
+        if not self.rows:
+            return tr(self.lang, "gui.results.title_none")
+        n = len(self.rows)
+        return tr(self.lang, "gui.results.title_one" if n == 1 else "gui.results.title", n=n)
 
-    def scan_text(self) -> str:
-        row = self.data.scan
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(row.finished_at or row.started_at))
-        return tr(self.lang, "gui.results.scan", root=clean(row.root), when=when)
+    def subtitle(self) -> str:
+        lang = self.lang
+        drive_roots = [d for d in self.view.drives if d.is_drive_root]
+        if drive_roots and len(drive_roots) == len(self.view.drives):
+            where = tr(lang, "gui.results.where_drives", drives=_drive_list(self.drives))
+        elif len(self.view.drives) == 1:
+            where = tr(
+                lang, "gui.results.where_folder", folder=clean(self.view.drives[0].scan.root)
+            )
+        else:
+            where = tr(lang, "gui.results.where_many", n=len(self.view.drives))
+        pre = len(self.initial)
+        if pre == 1:
+            picked = tr(lang, "gui.results.preselected_one")
+        elif pre:
+            picked = tr(lang, "gui.results.preselected", n=pre)
+        else:
+            picked = tr(lang, "gui.results.preselected_none")
+        finished = [d.scan.finished_at or d.scan.started_at for d in self.view.drives]
+        when = tr(lang, "gui.results.scanned_at", when=when_text(min(finished))) if finished else ""
+        return " ".join(p for p in (where, picked, when) if p)
 
-    def selection_text(self) -> str:
-        return tr(
-            self.lang,
-            "gui.results.selected",
-            count=count_text(self.lang, len(self._selected)),
-            size=format_size(self.selected_bytes),
-        )
+    def chips(self, free: Mapping[str, str] | None = None) -> list[ChipView]:
+        """The drive filter (two drives or more); ``free``: ``{"C:": "14.6 GB"}`` from
+        the drive list, shown as ``C: · 14.6 GB 남음``."""
+        if len(self.view.drives) < 2:
+            return []
+        free = free or {}
+        out = [ChipView("", tr(self.lang, "gui.results.all_drives"))]
+        for d in self.view.drives:
+            space = free.get(d.drive, "")
+            label = (
+                tr(self.lang, "gui.results.chip_free", drive=d.drive, free=space)
+                if space
+                else d.drive
+            )
+            out.append(ChipView(d.drive, label))
+        return out
 
-    def banners(self, recoverable_days: int | None = None) -> list[Banner]:
-        out: list[Banner] = []
-        if not self.status.platform_ok:
-            out.append(Banner("error", tr(self.lang, "gui.banner.platform")))
-        elif self.status.elevated:
-            out.append(Banner("error", tr(self.lang, "gui.banner.elevated")))
-        if self.data.xplan.stale:
-            hours = self.data.xplan.scan_age_s // 3600
-            out.append(Banner("error", tr(self.lang, "gui.banner.stale", hours=hours)))
-        if self.data.partial:
-            out.append(Banner("warning", tr(self.lang, "gui.banner.partial")))
-        out.extend(Banner("warning", clean(w)) for w in self.data.warnings)
-        if recoverable_days is not None:
+    def bins(self) -> list[BinView]:
+        drives = [
+            d for d in self.view.drives if not self.drive_filter or d.drive == self.drive_filter
+        ]
+        out: list[BinView] = []
+        moved = [
+            i
+            for i in self.view.items
+            if i.id in self._moved and (not self.drive_filter or i.drive == self.drive_filter)
+        ]
+        for g in Grade:
+            size = sum(d.by_grade.get(g, 0) for d in drives)
+            size -= sum(i.own_size for i in moved if i.grade is g)
+            n = sum(
+                1
+                for r in self.rows
+                if r.grade is g and (not self.drive_filter or r.drive == self.drive_filter)
+            )
             out.append(
-                Banner("warning", tr(self.lang, "gui.banner.storage_sense", days=recoverable_days))
+                BinView(
+                    grade=g,
+                    label=grade_label(g, self.lang),
+                    size=format_size(size),
+                    count=count_text(self.lang, n),
+                    meaning=tr(self.lang, f"gui.grade.meaning.{g.value}"),
+                    icon=grade_icon(g),
+                )
             )
         return out
+
+    def list_header(self) -> str:
+        n = len(self.visible_rows())
+        if self.grade_filter is None:
+            return tr(self.lang, "gui.results.list_all", n=n)
+        return tr(
+            self.lang,
+            "gui.results.list_grade",
+            grade=grade_label(self.grade_filter, self.lang),
+            n=n,
+        )
+
+    def empty_text(self) -> str:
+        if not self.rows:
+            return tr(self.lang, "gui.results.empty")
+        return tr(self.lang, "gui.results.empty_filter")
+
+    def selection_text(self) -> tuple[str, str]:
+        """``("3개 선택", "확보 예상 6.6 GB")``."""
+        return (
+            tr(self.lang, "gui.results.selected", n=len(self._selected)),
+            tr(self.lang, "gui.results.freed", size=format_size(self.selected_bytes)),
+        )
+
+    def banners(self, warnings: Sequence[str] = ()) -> list[Banner]:
+        out = status_banners(self.status, self.lang)
+        if self.stale:
+            out.append(
+                Banner("error", tr(self.lang, "gui.banner.stale", hours=self.scan_age_s // 3600))
+            )
+        out.extend(Banner("warning", clean(w)) for w in (*self.data.warnings, *warnings))
+        return out
+
+    def notices(self) -> list[str]:
+        """Denied folders, nested scans, items not listed, unusable scans."""
+        lang = self.lang
+        drive_of = {d.scan.scan_uid: d.drive for d in self.view.drives}
+        out: list[str] = []
+        for d in self.view.drives:
+            if d.denied_dirs:
+                out.append(tr(lang, "gui.notice.denied", drive=d.drive, n=d.denied_dirs))
+        for n in self.view.notices:
+            where = drive_of.get(n.scan_uid, "")
+            if n.code in ("nested_scan", "not_listed"):
+                text = clean(n.message)
+            else:
+                key = f"gui.notice.{n.code}"
+                text = tr(lang, key) if key in MESSAGES["en"] else tr(lang, "gui.notice.unusable")
+            out.append(f"{where} {text}".strip() if where else text)
+        return out
+
+    # -- detail pane ---------------------------------------------------------------------
+
+    def detail(self, key: str) -> DetailView | None:
+        row = self._by_key.get(key)
+        if row is None:
+            return None
+        lang = self.lang
+        first = row.items[0]
+        e = first.explanation
+        grade = row.grade
+        single = not row.group
+        note = ""
+        movable = self.movable(row)
+        if any(i.id in self._moved for i in row.items) and not movable:
+            note = tr(lang, "gui.detail.note.moved")
+        elif not movable:
+            if first.subcategory == "game":
+                note = tr(lang, "gui.detail.note.game")
+            elif grade is Grade.DANGER:
+                note = tr(lang, "gui.detail.note.danger")
+            else:
+                note = tr(lang, "gui.detail.note.check")
+        open_ok = (
+            single
+            and first.source not in ("protected", "structural")
+            and first.block_code != "sync_root"
+        )
+        details: list[tuple[str, str]] = [(tr(lang, "gui.detail.drive"), first.drive)]
+        if first.rule_ids:
+            details.append((tr(lang, "gui.detail.rule"), ", ".join(first.rule_ids)))
+        if first.risk:
+            details.append(
+                (tr(lang, "gui.detail.verdict"), RISK_LABELS.get(first.risk, first.risk))
+            )
+        details.append(
+            (
+                tr(lang, "gui.detail.source"),
+                tr(lang, f"gui.detail.source.{first.subcategory_source}"),
+            )
+        )
+        if first.block_code:
+            details.append((tr(lang, "gui.detail.block"), reason_label(lang, first.block_code)))
+        details.append((tr(lang, "gui.detail.scan"), first.scan_uid[:6]))
+        members: tuple[MemberView, ...] = ()
+        hint = ""
+        if not single:
+            labels = item_labels(row.items)
+            members = tuple(
+                MemberView(
+                    item_id=i.id,
+                    title=labels[i.id],
+                    path=clean(i.path),
+                    size=format_size(i.size),
+                    movable=i.id in self._items,
+                    checked=i.id in self._selected,
+                )
+                for i in row.items
+            )
+            if movable and not any(i.bulk_ok for i in movable):
+                hint = tr(lang, "gui.detail.one_by_one")
+        return DetailView(
+            key=key,
+            title=row.title,
+            icon=row.icon,
+            grade=grade,
+            grade_label=row.grade_label,
+            chip=row.chip,
+            size=row.size_text,
+            what=clean(e.what),
+            why_title=tr(lang, f"gui.detail.why.{grade.value}"),
+            why=clean(e.why),
+            how=clean(e.how),
+            command=e.guidance.command if e.guidance is not None else "",
+            command_note=clean(e.guidance.note) if e.guidance is not None else "",
+            note=note,
+            path=clean(first.path) if single else "",
+            open_path=first.path if open_ok else None,
+            inside=(first.scan_uid, first.path) if single and first.target_kind == "dir" else None,
+            details=tuple(details),
+            members=members,
+            group_hint=hint,
+        )
+
+    def inside_view(self, inside: Inside | None) -> InsideView:
+        lang = self.lang
+        if inside is None:
+            return InsideView(tr(lang, "gui.inside.title"), (), tr(lang, "gui.inside.gone"))
+        entries = [
+            InsideEntryView(
+                clean(e.name), format_size(e.size), e.is_dir, e.path, e.item_id is not None
+            )
+            for e in sorted(
+                (*inside.folders, *inside.files), key=lambda e: (-e.size, e.name.casefold())
+            )
+        ]
+        return InsideView(
+            tr(lang, "gui.inside.of", path=clean(inside.path), size=format_size(inside.size)),
+            tuple(entries),
+            tr(lang, "gui.inside.empty"),
+        )
+
+    # -- confirmation --------------------------------------------------------------------
 
     def confirm(
         self, volumes: Sequence[VolumePlan], recoverable_days: int | None
     ) -> ConfirmContent:
-        """The confirmation dialog for the current selection (rule ids and labels only)."""
+        """The confirmation dialog for the current selection (titles only, no rule ids)."""
         lang = self.lang
-        items = self.selected_items()
-        by_rule: dict[str, list[Item]] = {}
-        for i in items:
-            rid = i.target.finding.rule_ids[0] if i.target.finding.rule_ids else "-"
-            by_rule.setdefault(rid, []).append(i)
-        lines: list[str] = []
-        for rid, group in by_rule.items():
-            rule = self.data.rules.get(rid)
-            label = rule.name.get(lang) if rule is not None else tr(lang, "clean_no_rule")
-            risk = RISK_LABELS.get(group[0].target.finding.risk, "")
-            size = format_size(total_size(group))
-            lines.append(f"{risk}  {rid}  {clean(label)}: {count_text(lang, len(group))}, {size}")
-        notes = [tr(lang, "gui.confirm.restore")]
-        review = sum(1 for i in items if not self._rows[i.target.finding.id].bulk_ok)
-        if review:
-            notes.append(tr(lang, "gui.confirm.review", n=review))
+        chosen = self.selected_items()
+        pool = self.selected_pool()
+        labels = item_labels(chosen)
+        n = len(chosen)
+        # picked one by one = not bulk_ok (the plan's flag, not the display grade)
+        review = sum(1 for i in chosen if not i.bulk_ok)
+        lead = (
+            tr(lang, "gui.confirm.lead_safe")
+            if review == 0
+            else tr(lang, "gui.confirm.lead_mixed", n=review)
+        )
+        drives = list(dict.fromkeys(i.drive for i in chosen))
+        facts = [
+            tr(lang, "gui.confirm.restore"),
+            tr(lang, "gui.confirm.space", drives=_drive_list(drives)),
+        ]
         if recoverable_days is not None:
-            notes.append(tr(lang, "gui.confirm.storage_sense", days=recoverable_days))
-        notes.append(tr(lang, "gui.confirm.space"))
+            facts.append(tr(lang, "gui.confirm.storage_sense", days=recoverable_days))
         return ConfirmContent(
-            title=tr(lang, "gui.confirm.title"),
-            headline=tr(lang, "gui.confirm.headline", count=count_text(lang, len(items))),
-            sizes=(
-                tr(lang, "gui.confirm.bin_size", size=format_size(total_size(items))),
-                tr(lang, "gui.confirm.freed", size=format_size(self.selected_bytes)),
+            window_title=tr(lang, "gui.confirm.window"),
+            title=tr(lang, "gui.confirm.title_one" if n == 1 else "gui.confirm.title", n=n),
+            lead=f"{lead} {tr(lang, 'gui.confirm.recheck')}",
+            rows=tuple(
+                ConfirmRow(
+                    i.grade,
+                    grade_label(i.grade, lang),
+                    labels[i.id],
+                    format_size(i.size),
+                    clean(i.path),
+                )
+                for i in chosen
             ),
-            lines=tuple(lines),
-            volumes=tuple(capacity_line(v, lang) for v in volumes),
-            notes=tuple(notes),
-            big_batch=is_big_batch(items),
+            freed=(tr(lang, "gui.confirm.freed"), format_size(self.selected_bytes)),
+            bin_size=(tr(lang, "gui.confirm.bin_size"), format_size(sum(i.size for i in pool))),
+            facts=tuple(facts),
+            problems=tuple(p for p in (capacity_problem(v, lang) for v in volumes) if p),
+            review_note=tr(lang, "gui.confirm.review", n=review) if review else "",
+            big_batch=is_big_batch(pool),
             acknowledge=tr(lang, "gui.confirm.big_batch"),
             confirm_label=tr(lang, "gui.confirm.move"),
             cancel_label=tr(lang, "gui.cancel"),
         )
 
+    def titles(self) -> dict[str, str]:
+        """``handle -> label`` of the selection (outcome rows show names, not handles;
+        same-titled items get their file or folder name)."""
+        chosen = self.selected_items()
+        labels = item_labels(chosen)
+        out: dict[str, str] = {}
+        for i in chosen:
+            c = i.confirmed()
+            if c is not None:
+                out[c.handle] = labels[i.id]
+        return out
 
-def capacity_line(vp: VolumePlan, lang: str) -> str:
-    """One Recycle Bin capacity line (the same wording as ``stadv clean``)."""
+    def freed_sizes(self) -> dict[str, int]:
+        """``handle -> space freed when the Recycle Bin is emptied`` (the exclusive
+        allocated size the confirmation and the bottom bar use)."""
+        out: dict[str, int] = {}
+        for i in self.selected_items():
+            c = i.confirmed()
+            if c is not None:
+                out[c.handle] = i.size
+        return out
+
+
+def capacity_problem(vp: VolumePlan, lang: str) -> str:
+    """A Recycle Bin capacity problem of one volume in plain words ("" when it fits)."""
     if vp.root is None:
         return tr(
             lang,
-            "clean_capacity_refused",
+            "gui.confirm.capacity_refused",
             count=count_text(lang, vp.over_items),
             size=format_size(vp.over_bytes),
-            reason=reason_text(lang, vp.reason.value if vp.reason else "", vp.detail),
+            reason=reason_label(lang, vp.reason.value if vp.reason else ""),
         )
-    text = tr(
-        lang,
-        "plan_budget",
-        root=vp.root,
-        cap=format_size(vp.capacity),
-        used=format_size(vp.used),
-        fit=count_text(lang, vp.fit_items),
-        fit_size=format_size(vp.fit_bytes),
-    )
     if vp.over_items:
-        text += tr(
+        return tr(
             lang,
-            "clean_capacity_over",
-            over=count_text(lang, vp.over_items),
-            over_size=format_size(vp.over_bytes),
+            "gui.confirm.capacity_over",
+            drive=vp.root.rstrip("\\"),
+            count=count_text(lang, vp.over_items),
+            size=format_size(vp.over_bytes),
         )
-    return text
+    return ""
 
 
-# --- execution ----------------------------------------------------------------------------------
+# --- moving ------------------------------------------------------------------------------------
 
 
 def outcome_label(outcome: str, lang: str) -> str:
-    """Localized outcome (``recycled`` -> "Moved to the Recycle Bin")."""
+    """Localized outcome (``recycled`` -> "Moved")."""
     key = f"gui.outcome.{outcome}"
     return tr(lang, key) if key in MESSAGES["en"] else outcome.upper()
 
@@ -588,15 +1152,25 @@ def outcome_label(outcome: str, lang: str) -> str:
 @dataclass(frozen=True, slots=True)
 class OutcomeRow:
     outcome: str
+    tone: str
+    """``ok``, ``warn`` (not moved) or ``bad`` (alarm, check the Recycle Bin)."""
     label: str
+    title: str
     path: str
     reason: str
-    recycle_path: str
-    ok: bool
+    detail: str
+    """Technical detail (tooltip)."""
     unfinished: bool = False
     """Did not finish and may have left its folder: check the Recycle Bin."""
     alarm: bool = False
     """A permanent delete was detected."""
+
+
+@dataclass(frozen=True, slots=True)
+class FinishView:
+    title: str
+    tiles: tuple[tuple[str, str], ...]
+    lines: tuple[str, ...]
 
 
 @dataclass(slots=True)
@@ -607,43 +1181,70 @@ class ExecutionView:
     as "check the Recycle Bin", never as a permanent delete; only a detected permanent
     delete raises the alarm (the same order of checks as ``stadv clean``). Both are
     computed from the results received so far, so they are shown even when the move
-    stopped with an exception.
+    stopped with an error.
     """
 
     lang: str
     total: int
+    titles: dict[str, str] = field(default_factory=dict)
+    sizes: dict[str, int] = field(default_factory=dict)
+    """``handle -> space freed when emptied`` (``ResultsModel.freed_sizes``): the moved
+    tile uses the same measure as the confirmation's "expected to free"."""
     rows: list[OutcomeRow] = field(default_factory=list)
     results: list[ItemResult] = field(default_factory=list)
+    excluded: list[Excluded] = field(default_factory=list)
+
+    def _title(self, handle: str, path: str) -> str:
+        if handle in self.titles:
+            return self.titles[handle]
+        name = clean(path).rstrip("\\/").replace("/", "\\").rsplit("\\", 1)[-1]
+        return name or clean(path) or handle
 
     def add(self, r: ItemResult) -> OutcomeRow:
         unfinished = is_unfinished(r)
-        reason = reason_text(self.lang, r.reason.value, r.detail) if r.reason else ""
+        alarm = is_alarm(r)
+        reason = reason_label(self.lang, r.reason.value) if r.reason else ""
         if unfinished:
-            reason = (
-                f"{reason}; {tr(self.lang, 'gui.result.check_bin')}"
-                if reason
-                else (tr(self.lang, "gui.result.check_bin"))
-            )
+            check = tr(self.lang, "gui.result.check_bin")
+            reason = f"{reason} · {check}" if reason else check
+        ok = r.outcome is Outcome.RECYCLED
         row = OutcomeRow(
             outcome=r.outcome.value,
+            tone="ok" if ok else ("bad" if alarm or unfinished else "warn"),
             label=outcome_label(r.outcome.value, self.lang),
+            title=self._title(r.item.handle, r.item.path),
             path=clean(r.item.path),
             reason=reason,
-            recycle_path=clean(r.recycle_path or ""),
-            ok=r.outcome is Outcome.RECYCLED,
+            detail=clean(r.detail or r.recycle_path or ""),
             unfinished=unfinished,
-            alarm=is_alarm(r),
+            alarm=alarm,
         )
         self.results.append(r)
         self.rows.append(row)
         return row
 
+    def add_excluded(self, e: Excluded) -> OutcomeRow:
+        row = OutcomeRow(
+            outcome="not_included",
+            tone="warn",
+            label=outcome_label("not_included", self.lang),
+            title=self._title(e.handle, e.path or ""),
+            path=clean(e.path or ""),
+            reason=reason_label(self.lang, e.reason.value),
+            detail=clean(e.detail or ""),
+        )
+        self.excluded.append(e)
+        self.rows.append(row)
+        return row
+
     @property
     def done(self) -> int:
-        return len(self.results)
+        return len(self.rows)
 
     def progress_text(self) -> str:
-        return tr(self.lang, "gui.execute.progress", done=self.done, total=self.total)
+        return tr(
+            self.lang, "gui.execute.progress", done=min(self.done, self.total), total=self.total
+        )
 
     @property
     def unfinished(self) -> bool:
@@ -653,56 +1254,53 @@ class ExecutionView:
     def alarm(self) -> bool:
         return any(is_alarm(r) for r in self.results)
 
+    @property
+    def recycled(self) -> list[ItemResult]:
+        return [r for r in self.results if r.outcome is Outcome.RECYCLED]
+
     def banners(self) -> list[Banner]:
         out: list[Banner] = []
         if self.alarm:
             out.append(Banner("error", tr(self.lang, "gui.result.alarm")))
         if self.unfinished:
-            out.append(Banner("error", tr(self.lang, "clean_unfinished")))
+            out.append(Banner("error", tr(self.lang, "gui.result.unfinished")))
         return out
 
-    def finish(self, report: ExecutionReport) -> list[OutcomeRow]:
-        """Rows for checked items that were not even attempted (left out at the start)."""
-        extra: list[OutcomeRow] = []
-        for e in report.not_included:
-            extra.append(
-                OutcomeRow(
-                    outcome="not_included",
-                    label=outcome_label("not_included", self.lang),
-                    path=clean(e.path or e.handle),
-                    reason=reason_text(self.lang, e.reason.value, e.detail),
-                    recycle_path="",
-                    ok=False,
-                )
-            )
-        return extra
-
-    def summary_lines(self, report: ExecutionReport) -> list[str]:
-        s = report.summary
-        lines = [
-            tr(
-                self.lang,
-                "gui.result.summary",
-                ok=s.recycled,
-                total=len(s.results) + len(report.not_included),
-                size=format_size(s.moved_bytes),
+    def finish(self, report: MoveReport | None) -> FinishView:
+        """The result page. Without a report, or with a report carrying an error, the
+        page says "Not finished". "Not moved" is every confirmed item that was not moved,
+        also the ones nothing was reported for (the lock was busy, the run was refused,
+        the executor stopped in the middle of a scan)."""
+        lang = self.lang
+        moved = self.recycled
+        moved_bytes = sum(self.sizes.get(r.item.handle, r.item.size) for r in moved)
+        not_moved = max(0, self.total - len(moved), self.done - len(moved))
+        unreported = max(0, self.total - self.done)
+        if report is None or report.error is not None:
+            title = tr(lang, "gui.result.not_completed")
+        elif not moved:
+            title = tr(lang, "gui.result.none")
+        elif not_moved:
+            title = tr(lang, "gui.result.partial")
+        else:
+            title = tr(lang, "gui.result.done")
+        tiles = [
+            (
+                tr(lang, "gui.result.moved"),
+                f"{count_text(lang, len(moved))} · "
+                f"{tr(lang, 'gui.result.freed', size=format_size(moved_bytes))}",
             ),
+            (tr(lang, "gui.result.not_moved"), count_text(lang, not_moved)),
         ]
-        not_moved = len(s.results) - s.recycled + len(report.not_included)
-        if not_moved:
-            lines.append(tr(self.lang, "gui.result.not_moved", n=not_moved))
-        if s.recycled:
-            lines.append(tr(self.lang, "gui.result.restore"))
-            lines.append(tr(self.lang, "clean_space_note"))
-        return lines
-
-    def stopped_lines(self) -> list[str]:
-        """Summary when the move stopped with an error (only what was reported so far)."""
-        moved = sum(1 for r in self.results if r.outcome is Outcome.RECYCLED)
-        lines = [tr(self.lang, "gui.result.stopped", done=self.done, total=self.total)]
+        lines: list[str] = []
         if moved:
-            lines.append(tr(self.lang, "gui.result.restore"))
-        return lines
+            lines.append(tr(lang, "gui.result.restore"))
+            lines.append(tr(lang, "gui.result.space"))
+        if not_moved > unreported:
+            lines.append(tr(lang, "gui.result.see_reasons"))
+        if unreported:
+            lines.append(tr(lang, "gui.result.unreported", n=unreported))
+        return FinishView(title, tuple(tiles), tuple(lines))
 
 
 # --- history and diagnostics ---------------------------------------------------------------
@@ -712,6 +1310,7 @@ class ExecutionView:
 class HistoryRow:
     when: str
     outcome: str
+    tone: str
     size: str
     path: str
     bin_path: str
@@ -723,13 +1322,22 @@ def history_rows(history: History, lang: str) -> list[HistoryRow]:
     for e in history.entries:
         outcome = outcome_label(e.outcome, lang)
         if e.reason:
-            known = f"reason.{e.reason}" in MESSAGES["en"]
-            outcome += f" ({tr(lang, f'reason.{e.reason}') if known else clean(e.reason)})"
+            outcome += f" · {reason_label(lang, e.reason)}"
         in_bin = "-" if e.in_bin is None else tr(lang, "yes" if e.in_bin else "no")
+        tone = (
+            "ok"
+            if e.outcome == "recycled"
+            else (
+                "bad"
+                if e.outcome in ("permanent", "interrupted", "timeout", "orphaned")
+                else "warn"
+            )
+        )
         rows.append(
             HistoryRow(
-                when=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(e.time)),
+                when=time.strftime("%Y-%m-%d %H:%M", time.localtime(e.time)),
                 outcome=outcome,
+                tone=tone,
                 size=format_size(e.size),
                 path=clean(e.path),
                 bin_path=clean(e.recycle_path or "-"),
@@ -745,9 +1353,28 @@ def storage_sense_line(ss: StorageSense | None, lang: str) -> str:
     return storage_sense_text(ss, lang)
 
 
-def diagnostics_rows(report: DoctorReport, lang: str) -> list[tuple[str, list[tuple[str, ...]]]]:
-    """``[(section title, [(status, title, value, hint), ...]), ...]`` in doctor order."""
-    out: list[tuple[str, list[tuple[str, ...]]]] = []
+_STATUS_TONES = {Status.OK: "ok", Status.WARN: "warn", Status.FAIL: "bad", Status.INFO: "info"}
+
+
+@dataclass(frozen=True, slots=True)
+class CheckRow:
+    status: str
+    tone: str
+    title: str
+    value: str
+    hint: str
+
+
+def check_title(check_id: str, title: str, lang: str) -> str:
+    """A plain title for the window (``gui.doctor.<id>``) instead of the CLI's technical
+    one (``LongPathsEnabled``, ``VC++ runtime``); the CLI keeps its own."""
+    key = f"gui.doctor.{check_id}"
+    return tr(lang, key) if key in MESSAGES["en"] else clean(title)
+
+
+def diagnostics_rows(report: DoctorReport, lang: str) -> list[tuple[str, list[CheckRow]]]:
+    """``[(section title, [CheckRow, ...]), ...]`` in doctor order."""
+    out: list[tuple[str, list[CheckRow]]] = []
     for section in SECTIONS:
         checks = [c for c in report.checks if c.section == section]
         if not checks:
@@ -756,7 +1383,13 @@ def diagnostics_rows(report: DoctorReport, lang: str) -> list[tuple[str, list[tu
             (
                 tr(lang, f"doctor_section.{section}"),
                 [
-                    (STATUS_LABELS[c.status], clean(c.title), clean(c.value), clean(c.hint))
+                    CheckRow(
+                        tr(lang, f"gui.status.{c.status.value}"),
+                        _STATUS_TONES[c.status],
+                        check_title(c.id, c.title, lang),
+                        clean(c.value),
+                        clean(c.hint),
+                    )
                     for c in checks
                 ],
             )
@@ -766,4 +1399,4 @@ def diagnostics_rows(report: DoctorReport, lang: str) -> list[tuple[str, list[tu
 
 def diagnostics_summary(report: DoctorReport, lang: str) -> str:
     c = report.counts()
-    return tr(lang, "doctor_summary", ok=c["ok"], warn=c["warn"], fail=c["fail"], info=c["info"])
+    return tr(lang, "gui.about.summary", ok=c["ok"], warn=c["warn"], fail=c["fail"], info=c["info"])

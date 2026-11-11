@@ -1,22 +1,29 @@
-r"""Synthetic results and a fake backend for the GUI tests (no scan, no Qt, no system).
+r"""A synthetic space view, drives and a fake backend for the GUI tests (no scan, no Qt).
 
-:func:`results_data` builds a ``ResultsData`` with
+:func:`space_data` builds a ``SpaceData`` over two scans (``C:`` and ``D:``) whose items
+cover every case the results page must handle, largest first:
 
-* g1: two SAFE ``dev.pycache`` items (``bulk_ok``, selected by default) and one LIKELY
-  SAFE item that is ``bulk_ok`` but not default-selected,
-* g2: one REVIEW item (not ``bulk_ok``) in the same group as a SAFE one,
-* g3: a REVIEW-only group (a large folder no rule explains),
-* an excluded item (application running) and an admin-only exclusion,
-* protected, structural and native-command findings that are not selectable,
-* one command row (``docker system prune``).
+* ``D:`` a Steam game (CHECK, explain-only: locked, with a launcher note);
+* ``C:\Windows`` (DANGER, structural, Disk Cleanup guidance; locked);
+* ``C:`` the hibernation file (DANGER, a ``powercfg /h off`` command to copy; locked);
+* ``C:`` a big folder no rule explains (CHECK, unknown; locked);
+* ``C:`` an old ``venv`` (CHECK, review: movable, not ``bulk_ok``);
+* ``C:`` ``node_modules`` (SAFE, likely safe: movable, ``bulk_ok``, not pre-selected);
+* ``C:`` two ``%TEMP%`` children in one row (SAFE, pre-selected);
+* ``C:`` the Chrome cache (SAFE, pre-selected);
+* ``C:`` two small REVIEW items of one rule in one row (CHECK, movable, not ``bulk_ok``);
+* ``D:`` an item in a sync folder (CHECK, excluded ``sync_root``: locked, never opened).
 
-:class:`FakeBackend` implements ``gui.backend.Backend`` from such data and records what
-the window asks it to do; ``execute`` "recycles" every handle it gets.
+:func:`drive_choices` gives a nearly full ``C:`` (system SSD), ``D:`` (HDD), an exFAT
+``E:`` and a ``Z:`` that timed out. :class:`FakeBackend` implements ``gui.backend.Backend``
+from these and records what the window asks it to do; ``execute`` "recycles" every
+confirmed item.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
@@ -30,30 +37,34 @@ from storage_advisor.core.models import (
     ScanStatus,
 )
 from storage_advisor.doctor.checks import Check, DoctorReport, Status
-from storage_advisor.gui.backend import CleanStatus, ExecutionReport, ResultsData, Suggestion
+from storage_advisor.gui.backend import CleanStatus, MoveReport, SpaceData, Suggestion
+from storage_advisor.platform.drives import DriveInfo, DriveStatus
 from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.rules.loader import load_rules
 from storage_advisor.scan.service import PhaseCallback, ScanOutcome
-from storage_advisor.session.clean import CleanSummary
-from storage_advisor.session.plan import ExecutionPlan, PlanExclusion, PlanRow
+from storage_advisor.session.clean import CleanSummary, Confirmed, MultiSummary, ScanRun
+from storage_advisor.session.drives import DriveChoice
+from storage_advisor.session.explain import Explanation, Grade, Guidance
+from storage_advisor.session.space import DriveSpace, Inside, InsideEntry, SpaceItem, SpaceView
 from storage_advisor.store.queries import FindingRow
 from storage_advisor.trash.history import History, HistoryEntry
-from storage_advisor.trash.model import Item, ItemResult, Outcome, Reason
-from storage_advisor.trash.selection import Choice
-from storage_advisor.trash.service import Excluded, Group, Plan, PoolItem, VolumePlan
+from storage_advisor.trash.model import Item, ItemResult, Outcome
+from storage_advisor.trash.service import Excluded, VolumePlan
 
-__all__ = ["ROOT", "UID", "FakeBackend", "finding", "results_data"]
+__all__ = ["UID_C", "UID_D", "FakeBackend", "drive_choices", "scan_row", "space_data"]
 
-UID = "abcdef0123456789abcdef0123456789"
-ROOT = "C:\\work"
+UID_C = "abcdef0123456789abcdef0123456789"
+UID_D = "fedcba9876543210fedcba9876543210"
+GB = 1024**3
+MB = 1024**2
 
 
-def scan_row(*, finished: int = NOW_S) -> ScanRow:
+def scan_row(uid: str = UID_C, root: str = "C:\\", *, age_s: int = 60) -> ScanRow:
+    finished = int(time.time()) - age_s
     return ScanRow(
-        id=1,
-        scan_uid=UID,
-        root=ROOT,
-        root_key="c:\\work",
+        id=1 if uid == UID_C else 2,
+        scan_uid=uid,
+        root=root,
+        root_key=root.casefold(),
         started_at=finished - 60,
         finished_at=finished,
         status=ScanStatus.COMPLETED,
@@ -82,6 +93,7 @@ def finding(
     reclaim: int = 1000,
     block_reason: str | None = None,
 ) -> FindingRow:
+    """A ``FindingRow`` for helper tests."""
     return FindingRow(
         id=fid,
         target_kind="dir",
@@ -101,246 +113,337 @@ def finding(
     )
 
 
-def _pool_item(
-    fid: int,
-    path: str,
-    *,
-    number: int,
-    group: int,
-    index: int,
-    risk: str,
-    bulk_ok: bool,
-    default: bool,
-    rule_ids: tuple[str, ...] = ("dev.pycache",),
-    source: str = "rule",
-    reclaim: int = 1000,
-) -> PoolItem:
-    it = item(
-        path,
-        fid=fid,
-        rule_ids=rule_ids,
-        source=source,
-        risk=risk,
-        bulk_ok=bulk_ok,
-        default_selected=default,
-        reclaim=reclaim,
-        alloc=max(4096, reclaim),
-        scan_uid=UID,
-    )
-    return PoolItem(Choice(fid, number, group, index, risk, bulk_ok), it)
+def _explain(title: str, desc: str, *, command: str = "") -> Explanation:
+    guidance = Guidance("cmd", command, "Run it yourself.") if command else None
+    return Explanation(title, desc, f"What {title} is.", f"Why {title}.", f"How {title}.", guidance)
 
 
-def results_data(
-    *,
-    stale: bool = False,
-    big: bool = False,
-    recoverable_days: int | None = None,
-) -> ResultsData:
-    size = 6 * 1024**3 if big else 1000
-    g1 = Group(1, "dev.pycache", "safe")
-    g1.items = [
-        _pool_item(
+@dataclass
+class _Spec:
+    fid: int
+    path: str
+    title: str
+    size: int
+    grade: Grade
+    sub: str = "unknown"
+    sub_label: str = "Unknown"
+    source: str = "rule"
+    risk: str | None = "safe"
+    rule: str = "dev.pycache"
+    movable: bool = False
+    bulk_ok: bool = False
+    preselected: bool = False
+    kind: str = "dir"
+    group: str | None = None
+    block: str | None = None
+    command: str = ""
+    uid: str = UID_C
+
+
+def _specs(big: bool) -> list[_Spec]:
+    temp = 6 * GB if big else 300 * MB
+    return [
+        _Spec(
             1,
-            f"{ROOT}\\a\\__pycache__",
-            number=1,
-            group=1,
-            index=1,
-            risk="safe",
-            bulk_ok=True,
-            default=True,
-            reclaim=size,
+            "D:\\SteamLibrary\\steamapps\\common\\Cyberpunk 2077",
+            "Cyberpunk 2077",
+            70 * GB,
+            Grade.CHECK,
+            "game",
+            "Game (Steam)",
+            risk="review",
+            rule="game.steam",
+            uid=UID_D,
         ),
-        _pool_item(
+        _Spec(
             2,
-            f"{ROOT}\\b\\__pycache__",
-            number=2,
-            group=1,
-            index=2,
-            risk="safe",
-            bulk_ok=True,
-            default=True,
-            reclaim=size,
-        ),
-    ]
-    g2 = Group(2, "dev.node_modules", "likely_safe")
-    g2.items = [
-        _pool_item(
-            3,
-            f"{ROOT}\\web\\node_modules",
-            number=3,
-            group=2,
-            index=1,
-            risk="likely_safe",
-            bulk_ok=True,
-            default=False,
-            rule_ids=("dev.node_modules",),
-        ),
-        _pool_item(
-            4,
-            f"{ROOT}\\old\\node_modules",
-            number=4,
-            group=2,
-            index=2,
-            risk="review",
-            bulk_ok=False,
-            default=False,
-            rule_ids=("dev.node_modules",),
-        ),
-    ]
-    g3 = Group(3, "unmatched", "review")
-    g3.items = [
-        _pool_item(
-            5,
-            f"{ROOT}\\big",
-            number=5,
-            group=3,
-            index=1,
-            risk="review",
-            bulk_ok=False,
-            default=False,
-            rule_ids=(),
-            source="unmatched",
-        ),
-    ]
-    plan = Plan(
-        scan=scan_row(),
-        groups=[g1, g2, g3],
-        excluded=[
-            Excluded(
-                f"{UID[:6]}:6", f"{ROOT}\\edge-cache", Reason.APP_RUNNING, "msedge.exe x3", 500
-            )
-        ],
-        initial=frozenset({1, 2}),
-        explicit=frozenset(),
-    )
-    findings = [
-        finding(1, f"{ROOT}\\a\\__pycache__", default_selected=True, bulk_ok=True),
-        finding(2, f"{ROOT}\\b\\__pycache__", default_selected=True, bulk_ok=True),
-        finding(
-            3,
-            f"{ROOT}\\web\\node_modules",
-            risk="likely_safe",
-            bulk_ok=True,
-            rule_ids=("dev.node_modules",),
-        ),
-        finding(4, f"{ROOT}\\old\\node_modules", risk="review", rule_ids=("dev.node_modules",)),
-        finding(5, f"{ROOT}\\big", risk="review", source="unmatched", rule_ids=()),
-        finding(6, f"{ROOT}\\edge-cache", rule_ids=("browser.edge_cache",)),
-        finding(
-            7,
-            f"{ROOT}\\keys",
-            source="protected",
-            rule_ids=(),
-            risk="never",
-            selectable=False,
-            block_reason="protected:credentials",
-        ),
-        finding(
-            8,
-            ROOT,
+            "C:\\Windows",
+            "Windows system folder",
+            28 * GB,
+            Grade.DANGER,
+            "windows",
+            "Windows",
             source="structural",
-            rule_ids=(),
             risk="never",
-            selectable=False,
-            block_reason="structural",
+            rule="",
+            command="cleanmgr",
         ),
-        finding(
-            9, f"{ROOT}\\linked", risk="review", selectable=False, block_reason="reparse_point"
-        ),
-        finding(
-            10,
-            f"{ROOT}\\docker",
-            rule_ids=("container.docker_wsl",),
-            risk="review",
-            action="native_command",
-            selectable=False,
-        ),
-        finding(
-            11,
-            "C:\\Windows\\Temp",
+        _Spec(
+            3,
+            "C:\\hiberfil.sys",
+            "Hibernation file",
+            12 * GB,
+            Grade.DANGER,
+            "system_file",
+            "System file",
             source="protected",
-            rule_ids=(),
             risk="never",
-            selectable=False,
-            block_reason="requires_admin",
+            rule="",
+            kind="file",
+            command="powercfg /h off",
+        ),
+        _Spec(
+            4,
+            "C:\\data\\old-builds",
+            "old-builds",
+            9 * GB,
+            Grade.CHECK,
+            source="folder",
+            risk=None,
+            rule="",
+        ),
+        _Spec(
+            5,
+            "C:\\dev\\old-script\\venv",
+            "Python virtual environment · old-script",
+            5 * GB,
+            Grade.CHECK,
+            "dev_build",
+            "Development build output",
+            risk="review",
+            rule="dev.venv",
+            movable=True,
+        ),
+        _Spec(
+            6,
+            "C:\\dev\\web-shop\\node_modules",
+            "Node.js packages · web-shop",
+            4 * GB,
+            Grade.SAFE,
+            "dev_build",
+            "Development build output",
+            risk="likely_safe",
+            rule="dev.node_modules",
+            movable=True,
+            bulk_ok=True,
+        ),
+        _Spec(
+            7,
+            "C:\\Users\\me\\AppData\\Local\\Temp\\a",
+            "Temporary files",
+            temp,
+            Grade.SAFE,
+            "windows_cache",
+            "Windows temporary files",
+            rule="system.temp",
+            movable=True,
+            bulk_ok=True,
+            preselected=True,
+            group="temp",
+        ),
+        _Spec(
+            8,
+            "C:\\Users\\me\\AppData\\Local\\Temp\\b",
+            "Temporary files",
+            temp,
+            Grade.SAFE,
+            "windows_cache",
+            "Windows temporary files",
+            rule="system.temp",
+            movable=True,
+            bulk_ok=True,
+            preselected=True,
+            group="temp",
+        ),
+        _Spec(
+            9,
+            "C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\Cache",
+            "Chrome cache",
+            GB,
+            Grade.SAFE,
+            "browser_cache",
+            "Browser cache",
+            rule="browser.chrome_cache",
+            movable=True,
+            bulk_ok=True,
+            preselected=True,
+        ),
+        _Spec(
+            10,
+            "C:\\dev\\a\\.tox",
+            "Tox environments",
+            30 * MB,
+            Grade.CHECK,
+            "dev_cache",
+            "Development tool cache",
+            risk="review",
+            rule="dev.tox",
+            movable=True,
+            group="small",
+        ),
+        _Spec(
+            11,
+            "C:\\dev\\b\\.tox",
+            "Tox environments",
+            20 * MB,
+            Grade.CHECK,
+            "dev_cache",
+            "Development tool cache",
+            risk="review",
+            rule="dev.tox",
+            movable=True,
+            group="small",
+        ),
+        _Spec(
+            12,
+            "D:\\Users\\me\\Sync\\cache",
+            "cache",
+            200 * MB,
+            Grade.CHECK,
+            "app_cache",
+            "App cache",
+            risk="review",
+            rule="app.cache",
+            block="sync_root",
+            uid=UID_D,
         ),
     ]
-    xplan = ExecutionPlan(
-        scan=plan.scan,
-        rows=[
-            PlanRow(
-                kind="command",
-                reclaim=7000,
-                count=1,
-                title="Docker Desktop",
-                command_id="docker_prune_compact",
-                command="docker system prune",
-                note="Removes unused images.",
-            ),
-            PlanRow(
-                kind="recycle",
-                reclaim=2000,
-                count=2,
-                title="Python bytecode cache",
-                risk="safe",
-                group=1,
-                rule_id="dev.pycache",
-                bulk=True,
-            ),
-        ],
-        excluded=[
-            PlanExclusion(
-                f"{UID[:6]}:6", f"{ROOT}\\edge-cache", 500, "app_running", "msedge.exe x3"
-            ),
-            PlanExclusion(
-                f"{UID[:6]}:11", "C:\\Windows\\Temp", 300, "requires_admin", command="cleanmgr"
-            ),
-        ],
-        volumes=[],
-        usage=[],
-        recoverable_days=recoverable_days,
-        scan_age_s=30 * 3600 if stale else 60,
-        clean_plan=plan,
+
+
+def _item(s: _Spec) -> SpaceItem:
+    pool: Item | None = None
+    if s.movable:
+        pool = item(
+            s.path,
+            fid=s.fid,
+            rule_ids=(s.rule,),
+            risk=s.risk or "review",
+            bulk_ok=s.bulk_ok,
+            default_selected=s.preselected,
+            reclaim=s.size,
+            alloc=s.size,
+            logical=s.size,
+            scan_uid=s.uid,
+        )
+    drive = s.path[:2]
+    return SpaceItem(
+        id=f"{s.uid}:{s.fid}",
+        scan_uid=s.uid,
+        drive=drive,
+        path=s.path,
+        path_key=s.path.casefold(),
+        target_kind=s.kind,
+        size=s.size,
+        own_size=s.size,
+        grade=s.grade,
+        source=s.source,
+        risk=s.risk,
+        rule_ids=(s.rule,) if s.rule else (),
+        finding_id=s.fid if s.source != "folder" else None,
+        movable=s.movable,
+        preselected=s.preselected,
+        block_code=s.block,
+        explanation=_explain(s.title, f"{s.title} description", command=s.command),
+        subcategory=s.sub,
+        subcategory_label=s.sub_label,
+        subcategory_source="rule" if s.rule else ("protected" if s.sub != "unknown" else "none"),
+        bulk_ok=s.bulk_ok,
+        pool_item=pool,
+        group=f"{s.uid}:{s.group}" if s.group else None,
+        group_title=s.title if s.group else None,
     )
-    return ResultsData(
-        scan=plan.scan,
-        xplan=xplan,
-        plan=plan,
-        findings=findings,
-        rules=load_rules(None).by_id,
+
+
+def space_data(*, age_s: int = 60, big: bool = False, single: bool = False) -> SpaceData:
+    """The synthetic view (``single``: the ``C:`` scan only)."""
+    items = [_item(s) for s in _specs(big)]
+    if single:
+        items = [i for i in items if i.scan_uid == UID_C]
+    items.sort(key=lambda i: (-i.size, i.drive, i.path_key))
+    drives = []
+    for uid, root in ((UID_C, "C:\\"), (UID_D, "D:\\")):
+        if single and uid == UID_D:
+            continue
+        mine = [i for i in items if i.scan_uid == uid]
+        by_grade = dict.fromkeys(Grade, 0)
+        for i in mine:
+            by_grade[i.grade] += i.own_size
+        drives.append(
+            DriveSpace(
+                scan=scan_row(uid, root, age_s=age_s),
+                drive=root[:2],
+                is_drive_root=True,
+                scanned_bytes=sum(i.size for i in mine) + GB,
+                by_grade=by_grade,
+                other_bytes=GB,
+                movable_bytes=sum(i.size for i in mine if i.movable),
+                preselected_bytes=sum(i.size for i in mine if i.preselected),
+                denied_dirs=3 if uid == UID_C else 0,
+                excluded_dirs=0,
+            )
+        )
+    return SpaceData(SpaceView(tuple(items), tuple(drives)))
+
+
+def drive_choices(*, last: bool = False) -> list[DriveChoice]:
+    c = DriveInfo(
+        "C:\\",
+        "C",
+        DriveStatus.OK,
+        fs_name="NTFS",
+        total_bytes=476 * GB,
+        free_bytes=int(14.6 * GB),
+        is_system=True,
+        media=Media.SSD,
     )
+    d = DriveInfo(
+        "D:\\",
+        "D",
+        DriveStatus.OK,
+        label="Games",
+        fs_name="NTFS",
+        total_bytes=931 * GB,
+        free_bytes=212 * GB,
+        media=Media.HDD,
+    )
+    e = DriveInfo("E:\\", "E", DriveStatus.UNSUPPORTED_FS, label="USB", fs_name="exFAT")
+    z = DriveInfo("Z:\\", "Z", DriveStatus.TIMEOUT, detail="probe did not finish")
+    return [
+        DriveChoice(c, "Local Disk (C:)", "Can be scanned", scan_row() if last else None),
+        DriveChoice(d, "Games (D:)", "Can be scanned"),
+        DriveChoice(e, "USB (E:)", "Not scanned: its file system (exFAT) has no reliable bin"),
+        DriveChoice(z, "Local Disk (Z:)", "Not scanned: the drive did not answer in time"),
+    ]
 
 
 @dataclass
 class FakeBackend:
-    """A recording ``gui.backend.Backend`` over :func:`results_data`."""
+    """A recording ``gui.backend.Backend`` over :func:`space_data`."""
 
     lang: str = "en"
-    data: ResultsData = field(default_factory=results_data)
+    data: SpaceData = field(default_factory=space_data)
+    choices: list[DriveChoice] = field(default_factory=drive_choices)
     status: CleanStatus = field(default_factory=lambda: CleanStatus(True, False))
     days: int | None = None
     problems: dict[str, str] = field(default_factory=dict)
     """``path -> gui.err code`` returned by ``check_location``."""
     scans: list[str] = field(default_factory=list)
+    loaded: list[list[str]] = field(default_factory=list)
     executed: list[list[str]] = field(default_factory=list)
-    refuse: BaseException | None = None
-    """Raised before any item (the whole run is refused, e.g. elevated)."""
+    refuse: Exception | None = None
+    """Returned as the run's error before any item (the whole run is refused)."""
     fail_execute: BaseException | None = None
     """Raised after the scripted results were reported (an interrupted move)."""
     outcomes: dict[str, Callable[[Item], ItemResult]] = field(default_factory=dict)
     """``handle -> result factory``; default: recycled."""
-    fail_scan: BaseException | None = None
-    last: ScanRow | None = None
+    excluded: list[Excluded] = field(default_factory=list)
+    fail_scan: dict[str, BaseException] = field(default_factory=dict)
+    """``root -> error`` raised by ``scan``."""
+    fail_drives: BaseException | None = None
     calls: list[str] = field(default_factory=list)
+    inside_of: list[tuple[str, str]] = field(default_factory=list)
+
+    def drives(self) -> list[DriveChoice]:
+        self.calls.append("drives")
+        if self.fail_drives is not None:
+            raise self.fail_drives
+        return self.choices
 
     def suggestions(self) -> list[Suggestion]:
         return [Suggestion("downloads", "C:\\Users\\me\\Downloads"), Suggestion("dev", "C:\\dev")]
 
     def check_location(self, path: str) -> str | None:
         return self.problems.get(path)
-
-    def latest_scan(self) -> ScanRow | None:
-        return self.last
 
     def clean_status(self) -> CleanStatus:
         return self.status
@@ -354,32 +457,50 @@ class FakeBackend:
         on_phase: PhaseCallback,
     ) -> ScanOutcome:
         self.scans.append(root)
-        progress(ScanProgress(3, 7, 100, 4096, 0, 0.5, current=f"{root}\\sub"))
+        progress(ScanProgress(3, 7, 100, 4096, 0, 0.5, current=f"{root}sub"))
         on_phase("judging")
-        if self.fail_scan is not None:
-            raise self.fail_scan
-        # The window only reads .scan, .stats and .preflight.warnings of the outcome.
+        if root in self.fail_scan:
+            raise self.fail_scan[root]
+        uid = UID_D if root.upper().startswith("D:") else UID_C
         stats = ScanStats(3, 7, 100, 4096, 0, 0, 0, 0, 0, 0.5)
-        return _FakeOutcome(scan=self.data.scan, stats=stats)  # type: ignore[return-value]
+        # The window only reads .scan and .preflight.warnings of the outcome.
+        return _FakeOutcome(scan=scan_row(uid, root), stats=stats)  # type: ignore[return-value]
 
-    def load_results(self, scan_uid: str | None = None) -> ResultsData:
+    def load_space(self, scan_uids: Sequence[str]) -> SpaceData:
+        self.loaded.append(list(scan_uids))
         return self.data
+
+    def inside(self, scan_uid: str, path: str, view: SpaceView | None) -> Inside | None:
+        self.inside_of.append((scan_uid, path))
+        if path.endswith("gone"):
+            return None
+        return Inside(
+            path,
+            9 * GB,
+            (InsideEntry(f"{path}\\cache", "cache", True, 6 * GB, 10),),
+            (InsideEntry(f"{path}\\big.iso", "big.iso", False, 3 * GB, 1),),
+        )
 
     def capacity(self, items: Sequence[Item]) -> list[VolumePlan]:
         n = len(items)
-        return [VolumePlan("C:\\", 1024**3, 0, n, sum(i.size for i in items))]
+        return [VolumePlan("C:\\", 1024**4, 0, n, sum(i.size for i in items))]
 
     def recoverable_days(self) -> int | None:
         return self.days
 
     def execute(
-        self, items: Sequence[Item], on_result: Callable[[ItemResult], None]
-    ) -> ExecutionReport:
-        self.executed.append([i.handle for i in items])
+        self,
+        confirmed: Sequence[Confirmed],
+        on_result: Callable[[ItemResult], None],
+        on_excluded: Callable[[Excluded], None],
+    ) -> MoveReport:
+        self.executed.append([c.handle for c in confirmed])
         if self.refuse is not None:
-            raise self.refuse
-        results = []
-        for it in items:
+            return MoveReport(MultiSummary(()), self.refuse)
+        by_handle = {i.pool_item.handle: i.pool_item for i in self.data.view.items if i.pool_item}
+        results: list[ItemResult] = []
+        for c in confirmed:
+            it = by_handle[c.handle]
             make = self.outcomes.get(it.handle)
             r = (
                 make(it)
@@ -388,24 +509,30 @@ class FakeBackend:
             )
             on_result(r)
             results.append(r)
+        for e in self.excluded:
+            on_excluded(e)
         if self.fail_execute is not None:
             raise self.fail_execute
-        return ExecutionReport(CleanSummary(tuple(results)))
+        run = ScanRun(UID_C, CleanSummary(tuple(results)), tuple(self.excluded))
+        return MoveReport(MultiSummary((run,)))
 
     def history(self, limit: int = 500) -> History:
         self.calls.append("history")
         entry = HistoryEntry(
             NOW_S,
-            f"{UID[:6]}:1",
-            f"{ROOT}\\a\\__pycache__",
+            f"{UID_C[:6]}:9",
+            "C:\\Users\\me\\AppData\\Local\\Google\\Chrome\\Cache",
             "recycled",
             None,
-            4096,
-            ("dev.pycache",),
+            GB,
+            ("browser.chrome_cache",),
             "C:\\$Recycle.Bin\\S-1\\$R1",
             True,
         )
-        return History([entry], skipped=1)
+        refused = HistoryEntry(
+            NOW_S, f"{UID_C[:6]}:5", "C:\\dev\\x", "refused", "app_running", MB, (), None, None
+        )
+        return History([entry, refused], skipped=1)
 
     def storage_sense(self) -> StorageSense | None:
         return StorageSense(True, 30)
@@ -416,6 +543,7 @@ class FakeBackend:
             [
                 Check("os", "system", Status.OK, "Operating system", "Windows 11"),
                 Check("elevation", "system", Status.WARN, "Elevation", "elevated", "hint"),
+                Check("bin", "recycle", Status.INFO, "Recycle Bin", "C: 10 GB"),
             ]
         )
 

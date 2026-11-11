@@ -1,44 +1,58 @@
-"""GUI view models and folder suggestions, without Qt (DESIGN §10.5).
+"""GUI view models, theme, icons and folder suggestions, without Qt (DESIGN §10.5).
 
-The safety rules of the results page live in ``gui.presenter.ResultsModel``: only items
-of the ``clean`` pool are checkable, the default selection is the plan's (SAFE
-default-selected ``bulk_ok`` items), a group click only adds ``bulk_ok`` items, REVIEW
-items need an explicit click, and nothing excluded or protected can ever be checked.
+The safety rules of the results page live in ``gui.presenter.ResultsModel``: only movable
+items (the scan's ``clean`` pool) can be checked, the default selection is the plan's
+(pre-selected items), a CHECK item is only ever checked by its own click, bulk actions
+(a grouped row, "select all safe") only add ``bulk_ok`` items, and nothing DANGER or
+locked can ever be checked.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from fixtures.gui import ROOT, UID, FakeBackend, finding, results_data
-from fixtures.trash import NOW_S
+from fixtures.gui import GB, UID_C, UID_D, FakeBackend, drive_choices, space_data
+from fixtures.trash import NOW_S, item
+from storage_advisor.core.errors import StadvError
 from storage_advisor.core.models import DriveType, ScanProgress
 from storage_advisor.doctor.checks import Check, DoctorReport, Status
 from storage_advisor.gui import backend as gui_backend
-from storage_advisor.gui.backend import CleanStatus, ExecutionReport, Suggestion
+from storage_advisor.gui import icons, theme
+from storage_advisor.gui.backend import CleanStatus, MoveReport, Suggestion
 from storage_advisor.gui.presenter import (
-    BLOCKED_ROWS_SHOWN,
+    LOW_SPACE_RATIO,
     ExecutionView,
     ResultsModel,
-    RowKind,
-    block_text,
-    capacity_line,
+    ScanRunView,
+    basename,
+    capacity_problem,
+    check_title,
     count_text,
     diagnostics_rows,
     diagnostics_summary,
+    drive_cards,
+    error_text,
+    folder_target,
     history_rows,
+    item_labels,
     outcome_label,
-    progress_lines,
+    reason_label,
+    scan_targets,
+    start_label,
+    state_text,
+    status_banners,
     storage_sense_line,
     suggestion_label,
     warning_text,
 )
 from storage_advisor.platform.recycle import StorageSense
-from storage_advisor.session.clean import CleanSummary
+from storage_advisor.session.clean import CleanSummary, MultiSummary, ScanRun
+from storage_advisor.session.explain import Grade
+from storage_advisor.session.space import Inside, InsideEntry
 from storage_advisor.trash.history import History, HistoryEntry
 from storage_advisor.trash.model import ItemResult, Outcome, Reason
 from storage_advisor.trash.service import Excluded, VolumePlan
@@ -47,356 +61,623 @@ OK = CleanStatus(platform_ok=True, elevated=False)
 
 
 def model(lang: str = "en", status: CleanStatus = OK, **kw: object) -> ResultsModel:
-    return ResultsModel(results_data(**kw), lang, status)  # type: ignore[arg-type]
+    return ResultsModel(space_data(**kw), lang, status)  # type: ignore[arg-type]
+
+
+def ids(*fids: int, uid: str = UID_C) -> set[str]:
+    return {f"{uid}:{f}" for f in fids}
+
+
+def row_key(m: ResultsModel, title: str) -> str:
+    return next(r.key for r in m.rows if r.title == title)
 
 
 # --- what may be checked ------------------------------------------------------------------------
 
 
-def test_default_selection_is_the_plans_safe_items_only() -> None:
+def test_default_selection_is_the_plans_preselected_items_only() -> None:
     m = model()
-    assert m.selected == frozenset({1, 2})
-    rows = {r.finding_id: r for g in m.groups for r in g.rows if r.finding_id is not None}
-    assert rows[4].risk == "review" and not m.is_checked(4)
-    assert rows[5].risk == "review" and not m.is_checked(5)
-    assert not m.is_checked(3)  # LIKELY SAFE but not default-selected
+    assert m.selected == m.initial == frozenset(ids(7, 8, 9))
+    assert all(i.preselected and i.movable for i in m.selected_items())
+    assert m.selected_bytes == 2 * 300 * 1024**2 + GB
 
 
-def test_excluded_and_protected_rows_are_never_checkable() -> None:
+def test_locked_rows_can_never_be_checked() -> None:
     m = model()
-    kinds = {g.key: {r.kind for r in g.rows} for g in m.groups}
-    assert kinds["excluded"] == {RowKind.EXCLUDED}
-    assert kinds["blocked"] == {RowKind.BLOCKED}
-    for g in m.groups:
-        for r in g.rows:
-            assert r.checkable is (r.kind is RowKind.ITEM)
-    blocked = {r.key for r in m.group("blocked").rows}  # type: ignore[union-attr]
-    assert f"{UID[:6]}:7" in blocked and f"{UID[:6]}:8" in blocked and f"{UID[:6]}:9" in blocked
-    # native-command findings go to the commands list, admin-only ones to the exclusions
-    assert f"{UID[:6]}:10" not in blocked and f"{UID[:6]}:11" not in blocked
-    excluded = {r.key: r for r in m.group("excluded").rows}  # type: ignore[union-attr]
-    assert "application running" in excluded[f"{UID[:6]}:6"].reason
-    assert "cleanmgr" in excluded[f"{UID[:6]}:11"].reason
-    # finding ids outside the pool (excluded 6, protected 7, structural 8) cannot be set
-    for fid in (6, 7, 8, 9, 10, 11, 999):
-        assert m.set_checked(fid, True) is False
-        assert not m.is_checked(fid)
-    assert m.selected == frozenset({1, 2})
+    for title in ("Cyberpunk 2077", "Windows system folder", "Hibernation file", "old-builds"):
+        key = row_key(m, title)
+        assert m.row_state(key) == "locked"
+        assert m.toggle_row(key) is False
+    sync = next(r for r in m.rows if r.items[0].block_code == "sync_root")
+    assert m.row_state(sync.key) == "locked" and not m.toggle_row(sync.key)
+    for i in m.view.items:
+        if not i.movable:
+            assert m.set_item(i.id, True) is False
+    assert m.selected == m.initial
+    # DANGER is never movable in the view, so nothing DANGER is ever selected
+    assert not any(i.grade is Grade.DANGER for i in m.selected_items())
 
 
-def test_group_click_adds_bulk_items_only_then_clears_everything() -> None:
+def test_check_items_are_checked_one_by_one() -> None:
+    m = model()
+    venv = row_key(m, "Python virtual environment · old-script")
+    assert m.row_state(venv) == "none"
+    assert m.toggle_row(venv) and m.is_checked(f"{UID_C}:5")
+    assert m.row_state(venv) == "all"
+    assert m.toggle_row(venv) and not m.is_checked(f"{UID_C}:5")
+    # a grouped row of CHECK items: no bulk add (no dead check box: "pick"), members are
+    # chosen one by one
+    tox = row_key(m, "Tox environments")
+    assert m.toggle_row(tox) is False and m.row_state(tox) == "pick"
+    assert m.set_item(f"{UID_C}:10", True) and m.row_state(tox) == "some"
+    assert m.toggle_row(tox) and m.row_state(tox) == "pick"  # clears the row
+    detail = m.detail(tox)
+    assert detail is not None and len(detail.members) == 2
+    assert detail.group_hint.startswith("These items can't be picked all at once")
+
+
+def test_a_group_with_one_remaining_check_member_is_not_toggled_in_bulk() -> None:
+    m = model()
+    tox = row_key(m, "Tox environments")
+    m.mark_moved({f"{UID_C}:11"})  # one member left, a CHECK item (not bulk_ok)
+    assert [i.id for i in m.movable(m.row(tox))] == [f"{UID_C}:10"]  # type: ignore[arg-type]
+    assert m.toggle_row(tox) is False and not m.is_checked(f"{UID_C}:10")
+    assert m.row_state(tox) == "pick"
+    assert m.set_item(f"{UID_C}:10", True)  # still possible one by one
+
+
+def test_safe_items_that_are_not_bulk_ok_are_picked_one_by_one() -> None:
+    """SAFE grade but not ``bulk_ok`` (e.g. a likely-safe CACHEDIR.TAG folder): wording and
+    bulk behaviour follow ``bulk_ok``, never the display grade (grades are unchanged)."""
+    import dataclasses
+
+    data = space_data()
+    items = tuple(
+        dataclasses.replace(i, bulk_ok=False, preselected=False) if i.id in ids(6, 7, 8) else i
+        for i in data.view.items
+    )
+    m = ResultsModel(gui_backend.SpaceData(dataclasses.replace(data.view, items=items)), "en", OK)
+    temp = row_key(m, "Temporary files")
+    assert m.row(temp).grade is Grade.SAFE  # type: ignore[union-attr]
+    assert m.row_state(temp) == "pick" and m.toggle_row(temp) is False
+    detail = m.detail(temp)
+    assert detail is not None and "need a look" not in detail.group_hint
+    assert detail.group_hint.startswith("These items can't be picked all at once")
+    m.clear()
+    assert m.select_safe() == 1  # only the Chrome cache (bulk_ok)
+    m.set_item(f"{UID_C}:6", True)  # SAFE, not bulk_ok: by hand
+    content = m.confirm([], None)
+    assert content.review_note == "Includes 1 item(s) you picked one by one."
+    assert content.lead.startswith("Make sure you no longer need the items you picked one")
+    ko = ResultsModel(gui_backend.SpaceData(dataclasses.replace(data.view, items=items)), "ko", OK)
+    ko.set_item(f"{UID_C}:6", True)
+    assert ko.confirm([], None).review_note == "하나씩 직접 고른 항목 1개가 들어 있어요."
+
+
+def test_grouped_safe_row_adds_bulk_items_then_clears() -> None:
+    m = model()
+    temp = row_key(m, "Temporary files")
+    assert m.row_state(temp) == "all"
+    assert m.toggle_row(temp) and m.row_state(temp) == "none"
+    assert m.toggle_row(temp) and m.row_state(temp) == "all"
+
+
+def test_select_safe_never_adds_check_items() -> None:
     m = model()
     m.clear()
-    m.toggle_group("g2")  # LIKELY SAFE (bulk) + REVIEW (not bulk)
-    assert m.selected == frozenset({3})
-    assert m.group_state("g2") == "some"
-    assert m.set_checked(4, True)  # an explicit click on the REVIEW item
-    assert m.group_state("g2") == "all"
-    m.toggle_group("g2")  # bulk items all checked: the click clears the whole group
-    assert m.selected == frozenset()
-    m.toggle_group("g3")  # REVIEW only: no group checkbox, nothing happens
-    m.toggle_group("nope")
-    assert m.selected == frozenset()
-    assert not m.group("g3").checkable  # type: ignore[union-attr]
-    assert m.group_state("g3") == "none" and m.group_state("nope") == "none"
-
-
-def test_reset_clear_and_selection_order() -> None:
-    m = model()
-    m.set_checked(5, True)
-    m.set_checked(3, True)
-    assert m.selected_handles() == [f"{UID[:6]}:{i}" for i in (1, 2, 3, 5)]
-    m.set_checked(1, False)
-    assert 1 not in m.selected
+    assert m.select_safe() == 4  # node_modules, two temp children, Chrome cache
+    assert m.selected == frozenset(ids(6, 7, 8, 9))
+    assert all(i.bulk_ok for i in m.selected_items())
+    assert m.select_safe() == 0
+    m.set_drive("D:")
+    m.clear()
+    assert m.select_safe() == 0  # nothing movable on D:
     m.reset()
-    assert m.selected == frozenset({1, 2})
+    assert m.selected == m.initial
+
+
+def test_filters_by_grade_and_drive() -> None:
+    m = model()
+    assert len(m.visible_rows()) == len(m.rows) == 10
+    m.set_grade(Grade.SAFE)
+    assert {r.grade for r in m.visible_rows()} == {Grade.SAFE}
+    assert m.list_header() == "Safe · 3 items"
+    m.set_grade(Grade.SAFE)  # again: every grade
+    assert m.grade_filter is None
+    m.set_drive("D:")
+    assert {r.drive for r in m.visible_rows()} == {"D:"}
+    bins = {b.grade: b for b in m.bins()}
+    assert bins[Grade.CHECK].count == "2 items" and bins[Grade.SAFE].count == "0 items"
+    m.set_drive("X:")
+    assert m.drive_filter == ""
+    m.set_grade(Grade.DANGER)
+    m.set_drive("C:")
+    assert [r.title for r in m.visible_rows()] == ["Windows system folder", "Hibernation file"]
+    m.set_grade(Grade.CHECK)
+    m.set_drive("D:")
+    m.set_grade(Grade.SAFE)
+    assert m.visible_rows() == [] and m.empty_text() == "Nothing in this view."
+
+
+def test_bins_show_text_icon_and_meaning() -> None:
+    bins = model("ko").bins()
+    assert [b.label for b in bins] == ["안전", "확인 필요", "위험"]
+    assert [b.icon for b in bins] == ["safe", "check", "danger"]
+    assert bins[0].meaning == "옮겨도 다시 생기거나 다시 받을 수 있어요"
+    assert bins[2].size == "40.0 GB" and bins[2].count == "2개"
+
+
+def test_rows_show_grade_and_subcategory_text() -> None:
+    m = model()
+    game = next(r for r in m.rows if r.title == "Cyberpunk 2077")
+    assert game.chip == "Needs a look · Game (Steam)" and game.icon == "game"
+    folder = next(r for r in m.rows if r.title == "old-builds")
+    assert folder.chip == "Needs a look · Unknown" and folder.icon == "folder"
+    hib = next(r for r in m.rows if r.title == "Hibernation file")
+    assert hib.icon == "file" and hib.size_text == "12.0 GB"
+    ko = model("ko")
+    assert next(r for r in ko.rows if r.title == "old-builds").chip == "확인 필요 · Unknown"
+    assert [r.size for r in m.rows] == sorted((r.size for r in m.rows), reverse=True)
+
+
+def test_titles_and_selection_text() -> None:
+    m = model()
+    assert m.title() == "Found 10 items that use a lot of space"
+    sub = m.subtitle()
+    assert sub.startswith("Drives C:, D:, largest first. 3 safe items are already checked for you.")
+    assert m.selection_text() == ("3 selected", "about 1.6 GB to free")
+    ko = model("ko")
+    assert ko.title() == "공간을 많이 쓰는 항목 10개를 찾았어요"
+    assert ko.subtitle().startswith("C:, D: 드라이브를 크기순으로 정리했어요. 안전한 항목 3개를")
+    assert ko.selection_text() == ("3개 선택", "확보 예상 1.6 GB")
+    single = model(single=True)
+    assert single.chips() == [] and len(model().chips()) == 3
+    assert [c.label for c in model().chips({"C:": "14.6 GB"})] == [
+        "All drives",
+        "C: · 14.6 GB free",
+        "D:",
+    ]
     m.clear()
-    assert m.selected_items() == [] and m.selected_bytes == 0
-
-
-def test_verdicts_are_shown_as_given() -> None:
-    m = model()
-    badges = {r.finding_id: r.badge for g in m.groups for r in g.rows if r.finding_id}
-    assert badges == {1: "SAFE", 2: "SAFE", 3: "LIKELY SAFE", 4: "REVIEW", 5: "REVIEW"}
-    assert m.groups[0].title == "SAFE · Python bytecode cache (__pycache__) (g1)"
-    assert m.groups[0].rows[0].path == "a\\__pycache__"  # relative to the scan root
-    assert m.groups[0].rows[0].full_path == f"{ROOT}\\a\\__pycache__"
-
-
-def test_summary_and_selection_text_en_ko() -> None:
-    m = model()
-    assert m.summary_text() == "4.9 KB can be cleaned: 3 safe, 2 to review"
-    assert m.selection_text() == "Selected: 2 items, about 2.0 KB freed"
-    k = model("ko")
-    assert k.summary_text() == "정리 가능 4.9 KB — 안전 3개, 검토 필요 2개"
-    assert k.selection_text() == "선택: 2개, 확보 예상 2.0 KB"
-    assert "C:\\work" in k.scan_text()
-    empty = dataclasses.replace(
-        results_data(), plan=dataclasses.replace(results_data().plan, groups=[])
-    )
-    assert (
-        ResultsModel(empty, "ko", OK).summary_text() == "휴지통으로 옮길 수 있는 항목이 없습니다."
-    )
-
-
-def test_commands_are_text_only() -> None:
-    m = model()
-    assert [c.command for c in m.commands] == ["docker system prune"]
-    assert m.commands[0].size == 7000
-
-
-def test_untrusted_names_are_cleaned() -> None:
-    data = results_data()
-    bad = finding(
-        7,
-        f"{ROOT}\\evil\u202egpj.exe",
-        source="protected",
-        rule_ids=(),
-        risk="never",
-        selectable=False,
-        block_reason="protected:credentials",
-    )
-    data = dataclasses.replace(data, findings=[bad, *data.findings[1:]])
-    m = ResultsModel(data, "en", OK)
-    row = next(r for r in m.group("blocked").rows if r.key.endswith(":7"))  # type: ignore[union-attr]
-    assert "\u202e" not in row.path and "?" in row.path
-
-
-# --- banners and the confirmation -----------------------------------------------------------
+    assert m.selection_text()[0] == "0 selected"
 
 
 def test_banners_disable_moving() -> None:
-    assert model().can_clean
-    assert model().banners() == []
+    m = model()
+    assert m.can_clean and m.banners() == []
     elevated = model(status=CleanStatus(True, True))
     assert not elevated.can_clean
-    assert [b.level for b in elevated.banners()] == ["error"]
     assert "administrator" in elevated.banners()[0].text
     other = model(status=CleanStatus(False, False))
-    assert not other.can_clean and "Windows only" in other.banners()[0].text
-    stale = model(stale=True)
-    assert not stale.can_clean and "30 h old" in stale.banners()[0].text
-    notes = dataclasses.replace(results_data(), partial=True, warnings=("data\u0007 folder",))
-    texts = [b.text for b in ResultsModel(notes, "en", OK).banners(recoverable_days=1)]
-    assert "Some folders could not be read" in texts[0]
-    assert texts[1] == "data? folder"
-    assert "after 1 day(s)" in texts[2]
+    assert not other.can_clean and other.banners()[0].level == "error"
+    stale = model(age_s=30 * 3600)
+    assert stale.stale and not stale.can_clean
+    assert "30 hours old" in stale.banners()[0].text
+    assert status_banners(OK, "en") == []
+    assert m.banners(["<b>note</b>\x07"])[0].text == "<b>note</b>?"
+
+
+def test_notices() -> None:
+    m = model()
+    assert m.notices() == ["C:: 3 folders could not be read; their size is not counted."]
+    import dataclasses
+
+    from storage_advisor.session.space import SpaceNotice
+
+    view = dataclasses.replace(
+        m.view,
+        notices=(
+            SpaceNotice(UID_D, "not_listed", "12 more items not listed"),
+            SpaceNotice("x" * 32, "scan_not_found", "xxxxxx"),
+            SpaceNotice("y" * 32, "odd_code", "y"),
+        ),
+    )
+    texts = ResultsModel(gui_backend.SpaceData(view), "en", OK).notices()
+    assert texts[1:] == [
+        "D: 12 more items not listed",
+        "One scan is gone. Scan again.",
+        "One scan could not be shown. Scan again.",
+    ]
+
+
+def test_detail_pane_texts() -> None:
+    m = model()
+    game = m.detail(row_key(m, "Cyberpunk 2077"))
+    assert game is not None
+    assert game.why_title == "Why does it need a look?" and game.note.startswith("Games are")
+    assert game.open_path is not None and game.inside is not None
+    assert ("Rule", "game.steam") in game.details and ("Rule verdict", "REVIEW") in game.details
+    win = m.detail(row_key(m, "Windows system folder"))
+    assert win is not None and win.open_path is None  # structural: not offered
+    assert win.command == "cleanmgr" and win.note == "Storage Advisor never moves this."
+    hib = m.detail(row_key(m, "Hibernation file"))
+    assert hib is not None and hib.inside is None and hib.command == "powercfg /h off"
+    sync = next(r for r in m.rows if r.items[0].block_code == "sync_root")
+    sd = m.detail(sync.key)
+    assert sd is not None and sd.open_path is None
+    assert ("Not movable because", "inside a cloud sync folder") in sd.details
+    safe = m.detail(row_key(m, "Chrome cache"))
+    assert safe is not None and safe.note == "" and safe.why_title == "Why is it safe?"
+    assert m.detail("nope") is None
+    folder = m.detail(row_key(m, "old-builds"))
+    assert folder is not None and folder.note.startswith("Storage Advisor does not move")
+    assert ("Sorted by", "nothing yet (unknown)") in folder.details
+
+
+def test_moved_items_cannot_be_checked_again() -> None:
+    m = model()
+    chrome = row_key(m, "Chrome cache")
+    safe_before = m.bins()[0].size
+    m.mark_moved({f"{UID_C}:9", "zzzzzz:1"})
+    assert m.row_state(chrome) == "locked" and not m.is_checked(f"{UID_C}:9")
+    assert m.moved == frozenset({f"{UID_C}:9"})
+    detail = m.detail(chrome)
+    assert detail is not None and detail.note == "Already moved to the Recycle Bin."
+    assert f"{UID_C}:9" not in {i.id for i in m.selected_items()}
+    m.reset()
+    assert f"{UID_C}:9" in m.initial and not m.is_checked(f"{UID_C}:9")
+    assert safe_before == "5.6 GB" and m.bins()[0].size == "4.6 GB"  # out of the totals
+    assert m.select_safe() == 1 and not m.is_checked(f"{UID_C}:9")  # node_modules only
+
+
+def test_moved_items_stay_moved_when_the_results_are_opened_again() -> None:
+    m = ResultsModel(space_data(), "en", OK, moved={f"{UID_C}:9", f"{UID_C}:7"})
+    assert m.initial == frozenset(ids(8)) and m.selected == frozenset(ids(8))
+    assert m.row_state(row_key(m, "Chrome cache")) == "locked"
+    assert m.set_item(f"{UID_C}:9", True) is False
+    assert m.subtitle().startswith("Drives C:, D:, largest first. 1 safe item is already")
+
+
+def test_stale_results_are_recomputed() -> None:
+    m = model()
+    assert not m.stale and m.can_clean
+    m.clock = lambda: time.time() + 25 * 3600  # left open for a day
+    assert m.stale and not m.can_clean
+    assert "hours old" in m.banners()[0].text
+
+
+def test_same_titled_items_are_told_apart() -> None:
+    m = model()
+    m.clear()
+    for i in ids(7, 8, 9):
+        m.set_item(i, True)
+    rows = m.confirm([], None).rows
+    labels = [r.title for r in rows]
+    assert labels == ["Chrome cache", "Temporary files · a", "Temporary files · b"]
+    assert rows[1].path == "C:\\Users\\me\\AppData\\Local\\Temp\\a"
+    assert m.titles()[f"{UID_C[:6]}:8"] == "Temporary files · b"
+    detail = m.detail(row_key(m, "Temporary files"))
+    assert detail is not None
+    assert [x.title for x in detail.members] == ["Temporary files · a", "Temporary files · b"]
+    assert item_labels([]) == {} and basename("C:\\x\\") == "x"
+
+
+def test_untrusted_names_are_cleaned() -> None:
+    import dataclasses
+
+    data = space_data()
+    first = data.view.items[0]
+    odd = dataclasses.replace(
+        first,
+        explanation=dataclasses.replace(first.explanation, title="bad\u0007<b>name</b>"),
+    )
+    view = dataclasses.replace(data.view, items=(odd, *data.view.items[1:]))
+    m = ResultsModel(gui_backend.SpaceData(view), "en", OK)
+    assert m.rows[0].title == "bad?<b>name</b>"
+
+
+# --- confirmation ------------------------------------------------------------------------------
 
 
 def test_confirm_content() -> None:
     m = model()
-    m.set_checked(4, True)  # one REVIEW item, checked explicitly
-    content = m.confirm([VolumePlan("C:\\", 1024**3, 0, 3, 3000)], recoverable_days=1)
-    assert content.title == "Move to the Recycle Bin?"
-    assert content.headline == "3 items will be moved to the Recycle Bin."
-    # Two labelled quantities: the Recycle Bin size (max of logical and allocated, as
-    # stadv clean's confirmation; big batch and capacity use it) and the space expected to
-    # be freed, which is the results page's "Selected" figure.
-    assert m.selection_text() == "Selected: 3 items, about 2.9 KB freed"
-    bin_size, freed = content.sizes
-    assert bin_size.startswith("Size in the Recycle Bin: 12.0 KB (counts against its size")
-    assert freed.startswith('Expected to free: about 2.9 KB (the "Selected" total')
-    assert any("dev.pycache" in line and "2 items, 8.0 KB" in line for line in content.lines)
-    assert any("REVIEW  dev.node_modules" in line for line in content.lines)
-    assert content.volumes == (
-        "Recycle Bin C:\\: limit 1.0 GB, 0 B in use -> 3 items (2.9 KB) can move now",
+    m.set_item(f"{UID_C}:5", True)  # one CHECK item, by hand
+    content = m.confirm(
+        [
+            VolumePlan("C:\\", 1024**4, 0, 4, 1),
+            VolumePlan("C:\\", 10, 0, 1, 1, over_items=2, over_bytes=GB),
+            VolumePlan(None, 0, 0, 0, 0, over_items=1, over_bytes=GB, reason=Reason.UNSUPPORTED_FS),
+        ],
+        7,
     )
-    notes = " ".join(content.notes)
-    assert "restore them from the Recycle Bin" in notes
-    assert "1 REVIEW item(s)" in notes
-    assert "Storage Sense empties the Recycle Bin after 1 day(s)" in notes
-    assert not content.big_batch
-    assert content.cancel_label == "Cancel"
-    plain = model("ko").confirm([], None)
-    assert "저장소 센스" not in " ".join(plain.notes) and "REVIEW" not in " ".join(plain.notes)
-    assert plain.headline == "2개를 휴지통으로 옮깁니다."
-    assert plain.sizes[0].startswith("휴지통에 들어갈 크기: 8.0 KB")
-    assert plain.sizes[1].startswith("확보 예상: 약 2.0 KB")
-    assert model("ko").selection_text() == "선택: 2개, 확보 예상 2.0 KB"
+    assert content.title == "Move 4 items to the Recycle Bin?"
+    assert content.lead.startswith("Make sure you no longer need the items you picked one")
+    assert [r.title for r in content.rows][0] == "Python virtual environment · old-script"
+    assert content.rows[0].grade_label == "Needs a look"
+    assert content.freed == ("Expected to free", "6.6 GB")
+    assert content.bin_size[0] == "Size in the Recycle Bin"
+    assert any("Storage Sense empties the Recycle Bin after 7 day(s)" in f for f in content.facts)
+    assert any("Space on C: is freed" in f for f in content.facts)
+    assert content.problems[0].startswith("The Recycle Bin on C: is too small for 2 items")
+    assert content.problems[1].startswith("1 item (1.0 GB) cannot go to a Recycle Bin")
+    assert content.review_note == "Includes 1 item(s) you picked one by one."
+    assert not content.big_batch and content.cancel_label == "Cancel"
+    ko = model("ko")
+    k = ko.confirm([], None)
+    assert k.title == "3개를 휴지통으로 옮길까요?" and k.lead.startswith("모두 안전 등급이에요.")
+    assert k.facts[0] == "휴지통을 비우기 전까지 언제든 되돌릴 수 있어요."
+    assert k.review_note == "" and len(k.facts) == 2
+    ko.clear()
+    ko.set_item(f"{UID_C}:9", True)
+    assert ko.confirm([], None).title == "1개를 휴지통으로 옮길까요?"
 
 
 def test_big_batch_needs_acknowledgement() -> None:
-    content = model(big=True).confirm([], None)
-    assert content.big_batch and "large batch" in content.acknowledge
+    m = model(big=True)
+    assert m.confirm([], None).big_batch
+    assert capacity_problem(VolumePlan("D:\\", 1, 0, 1, 1), "en") == ""
 
 
-def test_capacity_lines() -> None:
-    over = VolumePlan("C:\\", 1000, 900, 1, 50, 2, 500, Reason.BIN_CAPACITY)
-    assert "over the limit" in capacity_line(over, "en")
-    refused = VolumePlan(None, over_items=2, over_bytes=10, reason=Reason.SUBST)
-    assert "cannot be recycled: SUBST drive" in capacity_line(refused, "en")
+def test_confirmed_hand_over_and_titles() -> None:
+    m = model()
+    confirmed = m.confirmed()
+    assert {c.handle for c in confirmed} == {f"{UID_C[:6]}:{n}" for n in (7, 8, 9)}
+    assert all(c.scan_uid == UID_C for c in confirmed)
+    assert m.titles()[f"{UID_C[:6]}:9"] == "Chrome cache"
+    assert len(m.selected_pool()) == 3
 
 
-def test_block_texts() -> None:
-    f = finding(
-        1,
-        "C:\\x",
-        source="protected",
-        risk="never",
-        selectable=False,
-        block_reason="protected:wallet",
-    )
-    assert block_text(f, "ko") == "보호 항목 (지갑 또는 비밀번호 관리자)"
-    odd = dataclasses.replace(f, block_reason="protected:new_kind")
-    assert block_text(odd, "en") == "protected (new kind)"
-    assert block_text(dataclasses.replace(f, block_reason="cloud_placeholder"), "en") == (
-        "cloud-only file"
-    )
-    assert block_text(dataclasses.replace(f, block_reason=None), "en") == "protected"
-    s = dataclasses.replace(f, source="structural", block_reason=None)
-    assert "structural" in block_text(s, "en")
-    explain = finding(2, "C:\\y", risk="review", action="explain_only", selectable=False)
-    assert "explained only" in block_text(explain, "en")
-    other = finding(3, "C:\\z", risk="review", selectable=False, block_reason="weird")
-    assert block_text(other, "en") == "not selectable"
+# --- drives and scanning -----------------------------------------------------------------------
 
 
-def test_blocked_rows_are_capped() -> None:
-    data = results_data()
-    many = [
-        finding(
-            1000 + i,
-            f"{ROOT}\\p{i}",
-            source="protected",
-            rule_ids=(),
-            risk="never",
-            selectable=False,
-            block_reason="protected:system",
-        )
-        for i in range(BLOCKED_ROWS_SHOWN + 5)
-    ]
-    m = ResultsModel(dataclasses.replace(data, findings=data.findings + many), "en", OK)
-    blocked = m.group("blocked")
-    assert blocked is not None and len(blocked.rows) == BLOCKED_ROWS_SHOWN
-    assert blocked.hidden == 5 + 3  # the three of the fixture are counted too
+def test_drive_cards() -> None:
+    cards = drive_cards(drive_choices(last=True), "en")
+    c, d, e, z = cards
+    assert c.name == "Local Disk (C:)" and c.meta == "SSD · Windows drive"
+    assert c.free == "14.6 GB" and c.low and c.ratio is not None and c.ratio >= LOW_SPACE_RATIO
+    assert c.usage == "461.4 GB of 476.0 GB used" and c.percent == "97%"
+    assert c.last_scan.startswith("Last scanned ") and c.last_scan_uid == UID_C
+    assert c.preselect and not d.preselect  # the Windows drive (and full drives) start checked
+    assert d.meta == "HDD" and not d.low and d.last_scan == ""
+    assert not e.scannable and e.reason.startswith("Not scanned") and not e.preselect
+    assert e.meta == "exFAT" and e.free == "" and e.ratio is None
+    assert not z.scannable and "did not answer" in z.reason
+    assert "free" in c.accessible("en") and z.reason in z.accessible("en")
+    ko = drive_cards(drive_choices(), "ko")[0]
+    assert ko.usage == "476.0 GB 중 461.4 GB 사용" and ko.meta == "SSD · Windows 설치 드라이브"
+    assert start_label(0, "ko") == "검사할 드라이브를 골라 주세요"
+    assert start_label(1, "ko") == "드라이브 1개 검사 시작"
+    assert start_label(2, "ko") == "드라이브 2개 검사 시작"
+    assert start_label(2, "en") == "Scan 2 drives" and start_label(1, "en") == "Scan 1 drive"
 
 
-def test_sync_root_items_are_not_opened() -> None:
-    data = results_data()
-    g = data.plan.groups[0]
-    p = g.items[0]
-    f = dataclasses.replace(p.item.target.finding, sync_root=True)
-    t = dataclasses.replace(p.item.target, finding=f)
-    g.items[0] = dataclasses.replace(p, item=dataclasses.replace(p.item, target=t))
-    m = ResultsModel(data, "en", OK)
-    row = m.groups[0].rows[0]
-    assert row.raw_path is None and "sync folder" in row.reason
+def test_scan_run_view() -> None:
+    targets = scan_targets(drive_cards(drive_choices(), "ko")[:2])
+    v = ScanRunView("ko", targets)
+    assert v.title() == "드라이브를 검사하고 있어요"
+    assert v.state(0) == ("대기 중", "wait") and v.state(1) == ("C: 다음에 검사", "wait")
+    v.begin(0)
+    v.update(0, ScanProgress(218_904, 1_042_317, 0, 312 * GB, 0, 1.0, current="C:\\Users\\x"))
+    assert v.state(0) == ("검사 중", "run")
+    assert v.stats(0)[0] == ("218,904", "확인한 폴더")
+    assert v.stats(0)[2][1] == "확인한 크기 (사용 중 461.4 GB)"
+    assert v.current(0) == "C:\\Users\\x" and v.steps(0) == ("cur", "todo")
+    v.phase(0, "judging")
+    assert v.steps(0) == ("done", "cur") and v.current(0) == ""
+    assert v.state(0)[0] == "등급 매기는 중"
+    v.done(0, UID_C)
+    assert v.state(0) == ("완료", "done") and v.steps(0) == ("done", "done")
+    v.begin(1)
+    v.fail(1, "잠겨 있어요")
+    v.finished = True
+    assert v.title() == "검사하지 못한 곳이 있어요" and v.failures == [1]
+    assert v.subtitle().startswith("1곳은 검사하지 못했고 1곳은 마쳤어요")
+    assert v.state(1) == ("검사하지 못했어요", "failed") and v.scanned == [UID_C]
+    assert v.steps(1) == ("todo", "todo")
+    w = ScanRunView("en", [folder_target("C:\\dev\\proj\\")])
+    assert w.title() == "Scanning the folder" and w.targets[0].short == "proj"
+    assert w.stats(0)[2] == ("0 B", "size checked")
+    w.cancel_from(0)
+    assert w.state(0) == ("Cancelled", "wait")
+    long = ScanRunView("en", targets)
+    long.begin(0)
+    long.update(0, ScanProgress(1, 1, 0, 1, 0, 1.0, current="C:\\" + "x" * 300))
+    assert "..." in long.current(0) and len(long.current(0)) <= 120
 
 
-# --- progress, execution, history, diagnostics -----------------------------------------------
+# --- moving ------------------------------------------------------------------------------------
 
 
-def test_progress_lines() -> None:
-    p = ScanProgress(1200, 34000, 0, 5 * 1024**2, 0, 2.0, current="C:\\" + "x" * 200)
-    counts, speed, current = progress_lines(p, "en")
-    assert counts == "1,200 folders, 34,000 files, 5.0 MB"
-    assert speed == "17,600 entries/s, 2 s"
-    assert len(current) <= 90 and "..." in current
-    assert progress_lines(ScanProgress(0, 0, 0, 0, 0, 0.0), "ko")[1] == "초당 0개, 0초 경과"
-
-
-def test_execution_view() -> None:
-    data = results_data()
-    it = data.plan.groups[0].items[0].item
-    view = ExecutionView("en", total=3)
-    row = view.add(ItemResult(it, Outcome.RECYCLED, recycle_path="C:\\$Recycle.Bin\\S\\$R1"))
-    assert row.ok and row.label == "Moved" and not row.alarm and not row.unfinished
-    bad = view.add(ItemResult(it, Outcome.REFUSED, Reason.IDENTITY_CHANGED, "x"))
-    assert not bad.ok and "file ID differs" in bad.reason
-    assert view.progress_text() == "2 of 3 done" and view.done == 2
-    summary = CleanSummary(
-        (
-            ItemResult(it, Outcome.RECYCLED),
-            ItemResult(it, Outcome.REFUSED, Reason.IDENTITY_CHANGED),
-        )
-    )
-    report = ExecutionReport(summary, [Excluded("abcdef:9", "C:\\x", Reason.APP_RUNNING, "a")])
-    extra = view.finish(report)
-    assert [r.label for r in extra] == ["Not included"]
-    lines = view.summary_lines(report)
-    assert lines[0].startswith("Moved 1 of 3 to the Recycle Bin")
-    assert "2 item(s) were not moved" in lines[1]
-    assert "restore them from the Recycle Bin" in lines[2]
-    assert not view.alarm and not view.unfinished and view.banners() == []
-    assert view.stopped_lines() == [
-        "The move stopped after 2 of 3 item(s).",
-        "To undo, restore them from the Recycle Bin.",
-    ]
-    assert view.summary_lines(ExecutionReport(CleanSummary(()))) == [
-        "Moved 0 of 0 to the Recycle Bin (0 B)."
-    ]
-    assert outcome_label("weird", "en") == "WEIRD"
-    assert outcome_label("permanent", "ko") == "영구 삭제됨"
+def test_execution_view_rows_and_finish() -> None:
+    a = item("C:\\x\\a", fid=1, scan_uid=UID_C)
+    b = item("C:\\x\\b", fid=2, scan_uid=UID_C)
+    v = ExecutionView("en", total=3, titles={a.handle: "Chrome cache"})
+    ok = v.add(ItemResult(a, Outcome.RECYCLED, recycle_path="C:\\$R\\1"))
+    assert ok.tone == "ok" and ok.title == "Chrome cache" and ok.label == "Moved"
+    refused = v.add(ItemResult(b, Outcome.REFUSED, Reason.SYNC_ROOT, "x"))
+    assert refused.tone == "warn" and refused.title == "b"
+    assert refused.reason == "inside a cloud sync folder" and refused.detail == "x"
+    ex = v.add_excluded(Excluded(f"{UID_C[:6]}:3", "C:\\x\\c", Reason.APP_RUNNING, "msedge.exe"))
+    assert ex.label == "Not moved" and ex.reason == "the app that uses it is running"
+    assert v.progress_text() == "3 of 3 done"
+    run = ScanRun(UID_C, CleanSummary(tuple(v.results)), tuple(v.excluded))
+    done = v.finish(MoveReport(MultiSummary((run,))))
+    assert done.title == "Some items were not moved"
+    assert done.tiles == (("Moved", "1 item · about 4.0 KB to free"), ("Not moved", "2 items"))
+    assert "To undo, restore them from the Recycle Bin." in done.lines
+    assert v.finish(None).title == "Not finished"
+    assert v.finish(MoveReport(MultiSummary(()), RuntimeError("x"))).title == "Not finished"
+    all_ok = ExecutionView("ko", total=1)
+    all_ok.add(ItemResult(a, Outcome.RECYCLED))
+    assert all_ok.finish(MoveReport(MultiSummary(()))).title == "휴지통으로 모두 옮겼어요"
+    none = ExecutionView("en", total=1)
+    none.add_excluded(Excluded("h:1", None, Reason.SCAN_TOO_OLD))
+    assert none.finish(MoveReport(MultiSummary(()))).title == "Nothing was moved"
+    assert none.rows[0].title == "h:1"
 
 
 def test_unfinished_items_are_not_called_permanent_deletes() -> None:
-    it = results_data().plan.groups[0].items[0].item
-    view = ExecutionView("en", total=4)
-    gone = view.add(
-        ItemResult(it, Outcome.TIMEOUT, Reason.TIMEOUT, "no answer", target_present=False)
+    a = item("C:\\x\\a", fid=1)
+    v = ExecutionView("en", total=2)
+    row = v.add(
+        ItemResult(
+            a, Outcome.INTERRUPTED, Reason.INTERRUPTED, "KeyboardInterrupt", target_present=False
+        )
     )
-    assert gone.unfinished and not gone.alarm and gone.label == "Timed out"
-    assert "check the Recycle Bin" in gone.reason
-    assert view.unfinished and not view.alarm
-    assert [b.text for b in view.banners()] == [
-        "The operation did not finish and the item may have left its folder: check the Recycle Bin."
-    ]
-    still = view.add(ItemResult(it, Outcome.INTERRUPTED, Reason.INTERRUPTED, target_present=True))
-    assert not still.unfinished and not still.alarm  # the target is still in place
-    unknown = view.add(ItemResult(it, Outcome.INTERRUPTED))
-    assert (
-        unknown.unfinished and unknown.reason == "may have left its folder: check the Recycle Bin"
-    )
-    perm = view.add(ItemResult(it, Outcome.PERMANENT, Reason.PERMANENT_DELETE))
-    assert perm.alarm and view.alarm
-    assert [b.level for b in view.banners()] == ["error", "error"]
-    assert "deleted permanently" in view.banners()[0].text
-    # the summary used by the CLI order of checks agrees
-    timeout = ItemResult(it, Outcome.TIMEOUT, target_present=False)
-    s = CleanSummary((timeout,))
-    assert s.unfinished and not s.alarm
+    assert row.unfinished and not row.alarm and row.tone == "bad"
+    assert row.reason.endswith("check the Recycle Bin")
+    texts = [b.text for b in v.banners()]
+    assert texts and all("deleted permanently" not in t for t in texts)
+    gone = ExecutionView("en", total=1)
+    gone.add(ItemResult(a, Outcome.TIMEOUT, target_present=False))
+    assert gone.rows[0].reason == "check the Recycle Bin"
+    alarm = ExecutionView("en", total=1)
+    alarm.add(ItemResult(a, Outcome.PERMANENT, Reason.PERMANENT_DELETE))
+    assert alarm.alarm and alarm.banners()[0].text.startswith("Alarm")
+
+
+def test_finish_counts_every_item_that_did_not_move() -> None:
+    """ "Not moved" is the total minus what moved, also for items nothing was reported
+    for: the lock was busy (no report), the run was refused, the executor stopped."""
+    a = item("C:\\x\\a", fid=1, scan_uid=UID_C, alloc=8192, logical=8192)
+    busy = ExecutionView("en", total=3)
+    done = busy.finish(None)
+    assert done.title == "Not finished"
+    assert done.tiles == (("Moved", "0 items · about 0 B to free"), ("Not moved", "3 items"))
+    assert done.lines == ("3 item(s) were not reached before the move stopped.",)
+    refused = ExecutionView("en", total=2)
+    r = refused.finish(MoveReport(MultiSummary(()), StadvError("x", code="elevated")))
+    assert r.title == "Not finished" and r.tiles[1] == ("Not moved", "2 items")
+    died = ExecutionView("ko", total=3, sizes={a.handle: 4096})
+    died.add(ItemResult(a, Outcome.RECYCLED))
+    d = died.finish(MoveReport(MultiSummary(()), RuntimeError("executor died")))
+    # the moved tile uses the confirmation's measure (allocated, freed when emptied)
+    assert d.tiles == (("옮긴 항목", "1개 · 확보 예상 4.0 KB"), ("옮기지 않은 항목", "2개"))
+    assert d.lines[-1] == "옮기기가 멈춰서 2개는 차례가 오지 않았어요."
+
+
+# --- small texts -------------------------------------------------------------------------------
+
+
+def test_error_texts() -> None:
+    assert error_text(StadvError("x", code="remote"), "en").startswith("Network")
+    assert error_text(StadvError("x", code="not_one_scan"), "ko").startswith("선택한 항목이")
+    assert error_text(StadvError("bad\u0007 thing", code="other"), "en") == "bad? thing"
+    assert error_text(OSError(5, "Access is denied"), "en") == "Access is denied"
+    assert error_text(RuntimeError(), "en") == "RuntimeError"
+    assert reason_label("en", "app_running") == "the app that uses it is running"
+    assert reason_label("en", "missing") == "no longer exists"
 
 
 def test_warning_texts() -> None:
-    assert warning_text("subst_drive", "X: is a SUBST drive", "ko") == (
-        "SUBST 드라이브입니다. 실제 폴더를 스캔했습니다."
-    )
-    assert warning_text("new_code", "bad\u0007 thing", "ko") == "bad? thing"
+    expected = "저장 장치 종류를 알 수 없어 폴더를 하나씩 검사했어요."
+    assert warning_text("media_unknown", "x", "ko") == expected
+    assert warning_text("unknown_code", "raw\u0007 text", "en") == "raw? text"
 
 
 def test_history_and_storage_sense_rows() -> None:
-    e = HistoryEntry(NOW_S, "abcdef:1", "C:\\a", "refused", "changed", 10, (), None, None)
-    o = HistoryEntry(NOW_S, "abcdef:2", "C:\\b", "interrupted", "orphaned", 0, (), None, None)
-    u = HistoryEntry(NOW_S, "abcdef:3", "C:\\c", "recycled", "custom", 0, (), "C:\\$R", False)
-    rows = history_rows(History([e, o, u], 0), "en")
-    assert rows[0].outcome == "Refused (changed since the scan)"
-    assert rows[1].outcome == "Interrupted (interrupted - check the Recycle Bin)"
-    assert rows[2].outcome == "Moved (custom)" and rows[2].in_bin == "no"
-    assert rows[0].in_bin == "-" and rows[0].bin_path == "-"
-    assert storage_sense_line(None, "en") == "Storage Sense: unknown"
-    assert (
-        storage_sense_line(StorageSense(True, 1), "ko") == "저장소 센스: 켜짐, 1일 후 휴지통 비움"
+    entries = [
+        HistoryEntry(NOW_S, "h:1", "C:\\a", "recycled", None, 4096, (), "C:\\$R\\1", True),
+        HistoryEntry(NOW_S, "h:2", "C:\\b", "refused", "app_running", 10, (), None, None),
+        HistoryEntry(NOW_S, "h:3", "C:\\c", "orphaned", "weird_reason", 10, (), None, False),
+    ]
+    rows = history_rows(History(entries, 0), "en")
+    assert [r.tone for r in rows] == ["ok", "warn", "bad"]
+    assert rows[0].outcome == "Moved" and rows[0].in_bin == "yes"
+    assert rows[1].outcome == "Refused · the app that uses it is running"
+    assert rows[2].in_bin == "no" and rows[2].outcome.startswith("Interrupted · ")
+    assert len(rows[0].when) == 16  # YYYY-MM-DD HH:MM
+    assert "30" in storage_sense_line(StorageSense(True, 30), "en")
+    assert storage_sense_line(None, "en")
+
+
+def test_diagnostics_titles_are_plain() -> None:
+    report = DoctorReport(
+        [
+            Check("long_paths", "system", Status.OK, "LongPathsEnabled", "on"),
+            Check("vc_runtime", "system", Status.OK, "VC++ runtime", "v14"),
+            Check("recycle_volume", "recycle", Status.OK, "Recycle Bin C:\\", "10 GB"),
+        ]
     )
+    sections = diagnostics_rows(report, "ko")
+    assert [c.title for c in sections[0][1]] == ["긴 경로 지원", "Visual C++ 런타임"]
+    assert sections[1][1][0].title == "Recycle Bin C:\\"  # no GUI title: the doctor's
+    assert check_title("elevation", "Elevation (admin)", "en") == "Running as administrator"
 
 
 def test_diagnostics_rows() -> None:
     report = DoctorReport(
         [
             Check("os", "system", Status.OK, "OS", "Windows"),
-            Check("lock", "data", Status.WARN, "Lock", "busy", "wait"),
+            Check("bin", "recycle", Status.FAIL, "Bin", "off", "turn it on"),
         ]
     )
-    rows = diagnostics_rows(report, "en")
-    assert [r[0] for r in rows] == ["System", "stadv data"]
-    assert rows[1][1] == [("WARN", "Lock", "busy", "wait")]
-    assert diagnostics_summary(report, "en") == "1 OK, 1 WARN, 0 FAIL, 0 INFO"
+    sections = diagnostics_rows(report, "ko")
+    assert [len(c) for _t, c in sections] == [1, 1]
+    assert sections[0][1][0].status == "정상" and sections[1][1][0].tone == "bad"
+    assert sections[1][1][0].hint == "turn it on"
+    assert diagnostics_summary(report, "ko") == "정상 1 · 주의 0 · 문제 1 · 정보 0"
+
+
+def test_state_texts() -> None:
+    assert state_text("all", "ko") == "선택됨" and state_text("locked", "en") == "cannot be moved"
 
 
 def test_small_texts() -> None:
     assert count_text("en", 1) == "1 item" and count_text("ko", 4) == "4개"
-    assert (
-        suggestion_label(Suggestion("profile", "C:\\x"), "ko") == "내 프로필 전체 (OneDrive 제외)"
+    assert suggestion_label(Suggestion("profile", "C:\\x"), "ko") == "내 프로필 전체(OneDrive 제외)"
+    assert outcome_label("recycled", "ko") == "옮김" and outcome_label("weird", "en") == "WEIRD"
+
+
+def test_inside_view() -> None:
+    m = model()
+    inside = Inside(
+        "C:\\data",
+        9 * GB,
+        (InsideEntry("C:\\data\\x", "x", True, GB, 3, item_id=f"{UID_C}:4"),),
+        (InsideEntry("C:\\data\\big.iso", "big.iso", False, 2 * GB, 1),),
     )
+    v = m.inside_view(inside)
+    assert v.title == "Inside C:\\data · 9.0 GB"
+    assert [e.name for e in v.entries] == ["big.iso", "x"]
+    assert v.entries[1].listed and v.entries[1].is_dir
+    assert m.inside_view(None).empty == "This folder is no longer in the scan."
+    assert m.inside_view(Inside("C:\\e", 0, (), ())).entries == ()
+
+
+# --- theme and icons ---------------------------------------------------------------------------
+
+
+def test_theme_tokens_and_stylesheet() -> None:
+    assert theme.LIGHT.tokens().keys() == theme.DARK.tokens().keys()
+    for t in (theme.LIGHT, theme.DARK):
+        for name, value in t.tokens().items():
+            if name != "name":
+                assert value.startswith(("#", "rgba(")), name
+        css = theme.stylesheet(t)
+        assert t.accent in css and t.bg in css and "Malgun Gothic" in css
+    assert theme.LIGHT.bg == "#F2F4F7" and theme.DARK.bg == "#14171C"
+    assert theme.scheme_name(True) == "dark" and theme.scheme_name(None) == "light"
+    assert theme.scheme_name(False, "DARK ") == "dark" and theme.scheme_name(True, "x") == "dark"
+    assert theme.grade_colors(theme.LIGHT, "danger") == ("#B3261E", "#FBE6E3")
+    assert theme.grade_colors(theme.DARK, "safe")[0] == "#62D394"
+    assert theme.points(14) == 10.5
+
+
+def test_icon_paths_parse() -> None:
+    for name, shapes in icons.ICONS.items():
+        for shape in shapes:
+            if shape.kind == "path":
+                assert icons.polylines(shape.d), name
+    lines = icons.polylines("M3 7h18M5 7l1 13h12l1-13M9 7V4h6v3")
+    assert lines[0] == ([(3.0, 7.0), (21.0, 7.0)], False)
+    assert lines[1][0][-1] == (19.0, 7.0)
+    closed = icons.polylines("M12 3l9 16H3z")
+    assert closed[0][1] is True and closed[0][0][-1] == (3.0, 19.0)
+    arc = icons.polylines("M8 11V8a4 4 0 0 1 8 0v3")[0][0]
+    assert arc[2] != (16.0, 8.0) and (16.0, 8.0) in arc and arc[-1] == (16.0, 11.0)
+    top = min(y for _x, y in arc)
+    assert 3.9 < top < 4.1  # the shackle's top is 4 units above y=8
+    rel = icons.polylines("m1 1 2 2a0 0 0 0 1 1 1z")
+    assert rel[0][0] == [(1.0, 1.0), (3.0, 3.0), (4.0, 4.0)]
+    big = icons.polylines("M0 0A1 1 0 0 1 10 0")[0][0]  # radius too small: scaled up
+    assert big[-1] == (10.0, 0.0) and min(y for _x, y in big) < -4
+    with pytest.raises(ValueError, match="without a command"):
+        icons.polylines("1 2")
+    with pytest.raises(ValueError, match="missing numbers"):
+        icons.polylines("M1")
+    assert icons.icon_for("game", "dir") == "game"
+    assert icons.icon_for("unknown", "file") == "file" and icons.icon_for("x", "dir") == "folder"
+    assert icons.polylines("M1 1z")[0][1] is True
 
 
 # --- folder suggestions -------------------------------------------------------------------------
