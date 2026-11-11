@@ -19,7 +19,7 @@ from storage_advisor.core.attrs import (
     IO_REPARSE_TAG_WOF,
 )
 from storage_advisor.rules.loader import load_builtin_rules
-from storage_advisor.rules.model import Conditions, Rule
+from storage_advisor.rules.model import Conditions, Rule, Unit
 from storage_advisor.trash.guard import Guard, Verdict, path_lexists
 from storage_advisor.trash.model import Budget, Reason
 
@@ -385,6 +385,35 @@ def test_project_idle_days() -> None:
     fs = fs_with(OLD_NS)
     fs.unreadable.add(PROJ.casefold())
     assert guard(fs, rules=rules).check(it).reason is Reason.UNREADABLE
+
+
+def test_project_idle_days_of_a_child_dirs_item_measures_the_project() -> None:
+    """``unit: child_dirs`` (ADR-0011): the target is ``<proj>\\lib\\big``; the project is
+    ``<proj>`` (as the engine measured it), not the matched ``lib`` folder."""
+    lib_rule = dataclasses.replace(
+        RULES["dev.node_modules"],
+        id="t.lib",
+        unit=Unit.CHILD_DIRS,
+        conditions=Conditions(project_idle_days=30),
+        match=dataclasses.replace(RULES["dev.node_modules"].match, dir_name=(("lib",),)),
+    )
+    target = PROJ + r"\lib\big"
+    it = item(target, rule_ids=("t.lib",), files=0, logical=0)
+    recent = (NOW_S - 2 * 86_400) * 10**9
+
+    def fs_with(readme: int, sibling: int) -> FakeFs:
+        fs = FakeFs()
+        fs.add(target, is_dir=True, file_id="id-1")
+        fs.add(PROJ + r"\readme.md", size=1, mtime=readme)
+        fs.add(PROJ + r"\lib\other", is_dir=True, mtime=sibling)
+        return fs
+
+    rules = {"t.lib": lib_rule}
+    assert guard(fs_with(OLD_NS, OLD_NS), rules=rules).check(it).ok
+    # The project was edited after the scan: the item is refused.
+    assert guard(fs_with(recent, OLD_NS), rules=rules).check(it).reason is Reason.PROJECT_ACTIVE
+    # A sibling inside the matched folder is the branch itself, as at scan time.
+    assert guard(fs_with(OLD_NS, recent), rules=rules).check(it).ok
 
 
 def test_project_idle_unknown_and_two_segment_names() -> None:

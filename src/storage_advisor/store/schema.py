@@ -19,6 +19,7 @@ from storage_advisor.core.errors import ScanDbUnavailableError, UnsafeLocationEr
 from storage_advisor.core.lock import check_local_location
 
 __all__ = [
+    "BIG_FILE_MIN",
     "SCAN_DB_DDL",
     "SCAN_DB_FILES",
     "SCAN_DB_NAME",
@@ -35,8 +36,15 @@ __all__ = [
 #: 3 = every completed scan carries its ``finding`` rows (M2 judge; DDL unchanged);
 #: 4 = ``finding`` also checks ``bulk_ok -> selectable`` and ``never -> not
 #: selectable``, and the immutability trigger covers every verdict column (target,
-#: action, sync_root, block_reason, scan_id, rule_ids). Older databases are recreated.
-SCHEMA_VERSION = 4
+#: action, sync_root, block_reason, scan_id, rule_ids); 5 = the partial index ``file_big``
+#: (large files for the space view, ADR-0011) and the ``drive_root_child`` verdict of the
+#: judge. Older databases are recreated.
+SCHEMA_VERSION = 5
+
+#: Lower bound (bytes, 100 MiB) of the partial index ``file_big``: the space view's large
+#: files are read from this small index instead of the whole ``file`` table. Keep it equal
+#: to the literal in the DDL.
+BIG_FILE_MIN = 104_857_600
 
 _log = logging.getLogger(__name__)
 
@@ -106,6 +114,7 @@ CREATE TABLE file (
   file_id   TEXT                                  -- cleanup / duplicate candidates only
 );
 CREATE INDEX file_dir ON file(dir_id);
+CREATE INDEX file_big ON file(alloc_est) WHERE alloc_est >= 104857600;
 
 -- Verdicts: exactly one per target (the strictest verdict wins, DESIGN §6.1)
 CREATE TABLE finding (

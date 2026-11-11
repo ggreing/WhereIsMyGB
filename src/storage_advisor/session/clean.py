@@ -29,6 +29,11 @@ other confirmed item is reported as excluded with its reason::
         summary = session.execute(confirmed.items, ...)
         confirmed.excluded                             # confirmed but not executable
 
+A selection spanning several scans (the space view: one scan per drive) runs through
+:meth:`CleanSession.run_confirmed`, which applies :meth:`~CleanSession.open_confirmed`
+and :meth:`~CleanSession.execute` to each scan's items in turn, under the same lock, and
+aggregates one :class:`MultiSummary`.
+
 Exit status of a run (``CleanSummary.exit_code``): OK when every item was recycled,
 PARTIAL when some were refused or skipped or when an explicitly requested handle or a
 confirmed item could not be used (:attr:`CleanSession.floor`), ERROR for a
@@ -44,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from storage_advisor.core.appdirs import AppDirs, ensure_dirs, resolve_dirs
-from storage_advisor.core.errors import ExitCode
+from storage_advisor.core.errors import ExitCode, StadvError
 from storage_advisor.core.lock import DataDirLock
 from storage_advisor.rules.context import JudgeContext, gather_context
 from storage_advisor.rules.loader import load_rules
@@ -62,6 +67,7 @@ from storage_advisor.trash.model import (
     Reason,
 )
 from storage_advisor.trash.service import (
+    BatchState,
     CleanRefusedError,
     CleanRequest,
     CleanRuntime,
@@ -80,6 +86,8 @@ __all__ = [
     "CleanSummary",
     "Confirmed",
     "ConfirmedPlan",
+    "MultiSummary",
+    "ScanRun",
     "clean_session",
     "exceeds",
     "exit_code_for",
@@ -150,6 +158,8 @@ class CleanSummary:
     results: tuple[ItemResult, ...]
     floor: ExitCode = ExitCode.OK
     """PARTIAL when an explicitly requested handle could not be used."""
+    aborted: str | None = None
+    """Why the executor stopped the batch (alarm, timeout, audit failure), or None."""
 
     def count(self, outcome: Outcome) -> int:
         return sum(1 for r in self.results if r.outcome is outcome)
@@ -216,6 +226,98 @@ class ConfirmedPlan:
     """Confirmed items that cannot run, in confirmed order, with their reason."""
 
 
+@dataclass(frozen=True, slots=True)
+class ScanRun:
+    """One scan's share of :meth:`CleanSession.run_confirmed`."""
+
+    scan_uid: str
+    summary: CleanSummary | None
+    """None when nothing of this scan ran (refused, or an earlier scan stopped the run)."""
+    excluded: tuple[Excluded, ...] = ()
+    """Confirmed items of this scan that did not run, with their reason."""
+    refused: str | None = None
+    """The ``CleanRefusedError`` code when the whole scan was refused (``scan_not_found``,
+    ``scan_too_old``, ``scan_not_current``)."""
+
+
+@dataclass(frozen=True, slots=True)
+class MultiSummary:
+    """The aggregated report of a confirmed selection spanning several scans."""
+
+    runs: tuple[ScanRun, ...]
+
+    @property
+    def results(self) -> tuple[ItemResult, ...]:
+        return tuple(r for run in self.runs if run.summary for r in run.summary.results)
+
+    @property
+    def excluded(self) -> tuple[Excluded, ...]:
+        return tuple(e for run in self.runs for e in run.excluded)
+
+    @property
+    def recycled(self) -> int:
+        return sum(run.summary.recycled for run in self.runs if run.summary)
+
+    @property
+    def moved_bytes(self) -> int:
+        return sum(run.summary.moved_bytes for run in self.runs if run.summary)
+
+    @property
+    def alarm(self) -> bool:
+        return any(run.summary.alarm for run in self.runs if run.summary)
+
+    @property
+    def unfinished(self) -> bool:
+        return any(run.summary.unfinished for run in self.runs if run.summary)
+
+    @property
+    def exit_code(self) -> ExitCode:
+        """ERROR when any scan's run ended in ERROR; REFUSED when nothing ran and a scan
+        was refused; PARTIAL when a confirmed item did not run or a run was PARTIAL; else
+        OK (also for an empty selection)."""
+        codes = [run.summary.exit_code for run in self.runs if run.summary is not None]
+        if ExitCode.ERROR in codes:
+            return ExitCode.ERROR
+        if not codes and any(run.refused for run in self.runs):
+            return ExitCode.REFUSED
+        if ExitCode.PARTIAL in codes or self.excluded:
+            return ExitCode.PARTIAL
+        return ExitCode.OK
+
+
+def _stop_reason(summary: CleanSummary) -> str | None:
+    """Why a run must not go on to the next scan: the executor stopped the batch (a
+    permanent-delete alarm, a shell timeout or an ``audit.jsonl`` write failure, also on
+    the batch's last item) or an item failed that way. An ordinary per-item refusal or
+    error (e.g. a file in use) does not stop the run, as it does not stop a batch."""
+    if summary.aborted is not None:
+        return summary.aborted
+    for r in summary.results:
+        if r.outcome in _FAILED:
+            return f"{r.outcome.value} on {r.item.handle}"
+    return None
+
+
+def _collector(
+    into: list[ItemResult], on_result: Callable[[ItemResult], None] | None
+) -> Callable[[ItemResult], None]:
+    """Record each result in ``into`` and pass it on to ``on_result``."""
+
+    def collect(r: ItemResult) -> None:
+        into.append(r)
+        if on_result is not None:
+            on_result(r)
+
+    return collect
+
+
+def _refusal_reason(code: str) -> Reason:
+    try:
+        return Reason(code)
+    except ValueError:
+        return Reason.SCAN_NOT_CURRENT
+
+
 class CleanSession:
     """One ``clean`` run over the current scan (see module docstring).
 
@@ -241,6 +343,8 @@ class CleanSession:
         self._plan: Plan | None = None
         self._confirmed_floor: ExitCode | None = None
         """Set by :meth:`open_confirmed`: the floor of a confirmed plan."""
+        self.last_run: MultiSummary | None = None
+        """The summary of the latest :meth:`run_confirmed`, kept up to date while it runs."""
 
     @property
     def plan(self) -> Plan:
@@ -345,6 +449,102 @@ class CleanSession:
         self._confirmed_floor = ExitCode.PARTIAL if excluded else ExitCode.OK
         return ConfirmedPlan(plan, plan.items_for(runnable), excluded)
 
+    def run_confirmed(
+        self,
+        confirmed: Sequence[Confirmed],
+        *,
+        confirm_changed: Callable[[Item, Verdict], bool] = never_confirm,
+        on_result: Callable[[ItemResult], None] | None = None,
+        on_excluded: Callable[[Excluded], None] | None = None,
+    ) -> MultiSummary:
+        """Execute a confirmed selection that may span several scans (one per drive in
+        the space view, ADR-0011), under this session's single data-folder lock.
+
+        The items are grouped by ``scan_uid`` in first-seen order; each group goes through
+        :meth:`open_confirmed` and :meth:`execute` exactly as a one-scan selection does, so
+        every gate applies per item unchanged (scan gate, identity, protection, re-walk,
+        running applications, sync roots, the Recycle Bin budget of the volume, which
+        each group reads afresh, and the audit records). A scan refused as a whole (gone,
+        too old, not current) is reported and the next scan still runs. When the executor
+        stops a batch (permanent-delete alarm, shell timeout, ``audit.jsonl`` write
+        failure, also on a batch's last item) or an item times out or is interrupted,
+        nothing else runs: the remaining scans' items are reported as ``batch_aborted``.
+        An ordinary per-item refusal or error does not stop the run.
+
+        ``on_result`` receives every executed item, ``on_excluded`` every confirmed item
+        that did not run (excluded by its plan, refused scan, stopped run).
+        :attr:`last_run` always holds the summary so far, also when an exception
+        (``KeyboardInterrupt``, the executor failing to start) ends the run: the scans
+        that ran and the item in progress are in it, the rest as ``batch_aborted``.
+
+        Raises:
+            trash.service.CleanRefusedError: non-Windows platform or elevated token
+                (raised by the first group that executes; nothing has run then).
+            StadvError: the executor cannot start.
+            KeyboardInterrupt: propagated after the item in progress was recorded.
+        """
+        groups: dict[str, list[Confirmed]] = {}
+        for c in confirmed:
+            groups.setdefault(c.scan_uid, []).append(c)
+        runs: list[ScanRun] = []
+        self.last_run = MultiSummary(())
+
+        def excluded(found: Iterable[Excluded]) -> tuple[Excluded, ...]:
+            out = tuple(found)
+            if on_excluded is not None:
+                for e in out:
+                    on_excluded(e)
+            return out
+
+        def aborted(group: Sequence[Confirmed], why: str) -> tuple[Excluded, ...]:
+            return excluded(
+                Excluded(c.handle, c.path or None, Reason.BATCH_ABORTED, why) for c in group
+            )
+
+        def publish() -> None:
+            self.last_run = MultiSummary(tuple(runs))
+
+        stop: str | None = None
+        ordered = list(groups.items())
+        for index, (uid, group) in enumerate(ordered):
+            if stop is not None:
+                runs.append(ScanRun(uid, None, aborted(group, stop)))
+                publish()
+                continue
+            try:
+                cp = self.open_confirmed(group)
+            except CleanRefusedError as exc:
+                reason = _refusal_reason(exc.code)
+                refused = excluded(
+                    Excluded(c.handle, c.path or None, reason, exc.message) for c in group
+                )
+                runs.append(ScanRun(uid, None, refused, refused=exc.code))
+                publish()
+                continue
+            plan_excluded = excluded(cp.excluded)
+            done: list[ItemResult] = []
+            collect = _collector(done, on_result)
+            try:
+                if cp.items:
+                    summary = self.execute(
+                        cp.items, confirm_changed=confirm_changed, on_result=collect
+                    )
+                else:
+                    summary = CleanSummary((), floor=self.floor)
+            except BaseException as exc:
+                why = f"stopped: {type(exc).__name__}"
+                code = exc.code if isinstance(exc, StadvError) else None
+                partial = CleanSummary(tuple(done), floor=self.floor, aborted=why)
+                runs.append(ScanRun(uid, partial, plan_excluded, refused=code))
+                for later_uid, later in ordered[index + 1 :]:
+                    runs.append(ScanRun(later_uid, None, aborted(later, why)))
+                publish()
+                raise
+            runs.append(ScanRun(uid, summary, plan_excluded))
+            publish()
+            stop = _stop_reason(summary)
+        return self.last_run
+
     @property
     def floor(self) -> ExitCode:
         """PARTIAL when an explicitly requested (``select``) handle cannot be used; after
@@ -384,6 +584,7 @@ class CleanSession:
             StadvError: the executor cannot start.
             KeyboardInterrupt: propagated after the item in progress was recorded.
         """
+        state = BatchState()
         results = execute(
             items,
             ctx=ctx if ctx is not None else self.context(),
@@ -394,8 +595,9 @@ class CleanSession:
             confirm_changed=confirm_changed,
             allow_sync_root=self.request.allow_sync_root,
             on_result=on_result,
+            state=state,
         )
-        return CleanSummary(tuple(results), floor=self.floor)
+        return CleanSummary(tuple(results), floor=self.floor, aborted=state.aborted)
 
 
 @contextmanager

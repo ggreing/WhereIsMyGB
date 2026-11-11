@@ -17,14 +17,17 @@ from bisect import bisect_left
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from types import TracebackType
+from typing import Any
 
 from storage_advisor.core import paths
 from storage_advisor.core.models import DirFlags, FileFlags, Media, ScanRow, ScanStatus
+from storage_advisor.store.schema import BIG_FILE_MIN
 
 __all__ = [
     "DirSummary",
     "FileSummary",
     "FindingRow",
+    "LargeFile",
     "ScanTotals",
     "TargetRow",
     "aggregate",
@@ -33,12 +36,17 @@ __all__ = [
     "count_flagged_dirs",
     "current_scan",
     "delete_scan",
+    "dir_flag_counts",
+    "dirs_at_least",
+    "direct_files",
     "find_dir",
     "finding_count",
     "finding_targets",
     "findings",
     "flagged_dirs",
     "get_scan",
+    "large_files",
+    "large_files_under",
     "latest_scan",
     "purge_stale",
     "retention",
@@ -546,6 +554,134 @@ def top_files(conn: sqlite3.Connection, dir_id: int, *, limit: int = 20) -> list
         )
         for r in rows
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class LargeFile:
+    """A file row of :func:`large_files` (its id and folder id included)."""
+
+    id: int
+    dir_id: int
+    path: str
+    size: int
+    alloc_est: int
+    mtime_ns: int | None
+    flags: int
+
+
+_FILE_ROW = "f.id, f.dir_id, d.path, f.name, f.size, f.alloc_est, f.mtime_ns, f.flags"
+
+
+def _large_file(r: Any) -> LargeFile:
+    return LargeFile(
+        id=int(r[0]),
+        dir_id=int(r[1]),
+        path=paths.join(str(r[2]), str(r[3])),
+        size=int(r[4]),
+        alloc_est=int(r[5]),
+        mtime_ns=None if r[6] is None else int(r[6]),
+        flags=int(r[7]),
+    )
+
+
+def _big_clause(min_alloc: int) -> tuple[str, str]:
+    """``(FROM clause, WHERE condition)`` for files of at least ``min_alloc`` bytes. When
+    ``min_alloc`` allows it the partial index ``file_big`` is forced (``INDEXED BY``) and
+    its literal bound is repeated (SQLite only uses a partial index when the WHERE
+    implies the index's, which a bound parameter alone never does): the query then
+    reads only the files above the floor, whatever the planner's statistics say."""
+    if min_alloc >= BIG_FILE_MIN:
+        return (
+            "file f INDEXED BY file_big JOIN dir d ON d.id = f.dir_id",
+            f"f.alloc_est >= {BIG_FILE_MIN} AND f.alloc_est >= ?",
+        )
+    return "file f JOIN dir d ON d.id = f.dir_id", "f.alloc_est >= ?"
+
+
+def large_files(
+    conn: sqlite3.Connection,
+    scan_id: int,
+    *,
+    min_alloc: int,
+    limit: int = 500,
+    offset: int = 0,
+) -> list[LargeFile]:
+    """Files of ``scan_id`` with ``alloc_est >= min_alloc``, largest first (at most
+    ``limit``, after skipping ``offset``). With ``min_alloc >= BIG_FILE_MIN`` the query
+    reads only the partial index ``file_big``, not the whole ``file`` table."""
+    source, where = _big_clause(min_alloc)
+    rows = conn.execute(
+        f"""
+        SELECT {_FILE_ROW}
+        FROM {source}
+        WHERE {where} AND d.scan_id = ?
+        ORDER BY f.alloc_est DESC, f.size DESC, f.id
+        LIMIT ? OFFSET ?
+        """,  # noqa: S608 - constants and placeholders only
+        (min_alloc, scan_id, limit, offset),
+    ).fetchall()
+    return [_large_file(r) for r in rows]
+
+
+def large_files_under(
+    conn: sqlite3.Connection, scan_id: int, dir_key: str, *, min_alloc: int, limit: int = 20
+) -> list[LargeFile]:
+    """Files of at least ``min_alloc`` bytes anywhere below the folder ``dir_key`` (its
+    path key), largest first. Bounded by the partial index ``file_big`` (when
+    ``min_alloc >= BIG_FILE_MIN``) instead of a recursive walk of the subtree."""
+    source, where = _big_clause(min_alloc)
+    sep = "/" if dir_key.startswith("/") else "\\"  # POSIX keys start with "/"
+    prefix = dir_key if dir_key.endswith(sep) else dir_key + sep
+    rows = conn.execute(
+        f"""
+        SELECT {_FILE_ROW}
+        FROM {source}
+        WHERE {where} AND d.scan_id = ?
+          AND (d.path_key = ? OR substr(d.path_key, 1, ?) = ?)
+        ORDER BY f.alloc_est DESC, f.size DESC, f.id
+        LIMIT ?
+        """,  # noqa: S608 - constants and placeholders only
+        (min_alloc, scan_id, dir_key, len(prefix), prefix, limit),
+    ).fetchall()
+    return [_large_file(r) for r in rows]
+
+
+def direct_files(conn: sqlite3.Connection, dir_id: int, *, limit: int = 20) -> list[LargeFile]:
+    """The largest files directly in ``dir_id`` (index ``file_dir``; no recursion)."""
+    rows = conn.execute(
+        f"""
+        SELECT {_FILE_ROW}
+        FROM file f JOIN dir d ON d.id = f.dir_id
+        WHERE f.dir_id = ?
+        ORDER BY f.alloc_est DESC, f.size DESC, f.id
+        LIMIT ?
+        """,  # noqa: S608 - constants and placeholders only
+        (dir_id, limit),
+    ).fetchall()
+    return [_large_file(r) for r in rows]
+
+
+def dirs_at_least(conn: sqlite3.Connection, scan_id: int, min_alloc: int) -> list[DirSummary]:
+    """Dirs of ``scan_id`` whose exclusive allocation (``agg_alloc - agg_shared_alloc``)
+    is at least ``min_alloc``: one pass over the ``dir`` rows of the scan (stored
+    aggregates, no recursion, no file rows)."""
+    rows = conn.execute(
+        f"SELECT {_DIR_COLS} FROM dir WHERE scan_id = ? "  # noqa: S608
+        "AND COALESCE(agg_alloc, 0) - COALESCE(agg_shared_alloc, 0) >= ?",
+        (scan_id, min_alloc),
+    ).fetchall()
+    return [_dir_summary(r) for r in rows]
+
+
+def dir_flag_counts(conn: sqlite3.Connection, scan_id: int) -> tuple[int, int]:
+    """``(denied or partial dirs, excluded dirs)`` of ``scan_id`` from the ``dir`` table
+    only (``scan_totals`` also passes over every file)."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM((flags & ?) != 0), 0), COALESCE(SUM((flags & ?) != 0), 0) "
+        "FROM dir WHERE scan_id = ?",
+        (int(DirFlags.DENIED | DirFlags.PARTIAL), int(DirFlags.EXCLUDED), scan_id),
+    ).fetchone()
+    return int(row[0]), int(row[1])
 
 
 def scan_totals(conn: sqlite3.Connection, scan_id: int) -> ScanTotals:

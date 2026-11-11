@@ -31,7 +31,7 @@ from storage_advisor.platform.recycle import BinSettings, StorageSense
 from storage_advisor.platform.sysinfo import OsInfo
 from storage_advisor.rules import context
 from storage_advisor.rules.loader import USER_RULES_DIR, RuleSet, load_rules
-from storage_advisor.store.schema import SCAN_DB_NAME
+from storage_advisor.store.schema import SCAN_DB_NAME, SCHEMA_VERSION
 
 runner = CliRunner()
 WIN = sys.platform == "win32"
@@ -364,7 +364,7 @@ def test_scan_db_and_scans_checks() -> None:
     ensure_dirs(dirs)
     row = write_scan(dirs.cache / SCAN_DB_NAME, r"C:\Users\alice\proj", [Spec("a")])
     c, scans = checks.check_scan_db("en", dirs)
-    assert c.status is Status.OK and "schema v4" in c.value and len(scans) == 1
+    assert c.status is Status.OK and f"schema v{SCHEMA_VERSION}" in c.value and len(scans) == 1
     assert c.data["size_bytes"] > 0
     now = float(row.finished_at or 0)
     c = checks.check_scans("en", scans, now=now + 60)

@@ -213,6 +213,10 @@ if sys.platform == "win32":
     GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
     GetDriveTypeW.restype = wintypes.UINT
 
+    GetLogicalDrives = kernel32.GetLogicalDrives
+    GetLogicalDrives.argtypes = []
+    GetLogicalDrives.restype = wintypes.DWORD
+
     QueryDosDeviceW = kernel32.QueryDosDeviceW
     QueryDosDeviceW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
     QueryDosDeviceW.restype = wintypes.DWORD

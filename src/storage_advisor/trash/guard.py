@@ -49,7 +49,7 @@ from storage_advisor.platform import fileid
 from storage_advisor.platform.fileid import ListedEntry
 from storage_advisor.rules import keys
 from storage_advisor.rules.context import SYNC_ANCESTOR_MARKERS, JudgeContext
-from storage_advisor.rules.model import Rule, Target
+from storage_advisor.rules.model import Rule, Target, Unit
 from storage_advisor.rules.protected import (
     PACKAGE_SOFT_EXTS,
     ProtectedSpec,
@@ -408,11 +408,16 @@ class Guard:
 
     def _project_newest(self, item: Item, rule: Rule) -> int | None:
         key_segs = keys.split_key(item.target.path_key)
+        # With unit: child_dirs the target is one child of the matched folder (ADR-0011):
+        # the project is above the matched folder, exactly as the engine measured it.
+        child = 1 if rule.unit is Unit.CHILD_DIRS else 0
+        artifact = key_segs[: len(key_segs) - child]
         depth = 1
         for dn in rule.match.dir_name:
             folded = tuple(keys.fold(s) for s in dn)
-            if key_segs[-len(folded) :] == folded:
+            if artifact[-len(folded) :] == folded:
                 depth = len(folded)
+        depth += child
         psegs = _segments(item.path)
         project = keys.join_key(psegs[:-depth])
         branch = key_segs[-depth]

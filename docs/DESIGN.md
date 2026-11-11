@@ -111,7 +111,7 @@ ML·개발자 사용자가 지울 수 있는 큰 항목(HF 모델별, Ollama 모
 src/<pkg>/
   cli/        # Typer 앱과 Rich 렌더링 (얇은 계층). 선택자 문법, 출력 포맷
   core/       # 도메인 모델, 설정, 경로 정체성(paths.py), 자기 소유 디렉터리, i18n, 프로세스 락
-  platform/   # win32: 매체 감지, 볼륨/SUBST, 휴지통 상태·정책, known folder, sync root, 토큰, 우선순위
+  platform/   # win32: 매체 감지, 볼륨/SUBST, 고정 드라이브 목록(drives.py, ADR-0011), 휴지통 상태·정책, known folder, sync root, 토큰, 우선순위
   scan/       # preflight, router, ScandirScanner, (Phase 2) MftScanner
   store/      # 스키마, 마이그레이션, writer thread, 보존 정책
   rules/      # 구조 보호와 보호 목록(코드), 템플릿 해석·검증, YAML 로더, 매처, 판정 병합
@@ -120,7 +120,8 @@ src/<pkg>/
   analyze/    # 클러스터 선택, feature builder, 마스커, 작업 러너, 비용 가드
   llm/        # LLMBackend, 어댑터, llama-server 수명주기, 모델 매니저
   trash/      # 실행기, pre-flight, IFileOperation(pywin32), audit
-  session/    # UI 중립 오케스트레이션: clean 실행(락·계획·한도·실행·요약), 실행 계획 (CLI와 GUI 공용, §10.5)
+  session/    # UI 중립 오케스트레이션: clean 실행(락·계획·한도·실행·요약, 여러 스캔에 걸친 이동), 실행 계획 (CLI와 GUI 공용, §10.5)
+              #   drives.py 드라이브 선택, space.py 공간 보기, explain.py 설명·세 단계 등급 (§10.6, ADR-0011)
   gui/        # 데스크톱 GUI (PySide6, 선택 extra `gui`): Qt 없는 backend·presenter + 얇은 Qt 위젯 (§10.5)
   locales/    # gettext ko/en
 ```
@@ -162,6 +163,8 @@ $ <tool> history              # 이동 기록과 휴지통 내 위치 (복원은
 Phase 2에서 관리자 셸이 이미 열려 있고 볼륨이 NTFS이면 `MftScanner`를 쓴다(§13).
 
 **기본 스캔 범위**: 인자 없이 실행하면 `%USERPROFILE%`과 알려진 캐시 루트를 스캔한다. 드라이브 전체는 명시적으로 지정해야 한다.
+
+〔ADR-0011〕 GUI의 드라이브 흐름은 고정 드라이브(`DRIVE_FIXED`, NTFS/ReFS, SUBST 아님)의 루트를 하나씩 스캔한다(`platform/drives.py`, 드라이브 조회는 작업 스레드에서 시간 제한 5초). 드라이브 루트도 같은 preflight·router·scanner·judge를 탄다. 우리 데이터 폴더·OneDrive 환경 변수 경로·다른 프로필은 제외되고, `$Recycle.Bin`·`System Volume Information`은 이름으로 제외되며, 접근 거부 폴더는 오류로 계수한다(스캔은 완료, 종료 코드 PARTIAL).
 
 ### 4.2 ScandirScanner
 
@@ -367,6 +370,8 @@ CREATE INDEX llm_job_status ON llm_job(status, updated_at);
 --       hash_cache(file_key, size, mtime_ns, change_time, partial, full)
 ```
 
+> 〔ADR-0011〕 스키마 v5: 공간 보기의 큰 파일 질의용 부분 인덱스 `CREATE INDEX file_big ON file(alloc_est) WHERE alloc_est >= 104857600`(100 MiB)을 더했다. 쓰기 비용은 그 크기 이상의 파일 행에만 든다. 판정의 `drive_root_child`도 이 버전부터다. 예전 DB는 재생성한다(scan.db는 캐시).
+
 > 〔M2 구현 결정〕 스키마 v4에서 `bulk_ok → selectable`, `never → 선택 불가` CHECK를 추가하고, 불변 트리거가 대상(`scan_id`, `target_kind`, `target_id`), `action`, `sync_root`, `block_reason`, `rule_ids`까지 막도록 넓혔다. 실행 시점 차단 사유(앱 실행 중 등)는 M3에서 finding을 고치지 않고 별도로 기록한다.
 
 **CHECK 제약의 역할**: CHECK는 **행 단위 일관성**을 강제한다. 예를 들어 보호 대상이면 반드시 선택 불가, sync root면 기본 선택 불가, LLM 관련 출처면 review 같은 조합 규칙이다. "LLM은 판정을 쓰지 않는다"는 원칙은 CHECK가 아니라 **쓰기 경로 분리**로 보장한다. LLM 러너는 `llm_job`과 `llm_result`에만 쓰고, 화면에 보여줄 때 조인한다. 이 분리는 불변 트리거와 속성 기반 테스트로 확인한다.
@@ -459,7 +464,7 @@ schema_version: 1
 rules:
   - id: dev.node_modules
     name: {en: "Node.js dependencies", ko: "Node.js 의존성 폴더"}
-    category: dev                     # system|browser|app|dev|ml|container|downloads|korea
+    category: dev                     # system|browser|app|dev|ml|container|downloads|korea|game
     platforms: [windows, macos, linux]
     risk: likely_safe
     default_selected: false           # risk == safe일 때만 true 허용
@@ -470,7 +475,7 @@ rules:
     requires_closed: []               # 실행 중이면 해당 항목 제외(사유 표시)
     hardlink_role: consumer           # none | store | consumer (회수 용량 계산)
     match:
-      kind: project_artifact          # path | project_artifact | file_pattern | cachedir_tag
+      kind: project_artifact          # path | project_artifact | file_pattern | cachedir_tag | marker_dir
       dir_name: node_modules
       markers_any: [package.json]
       confidence_boost_if: [package-lock.json, pnpm-lock.yaml, yarn.lock, bun.lockb]
@@ -539,7 +544,7 @@ rules:
 - **포섭(subsumption)**: `trash` 폴더 대상은 그 아래의 모든 대상을 삼킨다(대상당 finding 하나). 삼킨 매칭도 병합에 참여한다: risk는 가장 엄격한 값, 기본 선택은 안쪽까지 모두 기본 선택일 때만. `native_command`/`explain_only` 대상(권고 항목)은 아무것도 삼키지 않으며, `trash` 대상 안에 있으면 버린다.
 - **`risk: never` 규칙 대상**은 보호 목록처럼 동작한다: 후손은 내보내지 않고 조상은 선택 불가다.
 - **보호 영역 안의 규칙 매칭**: 보호 폴더(예: `%WINDIR%`) 안의 매칭은 내보내지 않는다. 단, 권고 규칙(`%WINDIR%\Temp`의 Disk Cleanup 안내 등)은 `source=protected` finding으로 남겨 안내문을 보여 준다.
-- **선택 불가 사유**(`block_reason`): `reparse_point`, `name_not_unicode`, `cloud_placeholder`(CLOUD/CLOUD_DESCENDANT), `incomplete_listing`(하위에 DENIED/PARTIAL/EXCLUDED/NAME_LOSSY), `contains_protected`, `requires_admin`. 스캔 루트 자체는 규칙 대상이 되지 않는다.
+- **선택 불가 사유**(`block_reason`): `reparse_point`, `name_not_unicode`, `cloud_placeholder`(CLOUD/CLOUD_DESCENDANT), `incomplete_listing`(하위에 DENIED/PARTIAL/EXCLUDED/NAME_LOSSY), `contains_protected`, `drive_root_child`(드라이브 루트 바로 아래 폴더, §6.7), `requires_admin`. 스캔 루트 자체는 규칙 대상이 되지 않는다.
 - **`bulk_ok`**: 선택 가능한 `source=rule` finding 중 risk가 safe·likely_safe이고 sync root 밖일 때만.
 - **미분류 잔여([4])**: 할당 1 GiB(`UNMATCHED_MIN_ALLOC`) 이상이고, 자신과 하위 어디에도 구조·보호·규칙 대상이 없으며, 조건을 만족하는 자식이 없는 가장 깊은 폴더. 서로 겹치지 않고 다른 finding과도 겹치지 않는다. 규칙 대상이 섞인 큰 폴더(예: node_modules가 든 프로젝트)는 잔여로 보고하지 않는다(v0.2 LLM 단계에서 재검토).
 - **회수 용량**: `reclaim_alloc = agg_alloc - agg_shared_alloc`. M1 스캐너가 nlink를 재지 않으므로 공유분은 대개 0이다. `hardlink_role`이 store/consumer인 규칙은 보고서에 "실제 확보 용량은 더 적을 수 있음"을 표시한다(최선 노력).
@@ -597,6 +602,39 @@ rules:
 - **보호 목록 추가**: `*.avhd`, `*.qcow2`, `*.psafe3`, `*.enpassdb`, `*.opvault`(폴더 포함), `*.ppk`, `*.pem`, `*.key`(위치 무관), `GPKI`·`EPKI` 폴더. 
 - **패키지 트리 안의 키 파일 (결정 2026-11-04)**: `.pem`·`.key`·`.ppk` 파일은 어디서나 그 파일 자체가 보호된다. 다만 패키지·의존성 트리 안에 있으면 **조상을 선택 불가로 만들지 않는다**(패키지가 테스트 인증서를 흔히 포함하므로 재생성 가능한 산출물 규칙을 막지 않기 위해). 패키지 트리: 경로에 `node_modules`·`site-packages`·`dist-packages` 세그먼트가 있거나, `.cargo\registry`, Go `pkg\mod`, `.gradle\caches`, `.m2\repository` 아래이거나, `pyvenv.cfg`를 가진 venv 루트 아래이거나, 부모에 `go.mod` 또는 `composer.json`이 있는 `vendor` 아래인 경우. 그 밖의 위치에 있는 키 파일, `.ssh`·`.gnupg`·NPKI/GPKI/EPKI 폴더, `.kdbx`·지갑·`.opvault`·`.psafe3`·`.enpassdb`는 패키지 트리 안에서도 조상 보호를 그대로 적용한다.
 - **DB**: 스키마 v4(§5.3 참조).
+
+### 6.7 드라이브 스캔과 게임 카탈로그 (2026-11-11) 〔ADR-0011〕
+
+**엔진**
+- 〔ADR-0011〕 드라이브 루트 바로 아래의 폴더 대상(`D:\Games`)은 선택할 수 없다(`block_reason="drive_root_child"`, 다른 차단 사유가 있으면 그것이 먼저). 실행기 3단계가 드라이브 루트와 직계 자식을 거부하므로 계획이 내놓지 않게 맞췄다. 드라이브 루트 바로 아래의 파일은 어떤 규칙도 대상으로 삼을 수 없다(드라이브 루트에서 시작하는 패턴은 컴파일 때 거부).
+
+**DSL 확장**
+- 〔ADR-0011〕 `project_artifact` + `unit: child_dirs`: 일치한 폴더의 각 하위 폴더가 항목이다. `contains_any`와 조건(`min_size_mb`, `min_age_hours`, `project_idle_days`)은 각 하위 폴더에 적용한다. 실행기의 `project_idle_days` 재검사도 같은 프로젝트 폴더(일치한 폴더의 위)를 잰다. `risk: never` 규칙은 예외로 일치한 폴더 자체가 대상이다(폴더 안의 모든 것을 덮는 예전 의미 유지). `unit: child_dirs`는 `path`와 `project_artifact`에서만 받는다. 내장 카탈로그의 `cachedir_tag` 조합은 거부하고, 사용자 파일에서는 예전처럼 무시하며 `user_rule_adjusted` 알림을 낸다(파일 전체를 건너뛰지 않음).
+- 〔ADR-0011〕 사용자 override 결과도 schema 교차 검사(`rules.schema.rule_problem`)를 다시 통과해야 한다. never로 조이면 `explain_only`가 되고, `marker_dir` 규칙을 never로 바꾸는 override는 거부한다.
+- 〔ADR-0011〕 새 match `marker_dir`: `contains_any`의 리터럴 이름(`*.ext` 불가)을 직접 담은 폴더(스캔 루트 제외). `exclude_ancestors`와 조건을 적용한다. **`explain_only` 또는 `native_command`이고 `never` 미만인 규칙만** 쓸 수 있어 무엇도 선택 가능하게 만들 수 없다(스캔 루트 위의 never 검사도 필요 없다).
+- 범주 `game`을 추가했다.
+
+**카탈로그 `games.yaml`**
+
+| 규칙 | 일치 | 등급·동작 |
+|---|---|---|
+| `game.steam` | `steamapps/common`의 각 하위 폴더(모든 라이브러리) | review, explain_only |
+| `game.epic` | `.egstore`를 담은 폴더 | review, explain_only |
+| `game.battlenet` | `.build.info` 또는 `.product.db`를 담은 폴더 | review, explain_only |
+| `game.riot` | `Riot Games`의 각 하위 폴더 | review, explain_only |
+| `game.ea` | `__Installer`를 담은 폴더 | review, explain_only |
+| `game.ubisoft` | `Ubisoft Game Launcher/games`의 각 하위 폴더 | review, explain_only |
+| `game.gog` | `GOG Galaxy/Games`, `GOG Games`의 각 하위 폴더 | review, explain_only |
+| `game.xbox` | `XboxGames`의 각 하위 폴더 중 `Content`가 있는 것 | review, explain_only |
+| `game.steam_shadercache` | `steamapps/shadercache` | review, trash, `enabled: false` (검증 뒤 likely_safe) |
+| `game.steam_downloading` | `steamapps/downloading` | review, trash, `enabled: false` (검증 뒤에도 review) |
+| `cache.nvidia_dx` | `%LOCALAPPDATA%\NVIDIA\{DXCache,GLCache}`, `LocalLow\NVIDIA\PerDriverVersion\{DXCache,GLCache}`의 내용(24시간 경과) | review, trash, `enabled: false` (검증 뒤 safe, 기본 선택 아님) |
+| `cache.amd_dx` | `%LOCALAPPDATA%\AMD\{DxCache,DxcCache,GLCache,VkCache}`의 내용(24시간 경과) | review, trash, `enabled: false` (검증 뒤 safe, 기본 선택 아님) |
+
+- 게임 폴더를 직접 지우면 런처가 설치된 것으로 여기고(업데이트·복구 실패), 게임 옆에 둔 DLC나 저장 파일도 사라질 수 있다. 그래서 게임은 옮기지 않고 런처의 제거 방법을 안내한다. `explain_only` 규칙은 실기기 검증 전에도 켜서 배포한다(무엇도 선택 가능하게 만들지 못하고, `trash` 대상 안에 접히면 판정을 더 엄격하게만 만든다). 파일을 옮기는 캐시 규칙은 카탈로그 규약대로 검증 전까지 review + 비활성이다.
+- `Program Files (x86)\Steam`처럼 보호 영역 안의 게임은 §6.6의 규칙대로 `source=protected` 권고 finding이 되고 규칙 id와 안내문을 그대로 갖는다(판정은 never. 공간 보기의 표시 등급은 런처 게임 예외로 확인 필요, §10.6).
+
+**보호 항목 설명**: 보호·구조 항목의 쉬운 설명(범주별 제목, "무엇인가 / 왜 / 어떻게")은 판정 계층이 아니라 `session/explain.py`와 `locales`(`space.cat.*`)에 둔다. 판정과 보호 목록은 바뀌지 않는다.
 
 ---
 
@@ -1078,6 +1116,30 @@ sha256(canonical_json(bucketed payload as sent)
 **테스트**
 - 〔GUI 구현 결정〕 presenter/backend 단위 테스트(Qt 없음)와 `QT_QPA_PLATFORM=offscreen` Qt 스모크 테스트를 둔다. 스모크 테스트는 가짜 backend와 인라인 실행기를 쓴다. 실제 `QThread` 실행기는 몇 개의 테스트에서만 쓴다: GUI 스레드로 전달, GUI 이벤트 루프 없이 `wait`이 바로 돌아옴, 닫기 지연, `finish_tasks`. 세션 종료는 실제 MSG 구조체 주소를 넘긴 네이티브 필터 호출과 기록용 `ShutdownBlock`·`MoveMutex`로 시험한다(user32·kernel32의 차단·뮤텍스 함수를 부르지 않음). PySide6를 불러올 수 없으면 Qt 테스트만 건너뛴다.
 - 〔GUI 구현 결정〕 실제 `SystemBackend` 테스트는 `tmp_path`의 작은 트리를 실제로 스캔하고, 가짜 실행 환경(휴지통 대신 `tmp_path` 안으로 rename)에서 이동한다. `session/` 분기 커버리지 목표는 95% 이상, `trash/`는 100%를 유지한다.
+
+### 10.6 공간 보기와 세 단계 등급 (2026-11-11) 〔ADR-0011〕
+
+> 드라이브 단위 흐름의 UI 중립 계층이다. 코드 위치는 `platform/drives.py`, `session/drives.py`, `session/space.py`, `session/explain.py`, `session/clean.py`(`run_confirmed`)이다. Qt 화면은 별도 작업이다. 지금의 GUI(§10.5)는 그대로 동작한다.
+
+**드라이브 선택** (`session.drives.drive_choices(lang, api=None, timeout_s=5, db_path=None)`)
+- 고정 드라이브마다 표시 이름("로컬 디스크 (C:)"), 상태 문구(스캔 가능, 또는 스캔하지 않는 이유), 그 드라이브 루트의 현재 완료 스캔을 돌려준다. `platform.drives.list_drives`와 같은 계약이다: 호출자 스레드에서는 `GetLogicalDrives`만 부르고 문자마다의 호출(`GetDriveTypeW` 포함)은 모두 마감이 있는 조회 스레드에서 하며, 최대 `timeout_s` 동안 막히므로 작업 스레드에서 부르고, 멈춘 드라이브는 `timeout`으로 나오며 다시 조회하지 않고, `QueryDosDeviceW`가 실패한 드라이브는 `unavailable`(SUBST를 배제할 수 없음), 비 Windows는 빈 목록이다.
+
+**공간 보기** (`session.space.load_space(db_path, scan_uids, rules=, lang=)`)
+- 스캔마다 필터 없는 `build_plan`(나이 제한 없음. 실행 때 24시간 게이트를 다시 봄)을 만들고, 크기순 `SpaceItem` 목록, 드라이브별 `DriveSpace`, 등급별 합계를 돌려준다. 쓸 수 없는 스캔(없음, 미완료, 현재 스캔 아님)은 `SpaceNotice`로 건너뛴다. 한 스캔의 루트가 다른 스캔 루트 안이면 바깥 스캔만 쓰고 안쪽은 `nested_scan`으로 뺀다(한 번만 셈). 락을 잡지 않는다.
+- 등급(표시 전용): safe·likely_safe → 안전, review·미분류·설명 없는 폴더·덮이지 않은 큰 파일 → 확인 필요, never·보호·구조 → 위험. 예외 하나(제품 책임자 결정): 주 규칙이 `explain_only` 런처 게임 규칙(`game.*`)인 항목은 보호 영역 안이어도 **확인 필요**로 표시한다. 판정·선택 가능 여부는 그대로이고 그 항목은 옮길 수 없고 미리 선택되지 않는다(테스트로 고정). 옮길 수 있음 = 계획 풀, 미리 선택 = 계획의 초기 선택. 어느 것도 계획보다 넓지 않다(테스트가 두 집합이 같음을 확인).
+- 하위 범주(표시 전용): `subcategory`(안정 키: `game`, `browser_cache`, `dev_build`, `windows`, `system_file`, `unknown` 등), `subcategory_label`("게임 (Steam)"), `subcategory_source` ∈ {`rule`, `protected`, `none`}. 규칙이 먼저 정한다. `advisory_label`은 나중의 조언 라벨러를 위한 빈 자리이며 등급·이동·미리 선택을 바꾸지 못한다.
+- 나열 하한은 `session.space.LIST_MIN_BYTES` = 100 MiB(= scan.db 부분 인덱스 `file_big`의 하한 `store.schema.BIG_FILE_MIN`) 하나다. 그 이상인 보호·규칙·미분류 finding, 시스템 영역 구조 finding, **설명 없는 폴더**(finding 밖이고 아래에 finding이 없는, 하한 이상의 가장 깊은 폴더. 옮길 수 없음), 덮이지 않은 큰 파일을 나열한다. 폴더·파일은 스캔당 각 500개까지이고 상한은 덮인 파일을 거른 뒤 적용하며, 남은 수는 `unlisted_folders`·`unlisted_files`와 `not_listed` 알림으로 알린다. CLI 출력은 바뀌지 않는다.
+- 나열 기준, 구조 컨테이너 제외, **중복 계산 금지 규칙**(`own_size` = `size` − 가장 가까운 나열 후손들의 `size`, 모든 합계는 `own_size`의 합, 옮길 수 있는 항목은 `own_size == size`)은 ADR-0011과 `session/space.py` 모듈 설명에 정리했다.
+- 성능(약 100만 파일·20만 폴더 기준): 드라이브 요약은 `dir` 행만 읽고, 큰 파일은 부분 인덱스만 읽으며(`INDEXED BY file_big`), 설명 없는 폴더는 집계 열 한 번으로 고른다. 합성 DB 시간 측정 테스트가 있다.
+- `SpaceView.rows()`는 표시 행이다: `target: contents` 규칙의 하위 항목(예: `%TEMP%`)은 그 폴더당 한 행으로, 64 MiB 미만인 같은 규칙·같은 등급 항목(예: 여러 `__pycache__`)은 한 행으로 묶는다. 선택은 항목 단위다.
+- 드릴다운: `load_inside(db_path, scan_uid, path, view=)`는 큰 직계 하위 폴더(저장된 집계, 한 단계)와 큰 파일(직속 파일 + 아래 어디든 하한 이상, 부분 인덱스)을 돌려주고, 나열된 항목이면 그 id를 붙인다. 하위 트리를 재귀로 훑지 않는다.
+
+**설명** (`session.explain`)
+- 규칙 항목: 제목은 규칙 이름(`unit: child_dirs`이면 폴더 이름이 제목이고 규칙 이름이 설명, `project_artifact`이면 "규칙 이름 · 프로젝트 폴더"), "무엇인가"는 범주 문구, "왜"는 등급 근거(동기화 폴더면 경고 추가), "어떻게"는 이동 안내(옮길 수 있을 때)나 차단 사유와 규칙의 재생성 안내다. 네이티브 명령은 `rules.native` 허용 목록의 텍스트만 보여 준다.
+- 보호·구조 항목: 범주별 제목과 세 문구(`space.cat.*`). Windows 폴더 → 디스크 정리, 최대 절전 모드 파일 → 관리자 터미널의 `powercfg /h off`, 가상 디스크 → `docker system prune` 뒤 압축, 가상 메모리 파일 → "Windows에 맡기세요"(명령 없음). 아무것도 실행하지 않는다.
+
+**여러 드라이브에 걸친 이동** (`CleanSession.run_confirmed(confirmed, on_result=, on_excluded=)`)
+- `with clean_session(CleanRequest(), runtime) as s: s.run_confirmed([i.confirmed() for i in checked])`. 스캔별로 `open_confirmed` → `execute`를 차례로 부르고 `MultiSummary`(스캔별 `ScanRun`, 결과, 제외, 경보, "휴지통 확인", 종료 코드)를 돌려준다. 거부된 스캔은 보고하고 다음을 계속한다. 실행기가 배치를 멈췄으면(`trash.service.BatchState.aborted`: 경보, 시간 초과, 감사 기록 실패. 마지막 항목이어도) 또는 항목이 시간 초과·중단되면 남은 스캔을 `batch_aborted`로 보고하고 실행하지 않는다. 파일 사용 중 같은 보통의 항목 오류에서는 멈추지 않는다. 예외로 끝나도 `CleanSession.last_run`에 지금까지의 결과가 남는다. 실행하지 않은 확인 항목은 모두 `on_excluded`로 간다. 게이트는 하나도 약해지지 않는다.
 
 ---
 

@@ -28,9 +28,9 @@ from pathlib import Path
 
 import yaml
 
-from storage_advisor.core.models import Notice, Risk
+from storage_advisor.core.models import FindingAction, Notice, Risk
 from storage_advisor.rules.model import Override, Rule
-from storage_advisor.rules.schema import RuleSchemaError, validate_document
+from storage_advisor.rules.schema import RuleSchemaError, rule_problem, validate_document
 
 __all__ = [
     "MAX_RULE_FILE_BYTES",
@@ -144,10 +144,14 @@ def load_user_rules(
         origin = f"user:{path.name}"
         try:
             doc = _parse(_read_user_file(path), path.name)
-            file_rules, file_overrides = validate_document(doc, origin=origin, where=path.name)
+            warnings: list[str] = []
+            file_rules, file_overrides = validate_document(
+                doc, origin=origin, where=path.name, warnings=warnings
+            )
         except (OSError, UnicodeDecodeError, RuleSchemaError) as exc:
             notices.append(Notice("user_rules_invalid", f"skipped user rule file {exc}"))
             continue
+        notices.extend(Notice("user_rule_adjusted", w) for w in warnings)
         rules.extend(file_rules)
         overrides.extend(file_overrides)
         loaded.append(path.name)
@@ -167,10 +171,16 @@ def _apply_override(rule: Rule, ov: Override) -> tuple[Rule | None, str | None]:
             return None, "default_selected needs risk 'safe'"
         default_selected = False  # tightening the risk drops the default selection
     enabled = ov.enabled if ov.enabled is not None else rule.enabled
-    return (
-        dataclasses.replace(rule, risk=risk, default_selected=default_selected, enabled=enabled),
-        None,
+    # Tightening to never makes the rule explain-only, as a never rule must be (the judge
+    # treated it so already); then the result must pass the schema's cross-field checks.
+    action = FindingAction.EXPLAIN_ONLY if risk is Risk.NEVER else rule.action
+    new = dataclasses.replace(
+        rule, risk=risk, default_selected=default_selected, enabled=enabled, action=action
     )
+    problem = rule_problem(new)
+    if problem is not None:
+        return None, problem
+    return new, None
 
 
 def load_rules(

@@ -88,3 +88,25 @@ def _fake_system_values(monkeypatch: pytest.MonkeyPatch) -> None:
     from storage_advisor.platform import recycle
 
     monkeypatch.setattr(recycle, "registry_reader", lambda hive, sub, name: None)
+    # Drive enumeration: tests inject a fake DriveApi. Every real call behind
+    # drives.system_api (whenever that api was built, however it was imported) and
+    # GetLogicalDrives itself fail, so no test can list or probe the machine's drives
+    # (ADR-0011). The volume/media functions used by scans of tmp_path stay real.
+    from storage_advisor.platform import drives
+
+    def no_real_drive_call(*_a: object) -> object:
+        raise AssertionError("tests must pass a fake DriveApi to platform.drives")
+
+    for name in (
+        "_sys_logical_drives",
+        "_sys_drive_type",
+        "_sys_volume_info",
+        "_sys_disk_free",
+        "_sys_dos_device",
+        "_sys_media",
+    ):
+        monkeypatch.setattr(drives, name, no_real_drive_call)
+    if sys.platform == "win32":
+        from storage_advisor.platform import _win32
+
+        monkeypatch.setattr(_win32, "GetLogicalDrives", no_real_drive_call)

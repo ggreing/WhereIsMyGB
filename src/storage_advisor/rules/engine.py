@@ -33,6 +33,7 @@ How targets are decided (implementation decisions are marked in DESIGN §6.1):
   findings so their guidance (e.g. Disk Cleanup for ``%WINDIR%\Temp``) is shown.
   Ancestors of protected items are never selectable (``block_reason='contains_protected'``).
 * **Selectability** needs ``action=trash``, risk below ``never`` and none of:
+  a target directly at a drive root (``drive_root_child``: the executor refuses those),
   reparse point, unstorable name, cloud placeholder (``CLOUD`` / ``CLOUD_DESCENDANT``),
   incomplete listing in the subtree (``DENIED``/``PARTIAL``/``EXCLUDED``/``NAME_LOSSY``),
   protected descendants. The scan root itself is never a rule target.
@@ -106,6 +107,7 @@ from storage_advisor.rules.tree import (
 )
 
 __all__ = [
+    "DRIVE_ROOT_CHILD",
     "UNMATCHED_MIN_ALLOC",
     "InvariantError",
     "Judgement",
@@ -117,6 +119,10 @@ __all__ = [
 
 #: Folders below this allocated size are never reported as unmatched residue (1 GiB).
 UNMATCHED_MIN_ALLOC = 1 << 30
+#: ``block_reason`` of a folder target directly at a drive root (``D:\Games``):
+#: the executor refuses drive roots and their direct children (DESIGN §7.1 step 3), so
+#: the plan never offers them (ADR-0011).
+DRIVE_ROOT_CHILD = "drive_root_child"
 
 _INCOMPLETE = int(DirFlags.DENIED | DirFlags.PARTIAL | DirFlags.EXCLUDED | DirFlags.NAME_LOSSY)
 _CLOUD_DIR = int(DirFlags.CLOUD | DirFlags.CLOUD_DESCENDANT)
@@ -645,10 +651,19 @@ def _never_covers_root(tree: TreeView, compiled: list[CompiledRule]) -> bool:
                 if any(glob_match(segs, pat) for segs in candidates):
                     return True
         elif kind in (MatchKind.PROJECT_ARTIFACT, MatchKind.CACHEDIR_TAG):
+            # The matched folder on the root's path covers the root; with unit: child_dirs a
+            # root inside one of its children is covered by the same test (the folder is
+            # one of the root's ancestors), and so is a scan of the folder itself.
             for dn in cr.dir_names:
                 for segs in candidates:
                     if len(segs) > len(dn) and segs[-len(dn) :] == dn:
                         return True
+        elif kind is MatchKind.MARKER_DIR:
+            # The schema and overrides never let a marker_dir rule be never (its markers
+            # cannot be seen above the scan root). Defence in depth: a root that holds the
+            # marker itself is covered.
+            if cr.contains.present(tree, tree.root_id):
+                return True
     return False
 
 
@@ -680,10 +695,14 @@ def _dir_block(d: DirNode, prot: _Protection) -> str | None:
         return "incomplete_listing"
     if d.id in prot.contains:
         return "contains_protected"
+    if keys.depth(d.key) <= 1:
+        return DRIVE_ROOT_CHILD
     return None
 
 
 def _file_block(f: FileNode) -> str | None:
+    # No rule can target a file directly at a drive root (patterns rooted at a drive root
+    # are refused at compile time), so ``drive_root_child`` is a folder-only reason.
     if f.flags & (FileFlags.REPARSE | FileFlags.REPARSE_NONLINK):
         return "reparse_point"
     if f.flags & FileFlags.NAME_LOSSY:

@@ -975,6 +975,306 @@ MESSAGES["ko"].update(
 )
 
 
+#: Space view (``session.space`` / ``session.explain``, ADR-0011) and the drive list
+#: (``session.drives``). Grades are display labels over the rule verdict; they never
+#: change what can be selected.
+MESSAGES["en"].update(
+    {
+        "gui.block.drive_root_child": "directly at the top of a drive",
+        "space.grade.safe": "Safe",
+        "space.grade.check": "Needs a look",
+        "space.grade.danger": "Don't touch",
+        "space.why.safe": "A rule recognises it as data that programs recreate or download "
+        "again when needed.",
+        "space.why.likely_safe": "A rule recognises it as something that can be recreated, "
+        "usually by reinstalling or downloading it again. It is not checked for you.",
+        "space.why.review": "A rule recognises it, but it may hold something you still need. "
+        "Look at it first; it is only moved if you check it yourself.",
+        "space.why.unmatched": "No rule recognises this folder, so Storage Advisor cannot "
+        "tell what it is. Look at it first; it is only moved if you check it yourself.",
+        "space.why.file": "No rule covers single files like this, so Storage Advisor cannot "
+        "tell whether you still need it. It does not move it.",
+        "space.why.advisory": "It is managed by its own program. Storage Advisor does not move it.",
+        "space.why.protected": "It is on Storage Advisor's protected list. Storage Advisor "
+        "never moves it.",
+        "space.why.protected_area": "It is inside a protected system folder. Storage Advisor "
+        "never moves anything there.",
+        "space.why.structural": "It is a system folder. Storage Advisor never moves it.",
+        "space.why.sync": "It is inside a cloud sync folder: removing it also removes it from "
+        "the cloud and your other devices.",
+        "space.blocked": "Storage Advisor can't move it now: {reason}.",
+        "space.how.move": "Check it to move it to the Recycle Bin. You can restore it from "
+        "there; the space is freed when the Recycle Bin is emptied.",
+        "space.how.yourself": "If you no longer need it, delete it yourself in File Explorer.",
+        "space.how.regenerates": "Afterwards: {note}",
+        "space.how.unknown_rule": "Its rule is not loaded any more; scan again.",
+        "space.group.count": "{title} ({n:,} items)",
+        "space.title.in": "{title} · {where}",
+        "space.what.cat.system": "Temporary or cached data of Windows.",
+        "space.what.cat.browser": "Cached web pages, images and scripts of a web browser.",
+        "space.what.cat.app": "Cached data of a desktop app.",
+        "space.what.cat.dev": "Files a development tool created: dependencies, build output "
+        "or caches.",
+        "space.what.cat.ml": "Downloaded AI models or datasets.",
+        "space.what.cat.container": "Data of containers or virtual machines.",
+        "space.what.cat.downloads": "Something you downloaded, such as an installer.",
+        "space.what.cat.korea": "Data of a Korean app.",
+        "space.what.cat.game": "A game, or data that games and the graphics driver keep.",
+        "space.unmatched.description": "Large folder no rule explains",
+        "space.unmatched.what": "A large folder Storage Advisor has no rule for.",
+        "space.file.what": "A single large file in {where}.",
+        "space.file.kind.video": "Video file",
+        "space.file.kind.disk_image": "Disk image",
+        "space.file.kind.archive": "Compressed archive",
+        "space.file.kind.installer": "Installer",
+        "space.file.kind.backup": "Backup file",
+        "space.file.kind.dump": "Memory dump",
+        "space.file.kind.other": "Large file",
+        "space.cat.windows.title": "Windows system folder",
+        "space.cat.windows.what": "Windows itself: system files, drivers, updates and the "
+        "component store.",
+        "space.cat.windows.how": "Old updates and temporary system files are removed safely "
+        "by Disk Cleanup (Clean up system files) or Settings > System > Storage > Temporary "
+        "files.",
+        "space.cat.program_files.title": "Installed programs",
+        "space.cat.program_files.what": "Programs installed on this PC.",
+        "space.cat.program_files.how": "Uninstall programs you no longer use in Settings > "
+        "Apps > Installed apps. Deleting a program folder breaks the program and its "
+        "uninstaller.",
+        "space.cat.program_data.title": "Shared program data (ProgramData)",
+        "space.cat.program_data.what": "Settings and data that programs keep for every user "
+        "of this PC.",
+        "space.cat.program_data.how": "Uninstall programs you no longer use. Large folders "
+        "inside it are listed separately.",
+        "space.cat.package_cache.title": "Installer cache (Package Cache)",
+        "space.cat.package_cache.what": "Copies of installers that programs need to repair or "
+        "uninstall themselves.",
+        "space.cat.package_cache.how": "Without them, repairing or removing those programs "
+        "fails. Uninstall programs you no longer use instead.",
+        "space.cat.paging_file.title": "Virtual memory file",
+        "space.cat.paging_file.what": "Windows uses this file as extra memory when RAM runs "
+        "short (pagefile.sys, swapfile.sys).",
+        "space.cat.paging_file.how": "Leave it to Windows: it sizes the file itself. Making it "
+        "smaller is an advanced setting (System properties > Advanced > Performance > Virtual "
+        "memory) and can make programs crash when memory runs out.",
+        "space.cat.hibernation_file.title": "Hibernation file",
+        "space.cat.hibernation_file.what": "Holds the contents of memory while the PC "
+        "hibernates; Fast startup uses it too (hiberfil.sys).",
+        "space.cat.hibernation_file.how": "If you never hibernate, an administrator can turn "
+        "hibernation off, which also removes this file and turns off Fast startup: run "
+        "powercfg /h off in a terminal opened as administrator. Storage Advisor never runs "
+        "it for you.",
+        "space.cat.virtual_disk.title": "Virtual disk",
+        "space.cat.virtual_disk.what": "A whole virtual drive used by a virtual machine, WSL "
+        "or Docker.",
+        "space.cat.virtual_disk.how": "Remove what you don't need inside it with its own "
+        "program (for Docker: docker system prune), then compact the disk; or delete the "
+        "virtual machine in its app.",
+        "space.cat.mail_data.title": "Outlook data file",
+        "space.cat.mail_data.what": "Your Outlook mail, calendar and contacts (.pst, .ost).",
+        "space.cat.mail_data.how": "Manage it in Outlook (archive or remove the account). "
+        "Never delete it by hand.",
+        "space.cat.credentials.title": "Keys, certificates and passwords",
+        "space.cat.credentials.what": "Sign-in keys, certificates or a password vault.",
+        "space.cat.credentials.how": "Keep it. Losing it can lock you out of accounts or services.",
+        "space.cat.wallet.title": "Wallet or password manager data",
+        "space.cat.wallet.what": "Data of a cryptocurrency wallet or password manager.",
+        "space.cat.wallet.how": "Keep it. Without it the money or passwords may be gone for good.",
+        "space.cat.office_data.title": "Office files in the internet cache",
+        "space.cat.office_data.what": "Attachments opened from Outlook and Office recovery "
+        "files; sometimes the only copy of an edited file.",
+        "space.cat.office_data.how": "Save what you need elsewhere first; Outlook and Office "
+        "clean these up themselves.",
+        "space.cat.tool.title": "Storage Advisor or tool files",
+        "space.cat.tool.what": "Files of Storage Advisor itself or of a developer tool it runs "
+        "from.",
+        "space.cat.tool.how": "Uninstall the program in Settings > Apps if you no longer need it.",
+        "space.cat.system.title": "System area",
+        "space.cat.system.what": "A folder Windows or your programs need.",
+        "space.cat.system.how": "Use Disk Cleanup or Settings > System > Storage; uninstall "
+        "programs you no longer use.",
+        "space.cat.protected.title": "Protected item",
+        "space.cat.protected.what": "Something Storage Advisor protects.",
+        "space.cat.protected.how": "Leave it alone, or remove it with the program it belongs to.",
+        "space.kind.game": "Game",
+        "space.kind.game_cache": "Game and graphics cache",
+        "space.kind.browser_cache": "Browser cache",
+        "space.kind.app_cache": "App cache",
+        "space.kind.dev_build": "Development build output",
+        "space.kind.dev_cache": "Development tool cache",
+        "space.kind.ml_model": "AI model",
+        "space.kind.container": "Containers and virtual disks",
+        "space.kind.downloads": "Downloads",
+        "space.kind.windows_cache": "Windows temporary files",
+        "space.kind.system_file": "System file",
+        "space.kind.windows": "Windows",
+        "space.kind.program_files": "Installed programs",
+        "space.kind.program_data": "Shared program data",
+        "space.kind.user_data": "Personal data",
+        "space.kind.unknown": "Unknown",
+        "space.notice.nested_scan": "Also part of the scan of {outer}; counted there once",
+        "space.notice.not_listed": "{n:,} more items not listed",
+        "space.folder.description": "Folder no rule explains",
+        "space.folder.what": "A folder in {where} that Storage Advisor has no rule for.",
+        "space.why.folder": "No rule recognises this folder, so Storage Advisor cannot tell "
+        "what it is. It does not move it.",
+        "drives.local_disk": "Local Disk",
+        "drives.name": "{label} ({letter}:)",
+        "drives.status.ok": "Can be scanned",
+        "drives.status.unsupported_fs": "Not scanned: its file system ({fs}) has no reliable "
+        "Recycle Bin",
+        "drives.status.subst": "Not scanned: it is another name for a folder on a different "
+        "drive (SUBST)",
+        "drives.status.unavailable": "Not scanned: the drive cannot be read ({detail})",
+        "drives.status.timeout": "Not scanned: the drive did not answer in time",
+    }
+)
+MESSAGES["ko"].update(
+    {
+        "gui.block.drive_root_child": "드라이브 최상위에 바로 있음",
+        "space.grade.safe": "안전",
+        "space.grade.check": "확인 필요",
+        "space.grade.danger": "위험",
+        "space.why.safe": "필요할 때 프로그램이 다시 만들거나 다시 받는 데이터라고 규칙이 "
+        "확인했습니다.",
+        "space.why.likely_safe": "다시 설치하거나 다시 받으면 되살릴 수 있는 항목이라고 규칙이 "
+        "확인했습니다. 자동으로 선택하지는 않습니다.",
+        "space.why.review": "규칙이 알아본 항목이지만 아직 필요한 것이 들어 있을 수 있습니다. "
+        "먼저 살펴보세요. 직접 체크해야만 옮깁니다.",
+        "space.why.unmatched": "이 폴더를 설명하는 규칙이 없어 무엇인지 알 수 없습니다. 먼저 "
+        "살펴보세요. 직접 체크해야만 옮깁니다.",
+        "space.why.file": "이런 개별 파일을 설명하는 규칙이 없어 아직 필요한지 알 수 없습니다. "
+        "Storage Advisor는 옮기지 않습니다.",
+        "space.why.advisory": "전용 프로그램이 관리하는 항목입니다. Storage Advisor는 옮기지 "
+        "않습니다.",
+        "space.why.protected": "Storage Advisor의 보호 목록에 있습니다. 절대 옮기지 않습니다.",
+        "space.why.protected_area": "보호된 시스템 폴더 안에 있습니다. Storage Advisor는 그 "
+        "안의 어떤 것도 옮기지 않습니다.",
+        "space.why.structural": "시스템 폴더입니다. Storage Advisor는 절대 옮기지 않습니다.",
+        "space.why.sync": "클라우드 동기화 폴더 안에 있습니다. 지우면 클라우드와 다른 기기에서도 "
+        "지워집니다.",
+        "space.blocked": "지금은 옮길 수 없습니다: {reason}.",
+        "space.how.move": "체크하면 휴지통으로 옮깁니다. 휴지통에서 되살릴 수 있고, 휴지통을 "
+        "비우면 공간이 확보됩니다.",
+        "space.how.yourself": "더 이상 필요 없다면 파일 탐색기에서 직접 지우세요.",
+        "space.how.regenerates": "그 뒤: {note}",
+        "space.how.unknown_rule": "이 항목의 규칙을 더 이상 불러오지 않습니다. 다시 스캔하세요.",
+        "space.group.count": "{title} ({n:,}개)",
+        "space.title.in": "{title} · {where}",
+        "space.what.cat.system": "Windows의 임시 데이터나 캐시입니다.",
+        "space.what.cat.browser": "웹 브라우저가 저장해 둔 웹 페이지, 이미지, 스크립트입니다.",
+        "space.what.cat.app": "데스크톱 앱이 저장해 둔 캐시입니다.",
+        "space.what.cat.dev": "개발 도구가 만든 파일입니다: 의존성, 빌드 결과물, 캐시.",
+        "space.what.cat.ml": "내려받은 AI 모델이나 데이터셋입니다.",
+        "space.what.cat.container": "컨테이너나 가상 머신의 데이터입니다.",
+        "space.what.cat.downloads": "설치 파일처럼 내려받은 파일입니다.",
+        "space.what.cat.korea": "국내 앱의 데이터입니다.",
+        "space.what.cat.game": "게임, 또는 게임과 그래픽 드라이버가 저장해 둔 데이터입니다.",
+        "space.unmatched.description": "규칙으로 설명되지 않는 큰 폴더",
+        "space.unmatched.what": "Storage Advisor에 규칙이 없는 큰 폴더입니다.",
+        "space.file.what": "{where}에 있는 큰 파일 하나입니다.",
+        "space.file.kind.video": "동영상 파일",
+        "space.file.kind.disk_image": "디스크 이미지",
+        "space.file.kind.archive": "압축 파일",
+        "space.file.kind.installer": "설치 파일",
+        "space.file.kind.backup": "백업 파일",
+        "space.file.kind.dump": "메모리 덤프",
+        "space.file.kind.other": "큰 파일",
+        "space.cat.windows.title": "Windows 시스템 폴더",
+        "space.cat.windows.what": "Windows 자체입니다: 시스템 파일, 드라이버, 업데이트, 구성 "
+        "요소 저장소.",
+        "space.cat.windows.how": "오래된 업데이트와 임시 시스템 파일은 디스크 정리(시스템 파일 "
+        "정리)나 설정 > 시스템 > 저장소 > 임시 파일에서 안전하게 지울 수 있습니다.",
+        "space.cat.program_files.title": "설치된 프로그램",
+        "space.cat.program_files.what": "이 PC에 설치된 프로그램입니다.",
+        "space.cat.program_files.how": "쓰지 않는 프로그램은 설정 > 앱 > 설치된 앱에서 "
+        "제거하세요. 프로그램 폴더를 직접 지우면 프로그램과 제거 프로그램이 고장 납니다.",
+        "space.cat.program_data.title": "프로그램 공용 데이터(ProgramData)",
+        "space.cat.program_data.what": "프로그램이 이 PC의 모든 사용자를 위해 보관하는 설정과 "
+        "데이터입니다.",
+        "space.cat.program_data.how": "쓰지 않는 프로그램을 제거하세요. 안의 큰 폴더는 따로 "
+        "보여 줍니다.",
+        "space.cat.package_cache.title": "설치 프로그램 캐시(Package Cache)",
+        "space.cat.package_cache.what": "프로그램이 스스로를 복구하거나 제거할 때 필요한 설치 "
+        "파일 사본입니다.",
+        "space.cat.package_cache.how": "지우면 그 프로그램의 복구나 제거가 실패합니다. 대신 쓰지 "
+        "않는 프로그램을 제거하세요.",
+        "space.cat.paging_file.title": "가상 메모리 파일",
+        "space.cat.paging_file.what": "메모리(RAM)가 부족할 때 Windows가 추가 메모리로 쓰는 "
+        "파일입니다(pagefile.sys, swapfile.sys).",
+        "space.cat.paging_file.how": "Windows에 맡기세요. 크기를 스스로 정합니다. 줄이는 것은 "
+        "고급 설정(시스템 속성 > 고급 > 성능 > 가상 메모리)이며, 메모리가 모자라면 프로그램이 "
+        "강제로 종료될 수 있습니다.",
+        "space.cat.hibernation_file.title": "최대 절전 모드 파일",
+        "space.cat.hibernation_file.what": "PC가 최대 절전 모드일 때 메모리 내용을 담습니다. "
+        "빠른 시작도 이 파일을 씁니다(hiberfil.sys).",
+        "space.cat.hibernation_file.how": "최대 절전 모드를 쓰지 않는다면 관리자가 끌 수 "
+        "있습니다. 이 파일이 사라지고 빠른 시작도 꺼집니다: 관리자 권한 터미널에서 powercfg /h "
+        "off를 실행하세요. Storage Advisor는 이 명령을 대신 실행하지 않습니다.",
+        "space.cat.virtual_disk.title": "가상 디스크",
+        "space.cat.virtual_disk.what": "가상 머신, WSL, Docker가 쓰는 가상 드라이브 전체입니다.",
+        "space.cat.virtual_disk.how": "그 프로그램으로 안의 필요 없는 것을 지운 뒤(Docker: "
+        "docker system prune) 디스크를 압축하거나, 앱에서 가상 머신을 삭제하세요.",
+        "space.cat.mail_data.title": "Outlook 데이터 파일",
+        "space.cat.mail_data.what": "Outlook 메일, 일정, 연락처입니다(.pst, .ost).",
+        "space.cat.mail_data.how": "Outlook에서 관리하세요(보관 또는 계정 제거). 직접 지우지 "
+        "마세요.",
+        "space.cat.credentials.title": "키, 인증서, 비밀번호",
+        "space.cat.credentials.what": "로그인 키, 인증서, 비밀번호 보관함입니다.",
+        "space.cat.credentials.how": "보관하세요. 잃어버리면 계정이나 서비스에 들어갈 수 없게 "
+        "될 수 있습니다.",
+        "space.cat.wallet.title": "지갑 또는 비밀번호 관리자 데이터",
+        "space.cat.wallet.what": "암호화폐 지갑이나 비밀번호 관리자의 데이터입니다.",
+        "space.cat.wallet.how": "보관하세요. 없으면 자산이나 비밀번호를 영영 잃을 수 있습니다.",
+        "space.cat.office_data.title": "인터넷 캐시 안의 Office 파일",
+        "space.cat.office_data.what": "Outlook에서 연 첨부 파일과 Office 복구 파일입니다. 수정한 "
+        "파일의 유일한 사본일 때도 있습니다.",
+        "space.cat.office_data.how": "필요한 것은 먼저 다른 곳에 저장하세요. Outlook과 Office가 "
+        "스스로 정리합니다.",
+        "space.cat.tool.title": "Storage Advisor 또는 도구 파일",
+        "space.cat.tool.what": "Storage Advisor 자신이나, 그것이 실행되는 개발 도구의 파일입니다.",
+        "space.cat.tool.how": "더 이상 필요 없다면 설정 > 앱에서 프로그램을 제거하세요.",
+        "space.cat.system.title": "시스템 영역",
+        "space.cat.system.what": "Windows나 프로그램이 필요로 하는 폴더입니다.",
+        "space.cat.system.how": "디스크 정리나 설정 > 시스템 > 저장소를 쓰고, 쓰지 않는 "
+        "프로그램은 제거하세요.",
+        "space.cat.protected.title": "보호 항목",
+        "space.cat.protected.what": "Storage Advisor가 보호하는 항목입니다.",
+        "space.cat.protected.how": "그대로 두거나, 그 항목을 만든 프로그램으로 정리하세요.",
+        "space.kind.game": "게임",
+        "space.kind.game_cache": "게임·그래픽 캐시",
+        "space.kind.browser_cache": "브라우저 캐시",
+        "space.kind.app_cache": "앱 캐시",
+        "space.kind.dev_build": "개발 빌드 결과물",
+        "space.kind.dev_cache": "개발 도구 캐시",
+        "space.kind.ml_model": "AI 모델",
+        "space.kind.container": "컨테이너·가상 디스크",
+        "space.kind.downloads": "다운로드",
+        "space.kind.windows_cache": "Windows 임시 파일",
+        "space.kind.system_file": "시스템 파일",
+        "space.kind.windows": "Windows",
+        "space.kind.program_files": "설치된 프로그램",
+        "space.kind.program_data": "프로그램 공용 데이터",
+        "space.kind.user_data": "개인 데이터",
+        "space.kind.unknown": "알 수 없음",
+        "space.notice.nested_scan": "{outer} 스캔에도 들어 있어 그쪽에서 한 번만 셉니다",
+        "space.notice.not_listed": "보여 주지 않은 항목 {n:,}개 더 있음",
+        "space.folder.description": "규칙으로 설명되지 않는 폴더",
+        "space.folder.what": "{where}에 있는, Storage Advisor에 규칙이 없는 폴더입니다.",
+        "space.why.folder": "이 폴더를 설명하는 규칙이 없어 무엇인지 알 수 없습니다. "
+        "Storage Advisor는 옮기지 않습니다.",
+        "drives.local_disk": "로컬 디스크",
+        "drives.name": "{label} ({letter}:)",
+        "drives.status.ok": "스캔할 수 있음",
+        "drives.status.unsupported_fs": "스캔하지 않음: 파일 시스템({fs})에 믿을 만한 휴지통이 "
+        "없음",
+        "drives.status.subst": "스캔하지 않음: 다른 드라이브의 폴더에 붙인 별칭(SUBST)임",
+        "drives.status.unavailable": "스캔하지 않음: 드라이브를 읽을 수 없음({detail})",
+        "drives.status.timeout": "스캔하지 않음: 드라이브가 제때 응답하지 않음",
+    }
+)
+
+
 def normalize_lang(value: str | None) -> str | None:
     """``"ko"``, ``"ko-KR"``, ``"ko_KR.UTF-8"`` -> ``"ko"``; ``"en..."`` -> ``"en"``; else None."""
     if not value:

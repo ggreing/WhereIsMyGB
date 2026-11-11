@@ -13,6 +13,12 @@ in DESIGN §6.3):
   enable it.
 * ``native_cleanup`` is an id from ``rules.native.NATIVE_COMMANDS``; the YAML never holds
   command text.
+* ``unit: child_dirs`` also works with ``project_artifact`` (each child folder of the
+  matched folder is an item, e.g. one game in ``steamapps/common``); ``contains_any`` is
+  then looked up inside each child (the item), like it is inside the target otherwise.
+* ``marker_dir`` (ADR-0011) recognises an install by a marker entry directly inside it
+  (``.egstore``, ``.build.info``...). It only serves ``explain_only`` / ``native_command``
+  rules below ``never``: it never makes anything selectable.
 """
 
 from __future__ import annotations
@@ -45,6 +51,7 @@ class Category(enum.StrEnum):
     CONTAINER = "container"
     DOWNLOADS = "downloads"
     KOREA = "korea"
+    GAME = "game"
 
 
 class Target(enum.StrEnum):
@@ -73,6 +80,9 @@ class MatchKind(enum.StrEnum):
     PROJECT_ARTIFACT = "project_artifact"
     FILE_PATTERN = "file_pattern"
     CACHEDIR_TAG = "cachedir_tag"
+    MARKER_DIR = "marker_dir"
+    """A folder that directly holds one of ``contains_any`` (e.g. a game install with
+    ``.egstore``); advisory rules only (``rules.schema``)."""
 
 
 @dataclass(frozen=True, slots=True)

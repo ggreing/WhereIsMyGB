@@ -74,6 +74,14 @@ HOSTILE_DIRS = [
     "cache",
     "System Volume Information",
     "$Recycle.Bin",
+    "steamapps",
+    "common",
+    "shadercache",
+    ".egstore",
+    "__Installer",
+    "XboxGames",
+    "Content",
+    "Riot Games",
 ]
 HOSTILE_FILES = [
     "pyvenv.cfg",
@@ -93,6 +101,8 @@ HOSTILE_FILES = [
     "ID",
     "x.csproj",
     "m.pyc",
+    ".build.info",
+    ".product.db",
 ]
 SAFE_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 _-.$~()한글"
 

@@ -77,6 +77,7 @@ from storage_advisor.trash.volume import BinState, VolumeGate, VolumeProbe
 
 __all__ = [
     "DEFAULT_MAX_SCAN_AGE_S",
+    "BatchState",
     "CleanRefusedError",
     "CleanRequest",
     "CleanRuntime",
@@ -588,6 +589,14 @@ def _write_after(audit: AuditLog, result: ItemResult, seq: int) -> str | None:
     return None
 
 
+@dataclass(slots=True)
+class BatchState:
+    """What :func:`execute` reports besides the results (see its ``state``)."""
+
+    aborted: str | None = None
+    """Why the rest of the batch was refused, or None."""
+
+
 def execute(
     items: Sequence[Item],
     *,
@@ -599,8 +608,13 @@ def execute(
     confirm_changed: Callable[[Item, Verdict], bool] = lambda _i, _v: False,
     allow_sync_root: bool = False,
     on_result: Callable[[ItemResult], None] | None = None,
+    state: BatchState | None = None,
 ) -> list[ItemResult]:
     """Run the per-item protocol for ``items`` (see module docstring).
+
+    ``state``, when given, receives why the batch was stopped (``state.aborted``: a
+    permanent-delete alarm, a shell timeout or an audit write failure; None when the batch
+    ran to its end), also when the last item stopped it.
 
     ``KeyboardInterrupt`` (or any other exception) while the shell call or the outcome
     classification runs is not swallowed: the item is classified from the file system
@@ -708,4 +722,6 @@ def execute(
             emit(result)
     finally:
         recycler_cm.__exit__(None, None, None)
+        if state is not None:
+            state.aborted = aborted
     return results

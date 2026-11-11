@@ -11,8 +11,11 @@ Consistency rules enforced here (beyond plain types):
 * ``risk: never`` requires ``action: explain_only`` and no default selection;
 * ``action: native_command`` requires ``native_cleanup``;
 * ``target: file`` if and only if ``match.kind: file_pattern``; ``path`` rules target ``dir``
-  or ``contents``; ``project_artifact`` / ``cachedir_tag`` rules target ``dir``;
-  ``unit: child_dirs`` only with ``target: dir``;
+  or ``contents``; ``project_artifact`` / ``cachedir_tag`` / ``marker_dir`` rules target
+  ``dir``; ``unit: child_dirs`` only with ``target: dir`` and a ``path`` or
+  ``project_artifact`` match;
+* ``marker_dir`` needs literal ``contains_any`` names and an advisory action
+  (``explain_only`` / ``native_command``) below ``never`` (ADR-0011);
 * a ``${env:...}`` pattern requires ``match.contains_any`` (rule 4: a relocated root must
   show a structural marker);
 * ``references`` or ``verified_on`` must be non-empty;
@@ -41,7 +44,7 @@ from storage_advisor.rules.model import (
 from storage_advisor.rules.native import NATIVE_COMMANDS
 from storage_advisor.rules.templates import PatternError, parse_pattern
 
-__all__ = ["SCHEMA_VERSION", "RuleSchemaError", "validate_document"]
+__all__ = ["SCHEMA_VERSION", "RuleSchemaError", "rule_problem", "validate_document"]
 
 SCHEMA_VERSION = 1
 
@@ -89,6 +92,7 @@ _MATCH_KEYS: dict[MatchKind, frozenset[str]] = {
     ),
     MatchKind.FILE_PATTERN: frozenset({"kind", "in", "names"}),
     MatchKind.CACHEDIR_TAG: frozenset({"kind", "dir_name", "markers_any", "exclude_ancestors"}),
+    MatchKind.MARKER_DIR: frozenset({"kind", "contains_any", "exclude_ancestors"}),
 }
 _CONDITION_KEYS = frozenset({"project_idle_days", "min_size_mb", "min_age_hours"})
 _OVERRIDE_KEYS = frozenset({"rule_id", "risk", "default_selected", "enabled"})
@@ -290,6 +294,17 @@ def _match(value: object, where: str) -> Match:
         double_star=True,
         any_prefix=True,
     )
+    if kind is MatchKind.MARKER_DIR:
+        if "contains_any" not in m:
+            raise RuleSchemaError(where, "a marker_dir match needs 'contains_any'")
+        contains = _markers(m["contains_any"], f"{where}.contains_any")
+        if not contains:
+            raise RuleSchemaError(f"{where}.contains_any", "must not be empty")
+        if any(c.startswith("*.") for c in contains):
+            raise RuleSchemaError(
+                f"{where}.contains_any", "marker_dir markers must be literal names (no '*.ext')"
+            )
+        return Match(kind=kind, contains_any=contains, exclude_ancestors=excl)
     markers = _markers(m.get("markers_any", []), f"{where}.markers_any")
     if kind is MatchKind.CACHEDIR_TAG:
         dir_name = _dir_names(m["dir_name"], f"{where}.dir_name") if "dir_name" in m else ()
@@ -330,7 +345,7 @@ def _conditions(value: object, where: str, kind: MatchKind) -> Conditions:
     )
 
 
-def _rule(value: object, where: str, origin: str) -> Rule:
+def _rule(value: object, where: str, origin: str, warnings: list[str] | None = None) -> Rule:
     m = _mapping(value, where)
     _only_keys(m, _RULE_KEYS, where)
     missing = sorted(_REQUIRED_RULE_KEYS - set(m))
@@ -376,12 +391,33 @@ def _rule(value: object, where: str, origin: str) -> Rule:
         raise RuleSchemaError(where, "action: native_command needs native_cleanup")
     if (target is Target.FILE) != (match.kind is MatchKind.FILE_PATTERN):
         raise RuleSchemaError(where, "target: file goes with (and only with) a file_pattern match")
-    if match.kind in (MatchKind.PROJECT_ARTIFACT, MatchKind.CACHEDIR_TAG) and target is not (
-        Target.DIR
-    ):
+    if match.kind in (
+        MatchKind.PROJECT_ARTIFACT,
+        MatchKind.CACHEDIR_TAG,
+        MatchKind.MARKER_DIR,
+    ) and target is not (Target.DIR):
         raise RuleSchemaError(where, f"a {match.kind.value} match needs target: dir")
     if unit is Unit.CHILD_DIRS and target is not Target.DIR:
         raise RuleSchemaError(where, "unit: child_dirs needs target: dir")
+    if unit is Unit.CHILD_DIRS and match.kind not in (MatchKind.PATH, MatchKind.PROJECT_ARTIFACT):
+        if match.kind is not MatchKind.CACHEDIR_TAG or builtin:
+            raise RuleSchemaError(where, "unit: child_dirs needs a path or project_artifact match")
+        # Backward compatibility: older versions accepted and ignored this combination in
+        # user files. Keep that meaning (the tagged folder is the item) instead of
+        # skipping the whole file, which would also drop its other rules.
+        unit = Unit.SELF
+        if warnings is not None:
+            warnings.append(
+                f"{where}: unit: child_dirs is not supported with cachedir_tag and is "
+                "ignored (the tagged folder is one item, as before)"
+            )
+    if match.kind is MatchKind.MARKER_DIR and (action is FindingAction.TRASH or risk is Risk.NEVER):
+        # Recognising an install by a marker is for explanations only (ADR-0011): such a
+        # rule can never make anything selectable, and a never verdict could not be
+        # checked above the scan root (rules.engine._never_covers_root).
+        raise RuleSchemaError(
+            where, "a marker_dir match needs action explain_only or native_command below never"
+        )
     if not references and not verified_on:
         raise RuleSchemaError(where, "needs references or verified_on")
 
@@ -432,13 +468,33 @@ def _override(value: object, where: str, origin: str) -> Override:
     return Override(rule_id=rule_id, risk=risk, default_selected=ds, enabled=enabled, origin=origin)
 
 
+def rule_problem(rule: Rule) -> str | None:
+    """The cross-field rule a (possibly overridden) rule breaks, or None: the checks of
+    :func:`validate_document` that a user override could undo."""
+    if rule.default_selected and rule.risk is not Risk.SAFE:
+        return "default_selected: true is only allowed with risk: safe"
+    if rule.risk is Risk.NEVER and rule.action is not FindingAction.EXPLAIN_ONLY:
+        return "risk: never requires action: explain_only"
+    if rule.match.kind is MatchKind.MARKER_DIR and (
+        rule.action is FindingAction.TRASH or rule.risk is Risk.NEVER
+    ):
+        return "a marker_dir match needs action explain_only or native_command below never"
+    return None
+
+
 def validate_document(
-    doc: object, *, origin: str = "builtin", where: str = "document"
+    doc: object,
+    *,
+    origin: str = "builtin",
+    where: str = "document",
+    warnings: list[str] | None = None,
 ) -> tuple[list[Rule], list[Override]]:
     """Validate one parsed YAML document and return its rules and overrides.
 
     ``origin`` is ``"builtin"`` for the shipped catalog (stricter: bilingual texts, no
     overrides) or ``"user:<file>"``. Rule ids must be unique within the document.
+    ``warnings`` collects the user-file combinations that are accepted with their old
+    meaning instead of failing the file (``cachedir_tag`` + ``unit: child_dirs``).
 
     Raises:
         RuleSchemaError: on the first problem found.
@@ -449,7 +505,7 @@ def validate_document(
     if m.get("schema_version") != SCHEMA_VERSION:
         raise RuleSchemaError(f"{where}.schema_version", f"must be {SCHEMA_VERSION}")
     rules_raw: Sequence[object] = _list(m.get("rules", []), f"{where}.rules", max_items=500)
-    rules = [_rule(r, f"{where}.rules[{i}]", origin) for i, r in enumerate(rules_raw)]
+    rules = [_rule(r, f"{where}.rules[{i}]", origin, warnings) for i, r in enumerate(rules_raw)]
     ids = [r.id for r in rules]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:

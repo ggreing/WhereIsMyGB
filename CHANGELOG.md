@@ -25,6 +25,49 @@ App Control in enforced mode blocks them; see the README FAQ.
 
 ### Added
 
+- Whole-drive scans and the space view engine (ADR-0011; the new window screens follow
+  separately, the current window is unchanged): a list of the fixed local drives
+  (NTFS/ReFS; other file systems, SUBST aliases and unreadable drives are shown with the
+  reason they are not scanned; a drive that does not answer within 5 seconds is reported
+  instead of freezing the list), drive-root scans through the usual checks (Storage
+  Advisor's own folder, OneDrive folders and other users' profiles are skipped; folders
+  that cannot be read count as errors and the scan still completes), and a "where did my
+  space go" view: the biggest folders and files of one or more drives, largest first,
+  each with a plain-language explanation and one of three grades, Safe, Needs a look or
+  Don't touch. The grade only labels the rule verdict: what can be moved and what is
+  checked for you are exactly the `stadv clean` plan. Each item also says what kind of
+  thing it is ("Needs a look · Game (Steam)", "Don't touch · Windows", unknown for
+  what no rule explains). Games installed by a launcher are always shown as Needs a look,
+  also inside Program Files, and are never moved or checked for you. The view lists
+  everything of 100 MiB or more: rule items, protected and system areas, folders and
+  files no rule explains (at most 500 of each per drive; the rest is counted and
+  reported, never silently dropped). Nested items are counted once in every total, also
+  when a folder scan lies inside a drive scan. A drill-down shows the biggest folders and
+  files inside a folder without walking the whole folder. Checked items from several
+  drives move in one go, each through the same checks as `stadv clean --select ...
+  --execute`; when a batch is stopped (permanent-delete alarm, time-out, the history file
+  cannot be written) nothing else moves, and the results so far are kept if the run is
+  interrupted.
+- Explanations for big things that are never moved: the Windows folder, installed
+  programs, ProgramData, the installer cache, the virtual-memory and hibernation files
+  (text-only guidance: Disk Cleanup, Settings > Storage, `powercfg /h off` in an
+  administrator terminal; Storage Advisor never runs a command), virtual disks, Outlook
+  data, keys and wallets.
+- Rule catalog `games.yaml`: games installed by Steam (every library), Epic Games,
+  Battle.net, Riot Games, the EA app, Ubisoft Connect, GOG and the Xbox app are shown one
+  by one with how to uninstall them in their launcher (never moved). Steam shader cache
+  and unfinished downloads and the NVIDIA/AMD shader caches are included but disabled
+  until verified on a real machine. Rule format: `unit: child_dirs` now works with
+  `project_artifact` matches (a `never` rule still protects the whole folder; with
+  `cachedir_tag` it is refused in the built-in catalog and, as before, ignored with a
+  notice in your own rule files, so no rule of such a file is lost), and a new
+  `marker_dir` match recognises an install by a marker such as `.egstore` (explain-only
+  rules only). Overrides in your rule files are checked like rules: tightening to
+  `never` makes a rule explain-only, and an override that would break a rule is refused.
+  When a folder of such a rule is moved, its project's last use is re-checked on the
+  same project folder the scan looked at. Folders directly at the top of a drive
+  (`D:\Games`) are never offered for moving: the Recycle Bin executor always refused
+  them, and the plan now says so up front (`drive_root_child`).
 - Windows installer (ADR-0010): `StorageAdvisor-0.0.1-setup-x64.exe` (Inno Setup 6)
   installs Storage Advisor for the current user into
   `%LOCALAPPDATA%\Programs\Storage Advisor` without administrator rights, adds a Start

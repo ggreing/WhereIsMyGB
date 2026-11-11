@@ -10,4 +10,8 @@ very same plan, gates and executor.
   text-only commands) with its system probes passed in.
 * :mod:`.findings`: risk labels, handles, native-command steps and per-risk totals.
 * :mod:`.history`: Storage Sense wording shared by ``history``, ``doctor`` and the GUI.
+* :mod:`.drives`: the drive picker of the whole-drive flow (ADR-0011).
+* :mod:`.space`: the space view over one or more scans (biggest items, grades, totals
+  without double counting, drill-down); :mod:`.explain`: its texts and the three display
+  grades. ``clean.CleanSession.run_confirmed`` moves a selection spanning several scans.
 """

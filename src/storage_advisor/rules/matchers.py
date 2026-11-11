@@ -15,10 +15,18 @@ Kinds:
   ``confidence_boost_if`` missing -> risk raised to ``review``; ``outermost_only`` skips
   folders that have an ancestor with the same name; ``exclude_ancestors`` globs are
   tested against every proper ancestor (and ``**/a/b`` matches any ancestor ending so).
+  With ``unit: child_dirs`` each child folder of the artifact is an item (one game in
+  ``steamapps/common``); ``contains_any`` and the conditions are then checked per child.
+  A ``never`` verdict keeps the matched folder itself as the target (everything in it
+  stays covered, also files directly in it).
 * ``file_pattern``: files directly in the ``in`` folders whose name matches ``names``.
 * ``cachedir_tag``: folders holding a ``CACHEDIR.TAG`` with the exact 43-byte signature
   (``TreeView.cachedir_tags``); with ``dir_name`` (and ``markers_any``) the rule is
   specific, otherwise generic (see ``rules.engine`` for how generic matches yield).
+* ``marker_dir``: every folder below the scan root that directly holds one of the
+  literal ``contains_any`` names (a file the scan loaded or a child folder), e.g. a game
+  install holding ``.egstore``; ``exclude_ancestors`` and the conditions apply. Advisory
+  rules only (ADR-0011).
 
 Conditions: ``min_size_mb`` (allocated size), ``min_age_hours`` (newest mtime in the
 subtree, or the file's mtime; unknown mtime never satisfies it) and ``project_idle_days``
@@ -435,11 +443,13 @@ def _project_of(tree: TreeView, node: DirNode, dir_name: tuple[str, ...]) -> Dir
     return cur
 
 
-def _artifact_hit(
-    tree: TreeView, cr: CompiledRule, node: DirNode, now_ns: int, *, need_tag: bool
-) -> Hit | None:
+def _artifact_base(
+    tree: TreeView, cr: CompiledRule, node: DirNode, *, need_tag: bool
+) -> tuple[bool, DirNode | None]:
+    """``(matched, project folder)`` for an artifact candidate ``node``: name, tag,
+    project markers, ``outermost_only`` and ``exclude_ancestors`` (not the target checks)."""
     if not _not_root(tree, node):
-        return None
+        return False, None
     project: DirNode | None = None
     if cr.dir_names:
         for dn in cr.dir_names:
@@ -447,19 +457,22 @@ def _artifact_hit(
             if project is not None:
                 break
         else:
-            return None  # no name matched, or the artifact has no project folder in the tree
+            return False, None  # no name matched, or the artifact has no project folder
     if need_tag and node.id not in tree.cachedir_tags:
-        return None
+        return False, None
     if not cr.markers.empty and (project is None or not cr.markers.present(tree, project.id)):
-        return None
-    if not cr.contains.empty and not cr.contains.present(tree, node.id):
-        return None
+        return False, None
     if cr.rule.match.outermost_only:
         last = {dn[-1] for dn in cr.dir_names}
         if any(a.name in last for a in tree.ancestors(node)):
-            return None
+            return False, None
     if _excluded(tree, node, cr.excludes):
-        return None
+        return False, None
+    return True, project
+
+
+def _branch(tree: TreeView, node: DirNode, project: DirNode | None) -> DirNode:
+    """The child of ``project`` that holds ``node`` (``node`` itself without a project)."""
     branch = node
     if project is not None:
         while branch.parent_id is not None and branch.parent_id != project.id:
@@ -467,12 +480,47 @@ def _artifact_hit(
             if parent is None:
                 break
             branch = parent
-    if not _dir_conditions(cr, tree, node, now_ns, project, branch.id):
-        return None
+    return branch
+
+
+def _artifact_hits(
+    tree: TreeView, cr: CompiledRule, node: DirNode, now_ns: int, *, need_tag: bool
+) -> list[Hit]:
+    """Hits for an artifact candidate: the folder itself, or each of its child folders
+    with ``unit: child_dirs`` (``contains_any`` and the conditions apply to each item)."""
+    matched, project = _artifact_base(tree, cr, node, need_tag=need_tag)
+    if not matched:
+        return []
     risk = cr.risk
     if not cr.boost.empty and (project is None or not cr.boost.present(tree, project.id)):
         risk = Risk.strictest([risk, Risk.REVIEW])
-    return Hit("dir", node.id, cr, risk)
+    # unit: child_dirs splits the folder into one item per child, except for a never
+    # verdict: then the folder itself stays the target, so everything in it is covered
+    # (also files directly in it), as before child_dirs was honoured here.
+    children = cr.rule.unit is Unit.CHILD_DIRS and cr.risk is not Risk.NEVER
+    targets = tree.children(node.id) if children else [node]
+    hits: list[Hit] = []
+    for target in targets:
+        if not cr.contains.empty and not cr.contains.present(tree, target.id):
+            continue
+        branch = _branch(tree, target, project)
+        if not _dir_conditions(cr, tree, target, now_ns, project, branch.id):
+            continue
+        hits.append(Hit("dir", target.id, cr, risk))
+    return hits
+
+
+def _match_marker_dirs(tree: TreeView, cr: CompiledRule, now_ns: int) -> list[Hit]:
+    """``marker_dir``: every folder (not the scan root) holding a ``contains_any`` entry."""
+    hits: list[Hit] = []
+    for node in tree.ordered():
+        if not _not_root(tree, node) or not cr.contains.present(tree, node.id):
+            continue
+        if _excluded(tree, node, cr.excludes):
+            continue
+        if _dir_conditions(cr, tree, node, now_ns):
+            hits.append(Hit("dir", node.id, cr, cr.risk))
+    return hits
 
 
 def match_rule(
@@ -484,21 +532,19 @@ def match_rule(
         return _match_path(tree, cr, now_ns)
     if kind is MatchKind.FILE_PATTERN:
         return _match_files(tree, cr, now_ns), []
+    if kind is MatchKind.MARKER_DIR:
+        return _match_marker_dirs(tree, cr, now_ns), []
     hits: list[Hit] = []
     if kind is MatchKind.CACHEDIR_TAG:
         for did in sorted(tree.cachedir_tags):
             node = tree.dirs.get(did)
             if node is not None:
-                hit = _artifact_hit(tree, cr, node, now_ns, need_tag=True)
-                if hit is not None:
-                    hits.append(hit)
+                hits.extend(_artifact_hits(tree, cr, node, now_ns, need_tag=True))
         return hits, []
     last = {dn[-1] for dn in cr.dir_names}
     for node in tree.ordered():
         if node.name in last:
-            hit = _artifact_hit(tree, cr, node, now_ns, need_tag=False)
-            if hit is not None:
-                hits.append(hit)
+            hits.extend(_artifact_hits(tree, cr, node, now_ns, need_tag=False))
     return hits, []
 
 
