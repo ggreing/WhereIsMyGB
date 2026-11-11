@@ -653,6 +653,36 @@ def test_theme_tokens_and_stylesheet() -> None:
     assert theme.points(14) == 10.5
 
 
+def test_status_text_meets_wcag_aa_on_every_surface() -> None:
+    """Grade and status text is drawn straight on the surface (no chip background): every
+    text token reaches 4.5:1 on each surface it can sit on, in both themes."""
+    for t in (theme.LIGHT, theme.DARK):
+        surfaces = [t.panel, t.panel2, t.accent_soft, t.bg]
+        for name in ("safe_text", "check_text", "risk_text", "info_text", "ink", "ink2", "ink3"):
+            for surface in surfaces:
+                assert theme.contrast(getattr(t, name), surface) >= 4.5, (t.name, name, surface)
+        for grade in ("safe", "check", "danger"):
+            text, tint = theme.grade_colors(t, grade)
+            assert theme.contrast(text, tint) >= 4.5, (t.name, grade)  # grade summaries
+        assert {theme.tone_color(t, k) for k in ("ok", "warn", "bad", "info")} == {
+            t.safe_text,
+            t.check_text,
+            t.risk_text,
+            t.info_text,
+        }
+    assert round(theme.contrast("#000000", "#FFFFFF"), 1) == 21.0
+
+
+def test_no_capsule_shapes_in_the_style_sheet() -> None:
+    import re
+
+    for t in (theme.LIGHT, theme.DARK):
+        css = theme.stylesheet(t)
+        assert 'kind="chip"' not in css and 'kind="tab"' in css
+        radii = [int(r) for r in re.findall(r"border-radius: (\d+)px", css)]
+        assert max(radii) <= 12  # cards; buttons 8, bars 2, focus 4
+
+
 def test_icon_paths_parse() -> None:
     for name, shapes in icons.ICONS.items():
         for shape in shapes:

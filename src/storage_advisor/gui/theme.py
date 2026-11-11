@@ -24,7 +24,10 @@ __all__ = [
     "THEMES",
     "TYPE",
     "Theme",
+    "TONE_TEXT",
+    "contrast",
     "grade_colors",
+    "tone_color",
     "points",
     "scheme_name",
     "stylesheet",
@@ -87,6 +90,12 @@ class Theme:
     check_bg: str
     risk: str
     risk_bg: str
+    safe_text: str
+    """Grade and status text (and icons) drawn straight on a surface: at least 4.5:1
+    against ``panel``, ``panel2``, ``accent_soft``, ``bg`` and the grade's own ``*_bg``."""
+    check_text: str
+    risk_text: str
+    info_text: str
     bar: str
     """Empty track of bars."""
     barfill: str
@@ -125,6 +134,10 @@ LIGHT = Theme(
     check_bg="#FCEFD9",
     risk="#B3261E",
     risk_bg="#FBE6E3",
+    safe_text="#0B6B3A",
+    check_text="#8A4D00",
+    risk_text="#B3261E",
+    info_text="#0B5CD5",
     bar="#E3E7EC",
     barfill="#C7D3E6",
     box="#8F98A6",
@@ -152,6 +165,10 @@ DARK = Theme(
     check_bg="#3A2B13",
     risk="#FF8E85",
     risk_bg="#3E1F1C",
+    safe_text="#62D394",
+    check_text="#F2B866",
+    risk_text="#FF8E85",
+    info_text="#6AA5FF",
     bar="#2B3139",
     barfill="#36506F",
     box="#7D8796",
@@ -172,12 +189,34 @@ def scheme_name(dark: bool | None, override: str | None = None) -> str:
 
 
 def grade_colors(theme: Theme, grade: str) -> tuple[str, str]:
-    """``(text, background)`` of a grade (``safe``, ``check``, ``danger``)."""
+    """``(text, background)`` of a grade (``safe``, ``check``, ``danger``): the text token
+    (AA on every surface) and the tint of the grade summaries."""
     if grade == "safe":
-        return theme.safe, theme.safe_bg
+        return theme.safe_text, theme.safe_bg
     if grade == "check":
-        return theme.check, theme.check_bg
-    return theme.risk, theme.risk_bg
+        return theme.check_text, theme.check_bg
+    return theme.risk_text, theme.risk_bg
+
+
+#: Status tones (move outcomes, diagnostics, history) -> text token.
+TONE_TEXT = {"ok": "safe_text", "warn": "check_text", "bad": "risk_text", "info": "info_text"}
+
+
+def tone_color(theme: Theme, tone: str) -> str:
+    return str(getattr(theme, TONE_TEXT.get(tone, "info_text")))
+
+
+def _luminance(color: str) -> float:
+    value = color.lstrip("#")
+    channels = [int(value[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(a: str, b: str) -> float:
+    """WCAG 2.x contrast ratio of two ``#RRGGBB`` colours (1 to 21)."""
+    hi, lo = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
 
 
 def points(px: float) -> float:
@@ -288,14 +327,17 @@ QPushButton[kind="link"] {{
 QPushButton[kind="link"]:hover {{ color: {t.accent_hover}; text-decoration: underline; }}
 QPushButton[kind="link"]:focus {{ border: 1px solid {t.accent}; padding: 3px 5px; }}
 QPushButton[kind="link"]:disabled {{ color: {t.ink3}; background: transparent; }}
-QPushButton[kind="chip"] {{
-    color: {t.ink2}; background: {t.panel}; border: 1px solid {t.line};
-    border-radius: 14px; padding: 0px 14px; font-size: {_pt(13)};
+QFrame#tabbar {{ background: transparent; border: none; border-bottom: 1px solid {t.line}; }}
+QPushButton[kind="tab"] {{
+    color: {t.ink2}; background: transparent; border: none; border-radius: 0px;
+    border-bottom: 3px solid transparent; padding: 6px 2px 5px 2px; font-size: {_pt(14)};
+    font-weight: 600;
 }}
-QPushButton[kind="chip"]:checked {{
-    color: {t.panel}; background: {t.ink}; border-color: {t.ink};
+QPushButton[kind="tab"]:hover {{ color: {t.ink}; background: transparent; }}
+QPushButton[kind="tab"]:checked {{
+    color: {t.info_text}; border-bottom: 3px solid {t.accent};
 }}
-QPushButton[kind="chip"]:focus {{ border: 2px solid {t.accent}; padding: 0px 13px; }}
+QPushButton[kind="tab"]:focus {{ background: {t.accent_soft}; border-radius: 4px; }}
 QPushButton[kind="small"] {{ padding: 5px 12px; font-size: {_pt(13)}; }}
 QPushButton[kind="small"]:focus {{ padding: 4px 11px; }}
 QCheckBox {{ spacing: 8px; background: transparent; }}
@@ -306,10 +348,10 @@ QCheckBox::indicator {{
 QCheckBox::indicator:checked {{ background: {t.accent}; border-color: {t.accent}; }}
 QCheckBox:focus {{ color: {t.accent}; }}
 QProgressBar {{
-    background: {t.bar}; border: none; border-radius: 4px; max-height: 8px; min-height: 8px;
+    background: {t.bar}; border: none; border-radius: 2px; max-height: 8px; min-height: 8px;
     text-align: center; color: transparent;
 }}
-QProgressBar::chunk {{ background: {t.accent}; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {t.accent}; border-radius: 2px; }}
 QListView, QTableWidget, QTreeWidget {{
     background: {t.panel}; border: none; outline: none;
     selection-background-color: {t.accent_soft}; selection-color: {t.ink};
@@ -323,16 +365,16 @@ QHeaderView::section {{
     padding: 10px; font-size: {_px("small")}; font-weight: 600;
 }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: {t.line}; border-radius: 4px; min-height: 32px; }}
+QScrollBar::handle:vertical {{ background: {t.line}; border-radius: 2px; min-height: 32px; }}
 QScrollBar::handle:vertical:hover {{ background: {t.box}; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: {t.line}; border-radius: 4px; min-width: 32px; }}
+QScrollBar::handle:horizontal {{ background: {t.line}; border-radius: 2px; min-width: 32px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QMenu {{
     background: {t.panel}; border: 1px solid {t.line}; border-radius: 8px; padding: 6px;
 }}
-QMenu::item {{ padding: 8px 16px; border-radius: 6px; color: {t.ink}; }}
+QMenu::item {{ padding: 8px 16px; border-radius: 4px; color: {t.ink}; }}
 QMenu::item:selected {{ background: {t.accent_soft}; color: {t.ink}; }}
 QMenu::separator {{ height: 1px; background: {t.line}; margin: 4px 8px; }}
 QMessageBox QLabel {{ color: {t.ink}; }}

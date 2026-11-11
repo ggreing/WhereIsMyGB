@@ -108,7 +108,7 @@ App Control in enforced mode blocks them; see the README FAQ.
     folder and two steps (read the file list, grade with the rules); one Cancel button.
     If a drive fails, its card says why and the other drives' results can still be
     opened.
-  - Results: "Found 23 items that use a lot of space", drive filters with their free
+  - Results: "Found 23 items that use a lot of space", drive filter tabs with their free
     space, three grade summaries (Safe, Needs a look, Don't touch: size, count and what
     the grade means; always text and an icon, never colour alone) that also filter the
     list, and the items largest first, each with its kind ("Needs a look · Game
@@ -143,6 +143,8 @@ App Control in enforced mode blocks them; see the README FAQ.
     the uninstaller do not run during a move either (see the installer above). When
     Storage Advisor runs as administrator, is not on Windows or the results are older
     than 24 hours, the window says so and the move button is disabled.
+  - Grades and statuses are shown as an icon with coloured text (contrast checked against
+    WCAG AA in both themes), with no pill-shaped badges.
   - Cleanup history (the time column is no longer cut off) and Diagnostics & about (the
     section titles and status labels are shown in full, checks have plain names such as
     "Long path support"). Screen readers hear whether a drive or an item is checked;

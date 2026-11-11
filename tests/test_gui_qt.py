@@ -31,6 +31,7 @@ from PySide6.QtCore import (  # noqa: E402
     QByteArray,
     QCoreApplication,
     QPoint,
+    QRectF,
     Qt,
 )
 from PySide6.QtGui import QFontMetrics, QGuiApplication  # noqa: E402
@@ -685,8 +686,8 @@ def test_diagnostics_titles_and_status_are_visible(win: MainWindow) -> None:
     assert [t.text() for t in win.about.section_titles] == ["System", "Recycle Bin"]
     assert win.about.summary.text() == "1 OK · 1 to look at · 0 problems · 1 for information"
     for chip in win.about.status_chips:
-        fm = QFontMetrics(wd.font(12, 700))
-        assert chip.width() >= fm.horizontalAdvance(chip.text) + 26
+        fm = QFontMetrics(wd.font(12.5, 700))
+        assert chip.width() >= fm.horizontalAdvance(chip.text) + 20  # icon + full text
     assert [c.text for c in win.about.status_chips] == ["OK", "Look", "Info"]
 
 
@@ -1640,3 +1641,54 @@ def test_diagnostics_use_plain_titles(win: MainWindow) -> None:
     win.run_diagnostics()
     names = labels(win.about)
     assert "Running as administrator" in names and "Elevation" not in names
+
+
+def test_drive_filter_is_underline_tabs(qapp: QApplication) -> None:
+    w = results_window(FakeBackend())
+    tabs = w.results.chip_buttons
+    assert all(b.property("kind") == "tab" and b.isCheckable() for b in tabs.values())
+    assert all(b.focusPolicy() == Qt.FocusPolicy.TabFocus for b in tabs.values())
+    assert tabs[""].isChecked() and not tabs["C:"].isChecked()  # the selected state
+    tabs["C:"].click()
+    assert tabs["C:"].isChecked() and not tabs[""].isChecked()
+    assert w.results.tabbar.isVisibleTo(w.results)
+    w.close()
+    single = make_window(FakeBackend(data=space_data(single=True)))
+    single.show_results(single.backend.data)  # type: ignore[attr-defined]
+    assert not single.results.tabbar.isVisibleTo(single.results)
+    single.close()
+
+
+def test_status_marks_have_no_background(qapp: QApplication) -> None:
+    from PySide6.QtGui import QImage, QPainter
+
+    image = QImage(200, 24, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.transparent)
+    p = QPainter(image)
+    wd.draw_chip(p, QRectF(0, 0, 200, 24), "Safe · Browser cache", "safe", icon="safe")
+    p.end()
+    assert image.pixelColor(199, 1).alpha() == 0  # nothing painted behind the text
+    assert image.pixelColor(199, 22).alpha() == 0
+    assert wd.chip_width("x") < wd.chip_width("xxxx")
+    assert wd.BAR_RADIUS * 2 < 8  # bars are never capsules
+
+
+def test_detail_pane_starts_at_the_top_for_a_new_item(qapp: QApplication) -> None:
+    w = results_window(FakeBackend())
+    w.resize(1280, 640)
+    w.show()
+    QCoreApplication.processEvents()
+    page = w.results
+    bar = page.detail_scroll.verticalScrollBar()
+    game = next(r.key for r in page.list_model.rows if r.title == "Cyberpunk 2077")
+    page.select_key(game)
+    QCoreApplication.processEvents()
+    assert bar.maximum() > 0
+    bar.setValue(bar.maximum())  # the user scrolled down this item's explanation
+    page.select_key(next(r.key for r in page.list_model.rows if r.title == "Chrome cache"))
+    pump(lambda: False, timeout=0.3)  # let the new content lay out
+    assert bar.value() == 0
+    page.bins[0].click()  # a filter change that keeps or changes the current row
+    pump(lambda: False, timeout=0.3)
+    assert bar.value() == 0
+    w.close()

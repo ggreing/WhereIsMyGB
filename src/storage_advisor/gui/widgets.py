@@ -96,6 +96,8 @@ __all__ = [
 ]
 
 _THEME: list[th.Theme] = [th.LIGHT]
+#: Corner radius of bars and step markers: square-ish, never a capsule or a circle.
+BAR_RADIUS = 2.0
 #: Focus reasons that show a focus ring (keyboard navigation, not mouse clicks).
 KEYBOARD_REASONS = (
     Qt.FocusReason.TabFocusReason,
@@ -295,19 +297,18 @@ def draw_checkbox(p: QPainter, rect: QRectF, state: str, t: th.Theme) -> None:
         _rounded(p, rect, 5, t.panel, t.box, 1.5)
 
 
-def draw_chip(p: QPainter, rect: QRectF, text: str, grade: str, *, icon: str | None = None) -> None:
-    t = current()
-    fg, bg = th.grade_colors(t, grade)
-    _rounded(p, rect, rect.height() / 2, bg)
-    x = rect.left() + 9
+def draw_status(p: QPainter, rect: QRectF, text: str, color: str, icon: str | None) -> None:
+    """A status as icon + coloured text, no background or outline (the text always names
+    the status: colour is never the only cue)."""
+    x = rect.left()
     if icon:
-        draw_icon(p, icon, QRectF(x, rect.center().y() - 6.5, 13, 13), fg, 2.6)
-        x += 17
+        draw_icon(p, icon, QRectF(x, rect.center().y() - 7, 14, 14), color, 2.4)
+        x += 20
     p.save()
-    p.setFont(font(12, 700))
-    p.setPen(qcolor(fg))
+    p.setFont(font(12.5, 700))
+    p.setPen(qcolor(color))
     fm = QFontMetrics(p.font())
-    avail = int(rect.right() - 9 - x)
+    avail = int(rect.right() - x)
     p.drawText(
         QRectF(x, rect.top(), avail + 1, rect.height()),
         int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
@@ -316,8 +317,13 @@ def draw_chip(p: QPainter, rect: QRectF, text: str, grade: str, *, icon: str | N
     p.restore()
 
 
+def draw_chip(p: QPainter, rect: QRectF, text: str, grade: str, *, icon: str | None = None) -> None:
+    """``[icon] 확인 필요 · 게임 (Steam)`` in the grade's text colour."""
+    draw_status(p, rect, text, th.grade_colors(current(), grade)[0], icon)
+
+
 def chip_width(text: str, *, icon: bool = True) -> int:
-    return QFontMetrics(font(12, 700)).horizontalAdvance(text) + 18 + (17 if icon else 0) + 2
+    return QFontMetrics(font(12.5, 700)).horizontalAdvance(text) + (20 if icon else 0) + 2
 
 
 def grade_icon_name(grade: str) -> str:
@@ -369,8 +375,8 @@ class IconTile(QWidget):
 
 
 class GradeChip(QWidget):
-    """``[icon] 확인 필요 · 게임 (Steam)`` in the grade's colours (text plus icon: a grade
-    is never shown by colour alone)."""
+    """``[icon] 확인 필요 · 게임 (Steam)`` in the grade's text colour, no background (text
+    plus icon: a grade is never shown by colour alone)."""
 
     def __init__(self, text: str = "", grade: str = "check", parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -384,10 +390,10 @@ class GradeChip(QWidget):
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(chip_width(self.text), 24)
+        return QSize(chip_width(self.text), 22)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(min(chip_width(self.text), 90), 24)
+        return QSize(min(chip_width(self.text), 90), 22)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         p = QPainter(self)
@@ -412,12 +418,12 @@ class UsageBar(QWidget):
 
 def draw_usage(p: QPainter, r: QRectF, ratio: float | None, low: bool) -> None:
     t = current()
-    _rounded(p, r, r.height() / 2, t.bar)
+    _rounded(p, r, BAR_RADIUS, t.bar)
     if ratio:
         w = max(r.height(), r.width() * min(1.0, ratio))
         p.save()
         clip = QPainterPath()
-        clip.addRoundedRect(r, r.height() / 2, r.height() / 2)
+        clip.addRoundedRect(r, BAR_RADIUS, BAR_RADIUS)
         p.setClipPath(clip)
         p.fillRect(
             QRectF(r.left(), r.top(), w, r.height()), qcolor(t.usage_low if low else t.accent)
@@ -454,9 +460,9 @@ class RunBar(QWidget):
         t = current()
         p = QPainter(self)
         r = QRectF(self.rect())
-        _rounded(p, r, 4, t.bar)
+        _rounded(p, r, BAR_RADIUS, t.bar)
         clip = QPainterPath()
-        clip.addRoundedRect(r, 4, 4)
+        clip.addRoundedRect(r, BAR_RADIUS, BAR_RADIUS)
         p.setClipPath(clip)
         if self.state == "running":
             p.fillRect(r, qcolor(t.accent))
@@ -506,14 +512,14 @@ class Steps(QWidget):
         for n, (label, state) in enumerate(zip(self.labels, self.states, strict=False), 1):
             dot = QRectF(x, 2, 18, 18)
             if state == "done":
-                _rounded(p, dot, 9, t.safe)
-                draw_icon(p, "tick", dot.adjusted(4, 4, -4, -4), "#FFFFFF", 3.4)
+                _rounded(p, dot, 4, t.safe)
+                draw_icon(p, "tick", dot.adjusted(4, 4, -4, -4), t.panel, 3.4)
             else:
                 if state == "cur":
-                    _rounded(p, dot, 9, t.accent)
+                    _rounded(p, dot, 4, t.accent)
                     color = t.accent_ink
                 else:
-                    _rounded(p, dot, 9, t.panel, t.box, 1.5)
+                    _rounded(p, dot, 4, t.panel, t.box, 1.5)
                     color = t.ink3
                 p.setFont(font(11, 700))
                 p.setPen(qcolor(color))
@@ -862,11 +868,11 @@ class SkeletonCard(QWidget):
         _rounded(p, r, 12, t.panel, t.line, 1.5)
         x0, y = r.left() + 20, r.top() + 20
         _rounded(p, QRectF(x0, y, 40, 40), 10, t.panel2)
-        _rounded(p, QRectF(x0 + 52, y + 4, 140, 14), 7, t.bar)
-        _rounded(p, QRectF(x0 + 52, y + 26, 90, 10), 5, t.panel2)
-        _rounded(p, QRectF(x0, y + 60, 110, 22), 8, t.bar)
-        _rounded(p, QRectF(x0, y + 100, r.width() - 40, 10), 5, t.bar)
-        _rounded(p, QRectF(x0, y + 122, 160, 10), 5, t.panel2)
+        _rounded(p, QRectF(x0 + 52, y + 4, 140, 14), 3, t.bar)
+        _rounded(p, QRectF(x0 + 52, y + 26, 90, 10), 2, t.panel2)
+        _rounded(p, QRectF(x0, y + 60, 110, 22), 4, t.bar)
+        _rounded(p, QRectF(x0, y + 100, r.width() - 40, 10), BAR_RADIUS, t.bar)
+        _rounded(p, QRectF(x0, y + 122, 160, 10), 2, t.panel2)
         p.end()
 
 
@@ -1177,34 +1183,16 @@ class RowList(QListView):
         super().keyPressEvent(event)
 
 
-_TONES = {
-    "ok": ("safe", "safe_bg"),
-    "warn": ("check", "check_bg"),
-    "bad": ("risk", "risk_bg"),
-    "info": ("accent", "accent_soft"),
-}
-
-
-def tone_colors(tone: str) -> tuple[str, str]:
-    t = current()
-    fg, bg = _TONES.get(tone, _TONES["info"])
-    return getattr(t, fg), getattr(t, bg)
+_TONE_ICONS = {"ok": "safe", "warn": "check", "bad": "danger"}
 
 
 def draw_tone_chip(p: QPainter, rect: QRectF, text: str, tone: str) -> None:
-    fg, bg = tone_colors(tone)
-    _rounded(p, rect, rect.height() / 2, bg)
-    icon = {"ok": "safe", "warn": "check", "bad": "danger"}.get(tone, "info")
-    draw_icon(p, icon, QRectF(rect.left() + 8, rect.center().y() - 6.5, 13, 13), fg, 2.6)
-    p.save()
-    p.setFont(font(12, 700))
-    p.setPen(qcolor(fg))
-    p.drawText(rect.adjusted(26, 0, -8, 0), int(Qt.AlignmentFlag.AlignVCenter), text)
-    p.restore()
+    """A status (moved, not moved, OK, warning...) as icon + coloured text."""
+    draw_status(p, rect, text, th.tone_color(current(), tone), _TONE_ICONS.get(tone, "info"))
 
 
 def tone_chip_width(text: str) -> int:
-    return QFontMetrics(font(12, 700)).horizontalAdvance(text) + 36
+    return chip_width(text)
 
 
 OUTCOME_ROLE = Qt.ItemDataRole.UserRole + 2

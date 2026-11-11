@@ -683,6 +683,7 @@ class DetailPane(QWidget):
         self.details_frame: QFrame | None = None
         self.inside_anchor: QFrame | None = None
         self.scroll_pending = False
+        self.top_pending = False
 
     def show_view(self, view: DetailView | None) -> None:
         self.view = view
@@ -690,6 +691,7 @@ class DetailPane(QWidget):
         self.inside_box = _vbox(spacing=6)
         self.inside_anchor = None
         self.scroll_pending = False
+        self.to_top()
         self.member_boxes = {}
         self.open_button = self.inside_button = None
         self.copied = None
@@ -813,7 +815,27 @@ class DetailPane(QWidget):
             row.addWidget(plain(e.size, "strong", wrap=False))
             self.inside_box.addLayout(row)
         self.scroll_pending = True
+        self.top_pending = False
         QTimer.singleShot(0, self.scroll_to_inside)
+
+    def to_top(self) -> None:
+        """A new item starts at its title: back to the top now and while the new content
+        is laid out (the old scroll position must not carry over)."""
+        scroll = getattr(self.page, "detail_scroll", None)
+        if scroll is None:
+            return
+        scroll.verticalScrollBar().setValue(0)
+        self.top_pending = True
+        QTimer.singleShot(200, self._settled)
+
+    def _settled(self) -> None:
+        self.top_pending = False
+
+    def range_changed(self) -> None:
+        if self.scroll_pending:
+            self.scroll_to_inside()
+        elif self.top_pending:
+            self.page.detail_scroll.verticalScrollBar().setValue(0)
 
     def scroll_to_inside(self) -> None:
         """Bring the drill-down (below the explanation) into view once laid out."""
@@ -841,8 +863,9 @@ class ResultsPage(QWidget):
         tcol.addLayout(head)
         self.banners = _vbox(spacing=8)
         tcol.addLayout(self.banners)
-        self.chips_row = _hbox(spacing=8)
-        tcol.addLayout(self.chips_row)
+        self.tabbar = _frame("tabbar")  # drive filter: underline tabs
+        self.chips_row = _hbox(self.tabbar, spacing=24)
+        tcol.addWidget(self.tabbar)
         bins = _hbox(spacing=12)
         self.bins = [wd.GradeBin() for _ in Grade]
         for g, b in zip(Grade, self.bins, strict=True):
@@ -884,7 +907,7 @@ class ResultsPage(QWidget):
         self.detail = DetailPane(self)
         self.detail_scroll = _scroll(self.detail)
         self.detail_scroll.verticalScrollBar().rangeChanged.connect(
-            lambda *_: self.detail.scroll_to_inside()
+            lambda *_: self.detail.range_changed()
         )
         dcol.addWidget(self.detail_scroll)
         mid.addWidget(self.detail_panel)
@@ -917,13 +940,14 @@ class ResultsPage(QWidget):
         self.chip_buttons = {}
         free = {f"{c.letter}:": c.free for c in self.win.drives.models if c.free}
         for chip in model.chips(free):
-            b = _button(chip.label, "chip")
+            b = _button(chip.label, "tab")
             b.setCheckable(True)
-            b.setFixedHeight(30)
+            b.setFocusPolicy(Qt.FocusPolicy.TabFocus)  # a focus mark only from the keyboard
             b.clicked.connect(lambda _=False, k=chip.key: self._drive_clicked(k))
             self.chip_buttons[chip.key] = b
             self.chips_row.addWidget(b)
         self.chips_row.addStretch(1)
+        self.tabbar.setVisible(bool(self.chip_buttons))
         _clear(self.notices)
         for text in model.notices():
             row = _hbox(spacing=8)
@@ -1213,7 +1237,7 @@ class HistoryPage(QWidget):
         rows = history_rows(history, lang)
         self.table.setRowCount(len(rows))
         t = wd.current()
-        tones = {"ok": t.safe, "warn": t.check, "bad": t.risk}
+        tones = {k: th.tone_color(t, k) for k in ("ok", "warn", "bad")}
         for i, r in enumerate(rows):
             for j, text in enumerate((r.when, r.outcome, r.size, r.path, r.in_bin)):
                 cell = QTableWidgetItem(text)
