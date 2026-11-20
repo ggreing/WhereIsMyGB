@@ -1,4 +1,4 @@
-r"""``wheremygb doctor --export``: masking (no raw user name, profile path, SID or computer name
+r"""``whereismygb doctor --export``: masking (no raw user name, profile path, SID or computer name
 in the bundle), the scan summary without item names, destination checks and the CLI."""
 
 from __future__ import annotations
@@ -14,17 +14,17 @@ from typer.testing import CliRunner
 
 from fixtures.scandb import Spec, write_scan
 from fixtures.trash import volume_probe
-from wheremygb.cli import doctor_cmd
-from wheremygb.cli.app import app
-from wheremygb.core.appdirs import ensure_dirs, resolve_dirs
-from wheremygb.core.errors import ExitCode, UnsafeLocationError
-from wheremygb.doctor import export
-from wheremygb.doctor.checks import DoctorProbes
-from wheremygb.doctor.export import ExportUsageError, build_masker
-from wheremygb.platform.recycle import StorageSense
-from wheremygb.platform.sysinfo import OsInfo
-from wheremygb.rules import context
-from wheremygb.store.schema import SCAN_DB_NAME
+from whereismygb.cli import doctor_cmd
+from whereismygb.cli.app import app
+from whereismygb.core.appdirs import ensure_dirs, resolve_dirs
+from whereismygb.core.errors import ExitCode, UnsafeLocationError
+from whereismygb.doctor import export
+from whereismygb.doctor.checks import DoctorProbes
+from whereismygb.doctor.export import ExportUsageError, build_masker
+from whereismygb.platform.recycle import StorageSense
+from whereismygb.platform.sysinfo import OsInfo
+from whereismygb.rules import context
+from whereismygb.store.schema import SCAN_DB_NAME
 
 runner = CliRunner()
 WIN = sys.platform == "win32"
@@ -34,8 +34,8 @@ SID = "S-1-5-21-3441234567-1234567890-987654321-1001"
 def test_masker_paths_words_sids() -> None:
     m = build_masker(profiles=[r"C:\Users\Kim"], users=["Kim"], hosts=["DESKTOP-ABC1"])
     assert (
-        m.text(r"C:\Users\Kim\AppData\Local\WhereDidMyGBGo")
-        == r"<USERPROFILE>\AppData\Local\WhereDidMyGBGo"
+        m.text(r"C:\Users\Kim\AppData\Local\WhereIsMyGB")
+        == r"<USERPROFILE>\AppData\Local\WhereIsMyGB"
     )
     assert m.text("c:/users/kim/Downloads") == "<USERPROFILE>/Downloads"
     assert m.text(r"C:\Users\Kim") == "<USERPROFILE>"
@@ -103,7 +103,7 @@ def test_bundle_has_no_raw_identity(monkeypatch: pytest.MonkeyPatch) -> None:
         str(Path(profile, "proj")),
         [Spec(r"secret-project\__pycache__"), Spec(f"bin-{SID}")],
     )
-    from wheremygb.doctor.checks import doctor_json, run_doctor
+    from whereismygb.doctor.checks import doctor_json, run_doctor
 
     doc = doctor_json(run_doctor(fake_probes(), lang="en"), lang="en")
     bundle = export.build_bundle(doc, dirs, export.masker_for_system())
@@ -132,7 +132,7 @@ def test_scan_summary_without_database(tmp_path: Path) -> None:
 
 def test_write_bundle_json_and_zip(tmp_path: Path) -> None:
     bundle = {
-        "format": "wheremygb-diagnostics",
+        "format": "whereismygb-diagnostics",
         "doctor": {"checks": []},
         "scan_summary": [{"a": 1}],
     }
@@ -142,7 +142,7 @@ def test_write_bundle_json_and_zip(tmp_path: Path) -> None:
     with zipfile.ZipFile(tmp_path / "d.zip") as zf:
         assert sorted(zf.namelist()) == ["doctor.json", "scan_summary.json"]
         doc = json.loads(zf.read("doctor.json"))
-        assert doc == {"format": "wheremygb-diagnostics", "doctor": {"checks": []}}
+        assert doc == {"format": "whereismygb-diagnostics", "doctor": {"checks": []}}
         assert json.loads(zf.read("scan_summary.json")) == [{"a": 1}]
 
 
@@ -232,7 +232,7 @@ def test_cli_export_json_and_zip(tmp_path: Path, cli_probes: None) -> None:
     assert result.exit_code == 0, result.output
     assert "Diagnostics written to" in result.output
     bundle = json.loads(target.read_text(encoding="utf-8"))
-    assert bundle["format"] == "wheremygb-diagnostics" and bundle["doctor"]["checks"]
+    assert bundle["format"] == "whereismygb-diagnostics" and bundle["doctor"]["checks"]
     assert os.environ["USERPROFILE"].casefold() not in target.read_text("utf-8").casefold()
     zipped = tmp_path / "diag.zip"
     result = runner.invoke(app, ["doctor", "--json", "--export", str(zipped)])
@@ -257,6 +257,6 @@ def test_cli_export_write_error(
         raise OSError("disk full")
 
     monkeypatch.setattr(export, "write_bundle", fail)
-    monkeypatch.setenv("WHEREMYGB_HOME", "relative")  # resolve_dirs fails: bundle without scans
+    monkeypatch.setenv("WHEREISMYGB_HOME", "relative")  # resolve_dirs fails: bundle without scans
     result = runner.invoke(app, ["doctor", "--plain", "--export", str(tmp_path / "d.json")])
     assert result.exit_code == 1 and "disk full" in result.output

@@ -7,11 +7,11 @@ from typing import Any
 
 import pytest
 
-from wheremygb.core.models import FindingAction, Risk
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.rules.model import MatchKind, Target
-from wheremygb.rules.native import NATIVE_COMMANDS
-from wheremygb.rules.schema import RuleSchemaError, validate_document
+from whereismygb.core.models import FindingAction, Risk
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.rules.model import MatchKind, Target
+from whereismygb.rules.native import NATIVE_COMMANDS
+from whereismygb.rules.schema import RuleSchemaError, validate_document
 
 BASE: dict[str, Any] = {
     "id": "dev.example",

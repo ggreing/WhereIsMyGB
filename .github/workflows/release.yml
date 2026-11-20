@@ -70,7 +70,7 @@ jobs:
             exit 1
           fi
           version="${REF_NAME#v}"
-          source="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/wheremygb/__about__.py)"
+          source="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/whereismygb/__about__.py)"
           if [ "$version" != "$source" ]; then
             echo "::error::Tag $REF_NAME does not match __version__ = \"$source\"."
             exit 1
@@ -163,11 +163,11 @@ jobs:
         run: |
           set -euo pipefail
           ls -l dist
-          wheel="dist/wheremygb-${VERSION}-py3-none-any.whl"
-          sdist="dist/wheremygb-${VERSION}.tar.gz"
+          wheel="dist/whereismygb-${VERSION}-py3-none-any.whl"
+          sdist="dist/whereismygb-${VERSION}.tar.gz"
           test -f "$wheel" && test -f "$sdist"
-          unzip -l "$wheel" | grep -q "wheremygb/rules/catalog/windows.yaml"
-          unzip -l "$wheel" | grep -q "wheremygb/py.typed"
+          unzip -l "$wheel" | grep -q "whereismygb/rules/catalog/windows.yaml"
+          unzip -l "$wheel" | grep -q "whereismygb/py.typed"
           if tar -tzf "$sdist" | grep -E "/(spikes|\.hypothesis|__pycache__)/"; then
             echo "::error::sdist contains spikes/, .hypothesis/ or __pycache__/"; exit 1
           fi
@@ -177,8 +177,8 @@ jobs:
           set -euo pipefail
           uv venv "$RUNNER_TEMP/wheel-venv"
           VIRTUAL_ENV="$RUNNER_TEMP/wheel-venv" uv pip install dist/*.whl
-          "$RUNNER_TEMP/wheel-venv/bin/wheremygb" --version
-          "$RUNNER_TEMP/wheel-venv/bin/wheremygb" --help
+          "$RUNNER_TEMP/wheel-venv/bin/whereismygb" --version
+          "$RUNNER_TEMP/wheel-venv/bin/whereismygb" --help
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -228,15 +228,15 @@ jobs:
 
       - name: Build exe (no UPX)
         run: >-
-          uv run --no-sync pyinstaller packaging/pyinstaller/wheremygb.spec
+          uv run --no-sync pyinstaller packaging/pyinstaller/whereismygb.spec
           --noconfirm --clean --distpath dist/pyinstaller --workpath build/pyinstaller
 
       - name: Check manifest, version resource, bundle contents
-        run: uv run --no-sync python packaging/check_exe.py dist/pyinstaller/wheremygb --version "$VERSION"
+        run: uv run --no-sync python packaging/check_exe.py dist/pyinstaller/whereismygb --version "$VERSION"
 
-      - name: Smoke test (read-only commands, temporary WHEREMYGB_HOME)
+      - name: Smoke test (read-only commands, temporary WHEREISMYGB_HOME)
         run: >-
-          uv run --no-sync python packaging/smoke_exe.py dist/pyinstaller/wheremygb/wheremygb.exe
+          uv run --no-sync python packaging/smoke_exe.py dist/pyinstaller/whereismygb/whereismygb.exe
           --scan-root . --version "$VERSION"
 
       - name: Zip
@@ -244,13 +244,13 @@ jobs:
           set -euo pipefail
           # Archive timestamps from the tagged commit, not from the runner clock.
           export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          uv run --no-sync python packaging/make_zip.py dist/pyinstaller/wheremygb --out dist --version "$VERSION"
+          uv run --no-sync python packaging/make_zip.py dist/pyinstaller/whereismygb --out dist --version "$VERSION"
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: exe-zip
-          path: dist/wheremygb-${{ needs.plan.outputs.version }}-win-x64.zip
+          path: dist/whereismygb-${{ needs.plan.outputs.version }}-win-x64.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -327,7 +327,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installer
-          path: dist/WhereDidMyGBGo-${{ needs.plan.outputs.version }}-setup-x64.exe
+          path: dist/WhereIsMyGB-${{ needs.plan.outputs.version }}-setup-x64.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -389,7 +389,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: testpypi
-      url: https://test.pypi.org/project/wheremygb/${{ needs.plan.outputs.version }}/
+      url: https://test.pypi.org/project/whereismygb/${{ needs.plan.outputs.version }}/
     permissions:
       id-token: write # Trusted Publishing
     steps:
@@ -413,7 +413,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: pypi
-      url: https://pypi.org/project/wheremygb/${{ needs.plan.outputs.version }}/
+      url: https://pypi.org/project/whereismygb/${{ needs.plan.outputs.version }}/
     permissions:
       id-token: write # Trusted Publishing
     steps:
@@ -463,7 +463,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 packaging/release_notes.py "$VERSION" --target "$TARGET" > notes.md
-          title="WhereDidMyGBGo $VERSION"
+          title="WhereIsMyGB $VERSION"
           extra=()
           if [ "$PRERELEASE" = true ]; then
             title="$title (unsigned preview)"

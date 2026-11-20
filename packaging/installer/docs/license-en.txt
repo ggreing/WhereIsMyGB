@@ -1,4 +1,4 @@
-﻿WhereDidMyGBGo is open-source software released under the MIT License (full text below).
+﻿WhereIsMyGB is open-source software released under the MIT License (full text below).
 In short: anyone may use, copy, modify and distribute it free of charge, provided the copyright notice and this permission notice are included. The software is provided "as is", without warranty of any kind.
 
 Third-party components installed with it (each under its own licence)

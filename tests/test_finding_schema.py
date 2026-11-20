@@ -7,10 +7,10 @@ from collections.abc import Iterator
 
 import pytest
 
-from wheremygb.core.models import FindingRecord
-from wheremygb.rules.engine import InvariantError, validate_record
-from wheremygb.store.schema import apply_schema
-from wheremygb.store.writer import _FINDING_INSERT
+from whereismygb.core.models import FindingRecord
+from whereismygb.rules.engine import InvariantError, validate_record
+from whereismygb.store.schema import apply_schema
+from whereismygb.store.writer import _FINDING_INSERT
 
 GOOD = FindingRecord(
     scan_id=1,

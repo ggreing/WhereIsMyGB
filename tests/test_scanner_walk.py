@@ -14,10 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core import paths
-from wheremygb.core.attrs import FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM
-from wheremygb.core.errors import WriterError
-from wheremygb.core.models import (
+from whereismygb.core import paths
+from whereismygb.core.attrs import FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM
+from whereismygb.core.errors import WriterError
+from whereismygb.core.models import (
     DirFlags,
     DirRecord,
     FileFlags,
@@ -30,9 +30,9 @@ from wheremygb.core.models import (
     ScanStats,
     ScanStrategy,
 )
-from wheremygb.core.sizes import estimate_alloc
-from wheremygb.scan import scanner as scanner_mod
-from wheremygb.scan.scanner import ScandirScanner
+from whereismygb.core.sizes import estimate_alloc
+from whereismygb.scan import scanner as scanner_mod
+from whereismygb.scan.scanner import ScandirScanner
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only behaviour")
 

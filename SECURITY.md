@@ -13,7 +13,7 @@ pull request or discussion for a security problem.
 
 Include, where possible:
 
-- the version (`wheremygb --version`) and the output of `wheremygb doctor`;
+- the version (`whereismygb --version`) and the output of `whereismygb doctor`;
 - the exact command you ran and what happened;
 - the affected path pattern (you may anonymize user names), file system and drive type.
 

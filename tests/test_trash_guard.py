@@ -10,7 +10,7 @@ import pytest
 
 from fixtures.system import make_ctx
 from fixtures.trash import NOW_S, OLD_NS, FakeFs, item
-from wheremygb.core.attrs import (
+from whereismygb.core.attrs import (
     FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
@@ -18,10 +18,10 @@ from wheremygb.core.attrs import (
     IO_REPARSE_TAG_MOUNT_POINT,
     IO_REPARSE_TAG_WOF,
 )
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.rules.model import Conditions, Rule, Unit
-from wheremygb.trash.guard import Guard, Verdict, path_lexists
-from wheremygb.trash.model import Budget, Reason
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.rules.model import Conditions, Rule, Unit
+from whereismygb.trash.guard import Guard, Verdict, path_lexists
+from whereismygb.trash.model import Budget, Reason
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
 
@@ -192,9 +192,9 @@ def test_protected_descendant_probe() -> None:
     target = PROFILE + r"\proj"
     fs = FakeFs()
     fs.add(target, is_dir=True, file_id="id-1")
-    fs.extra.add(r"C:\users\alice\proj\wheremygb-tool")
+    fs.extra.add(r"C:\users\alice\proj\whereismygb-tool")
     it = item(target, files=0, logical=0, source="unmatched", rule_ids=())
-    g = Guard(make_ctx(PROFILE, tool=(r"C:\Users\alice\proj\wheremygb-tool",)), RULES, fs.probe())
+    g = Guard(make_ctx(PROFILE, tool=(r"C:\Users\alice\proj\whereismygb-tool",)), RULES, fs.probe())
     v = g.check(it)
     assert v.reason is Reason.CONTAINS_PROTECTED and v.detail == "protected:tool"
     fs.extra.clear()

@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core import paths
-from wheremygb.core.appdirs import HOME_ENV, OWNED_SUBDIR
-from wheremygb.core.errors import ExitCode, ScanRefusedError
-from wheremygb.core.models import DriveType, FsType, Media, Preflight, ScanStrategy
-from wheremygb.scan import router
-from wheremygb.scan.router import (
+from whereismygb.core import paths
+from whereismygb.core.appdirs import HOME_ENV, OWNED_SUBDIR
+from whereismygb.core.errors import ExitCode, ScanRefusedError
+from whereismygb.core.models import DriveType, FsType, Media, Preflight, ScanStrategy
+from whereismygb.scan import router
+from whereismygb.scan.router import (
     DEFAULT_EXCLUDE_NAMES,
     MAX_WORKERS,
     SEQUENTIAL_MEDIA_MAX_WORKERS,

@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-from wheremygb.core import paths
-from wheremygb.core.paths import (
+from whereismygb.core import paths
+from whereismygb.core.paths import (
     _posix_is_same_or_ancestor,
     _posix_join,
     _posix_to_extended,
@@ -18,7 +18,7 @@ from wheremygb.core.paths import (
     _win_strip_trailing,
     _win_to_extended,
 )
-from wheremygb.platform._win32 import api_path
+from whereismygb.platform._win32 import api_path
 
 
 @pytest.mark.parametrize(

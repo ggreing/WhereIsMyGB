@@ -28,15 +28,15 @@ import pytest
 from fixtures.scandb import Spec, write_scan
 from fixtures.system import make_ctx
 from fixtures.trash import BIN, NOW_S, FakeFs, FakeRecycler, item, runtime, volume_probe
-from wheremygb.core.errors import ExitCode
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.store import queries
-from wheremygb.store.schema import open_scan_db
-from wheremygb.trash import service
-from wheremygb.trash.audit import AUDIT_FILE_NAME, AuditLog, read_records
-from wheremygb.trash.guard import Guard
-from wheremygb.trash.history import ORPHANED, is_bin_item_path, load_history
-from wheremygb.trash.model import (
+from whereismygb.core.errors import ExitCode
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.store import queries
+from whereismygb.store.schema import open_scan_db
+from whereismygb.trash import service
+from whereismygb.trash.audit import AUDIT_FILE_NAME, AuditLog, read_records
+from whereismygb.trash.guard import Guard
+from whereismygb.trash.history import ORPHANED, is_bin_item_path, load_history
+from whereismygb.trash.model import (
     MAX_PATH_CHARS,
     Item,
     ItemResult,
@@ -44,21 +44,21 @@ from wheremygb.trash.model import (
     Reason,
     utf16_len,
 )
-from wheremygb.trash.selection import Choice, apply_selection
-from wheremygb.trash.service import (
+from whereismygb.trash.selection import Choice, apply_selection
+from whereismygb.trash.service import (
     CleanRequest,
     CleanUsageError,
     build_plan,
     execute,
     scan_gate_for,
 )
-from wheremygb.trash.shellop import (
+from whereismygb.trash.shellop import (
     ComApi,
     RecycleTimeoutError,
     ShellRecycler,
     ShellResult,
 )
-from wheremygb.trash.volume import VolumeGate
+from whereismygb.trash.volume import VolumeGate
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
 
@@ -367,7 +367,7 @@ def test_history_skips_malformed_lines(tmp_path: Path) -> None:
 
 
 def test_history_default_drive_check() -> None:
-    from wheremygb.trash import history
+    from whereismygb.trash import history
 
     assert history._drive_fixed("C:\\") is True
 

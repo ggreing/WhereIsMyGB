@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from wheremygb.trash.selection import (
+from whereismygb.trash.selection import (
     HELP,
     Choice,
     HelpRequested,

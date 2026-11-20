@@ -1,6 +1,7 @@
-"""End to end on the golden tree: ``wheremygb scan`` -> ``wheremygb report --json`` via CliRunner.
+"""End to end on the golden tree: ``whereismygb scan`` -> ``whereismygb report --json``
+via CliRunner.
 
-``WHEREMYGB_HOME`` points at ``tmp_path``; the scanned tree is built under ``tmp_path`` by
+``WHEREISMYGB_HOME`` points at ``tmp_path``; the scanned tree is built under ``tmp_path`` by
 ``fixtures.golden``. Windows only, and only when ``tmp_path`` is on the C: volume.
 """
 
@@ -26,12 +27,12 @@ from fixtures.golden import (
     build_golden,
     remove_golden,
 )
-from wheremygb.cli.app import app
-from wheremygb.core import paths
-from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
-from wheremygb.core.models import DirFlags
-from wheremygb.store import queries
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.cli.app import app
+from whereismygb.core import paths
+from whereismygb.core.appdirs import HOME_ENV, resolve_dirs
+from whereismygb.core.models import DirFlags
+from whereismygb.store import queries
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows golden tree")
 
@@ -200,5 +201,5 @@ def test_golden_plain_output(golden: GoldenTree) -> None:
     report = runner.invoke(app, ["report", "--plain", "--top", "15"])
     assert report.exit_code == 0, report.output
     assert "Largest folders" in report.output
-    assert "wheremygb data" in report.output
+    assert "whereismygb data" in report.output
     assert KOREAN_PHOTO in report.output

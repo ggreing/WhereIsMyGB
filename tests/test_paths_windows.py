@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core import paths
+from whereismygb.core import paths
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows file system")
 
@@ -122,7 +122,7 @@ def test_long_path_over_max_path(base: Path) -> None:
 
 
 def _short_name(p: str) -> str:
-    from wheremygb.platform import _win32 as w
+    from whereismygb.platform import _win32 as w
 
     return w.short_path_name(p)
 
@@ -167,8 +167,8 @@ def _drive_mounted(letter: str) -> bool:
 def subst_drive(base: Path) -> Iterator[tuple[str, Path]]:
     # SUBST maps a drive letter for the whole logon session (Explorer and file system
     # filters see a new drive arrive), so it only runs when explicitly requested.
-    if not os.environ.get("WHEREMYGB_TEST_SUBST"):
-        pytest.skip("set WHEREMYGB_TEST_SUBST=1 to run the SUBST test (maps a drive letter)")
+    if not os.environ.get("WHEREISMYGB_TEST_SUBST"):
+        pytest.skip("set WHEREISMYGB_TEST_SUBST=1 to run the SUBST test (maps a drive letter)")
     letter = _free_drive_letter()
     if letter is None:
         pytest.skip("no free drive letter for SUBST")
@@ -196,7 +196,7 @@ def subst_drive(base: Path) -> Iterator[tuple[str, Path]]:
 
 
 def test_subst_drive_resolves_to_real_path(subst_drive: tuple[str, Path]) -> None:
-    from wheremygb.platform import volume
+    from whereismygb.platform import volume
 
     drive, target = subst_drive
     assert volume.is_subst_drive(drive)

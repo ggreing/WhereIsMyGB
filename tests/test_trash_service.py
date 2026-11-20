@@ -18,15 +18,15 @@ from hypothesis import strategies as st
 from fixtures.scandb import Spec, write_scan
 from fixtures.system import make_ctx
 from fixtures.trash import BIN, NOW_S, FakeFs, FakeRecycler, item, runtime, volume_probe
-from wheremygb.core.errors import ExitCode, WhereMyGBError
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.store.schema import open_scan_db
-from wheremygb.trash import service
-from wheremygb.trash.audit import AuditLog, read_records
-from wheremygb.trash.guard import Verdict
-from wheremygb.trash.model import Item, ItemResult, Outcome, Reason
-from wheremygb.trash.selection import SelectionError, apply_selection
-from wheremygb.trash.service import (
+from whereismygb.core.errors import ExitCode, WhereIsMyGBError
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.store.schema import open_scan_db
+from whereismygb.trash import service
+from whereismygb.trash.audit import AuditLog, read_records
+from whereismygb.trash.guard import Verdict
+from whereismygb.trash.model import Item, ItemResult, Outcome, Reason
+from whereismygb.trash.selection import SelectionError, apply_selection
+from whereismygb.trash.service import (
     CleanRefusedError,
     CleanRequest,
     Plan,
@@ -36,7 +36,7 @@ from wheremygb.trash.service import (
     execute,
     parse_handle,
 )
-from wheremygb.trash.shellop import ShellResult
+from whereismygb.trash.shellop import ShellResult
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
 
@@ -294,7 +294,7 @@ def test_plan_and_grammar_never_select_non_bulk(
     plan = plan_for(db, processes=Counter)
     conn = open_scan_db(db, readonly=True)
     try:
-        from wheremygb.store import queries
+        from whereismygb.store import queries
 
         rows = {t.finding.id: t.finding for t in queries.finding_targets(conn, plan.scan.id)}
     finally:
@@ -426,7 +426,7 @@ def test_execute_refuses_whole_run(tmp_path: Path) -> None:
         yield  # pragma: no cover
 
     rt = dataclasses.replace(runtime(fs), recycler=broken)
-    with pytest.raises(WhereMyGBError) as err:
+    with pytest.raises(WhereIsMyGBError) as err:
         run(items, rt, tmp_path)
     assert err.value.code == "executor_unavailable"
     assert not (tmp_path / "audit.jsonl").exists()

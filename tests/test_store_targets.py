@@ -9,13 +9,13 @@ from pathlib import Path
 import pytest
 
 from fixtures.scandb import Spec, write_scan
-from wheremygb.core import paths
-from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
-from wheremygb.platform import fileid
-from wheremygb.scan.service import run_scan
-from wheremygb.store import queries
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
-from wheremygb.store.writer import Writer
+from whereismygb.core import paths
+from whereismygb.core.appdirs import HOME_ENV, resolve_dirs
+from whereismygb.platform import fileid
+from whereismygb.scan.service import run_scan
+from whereismygb.store import queries
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.store.writer import Writer
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
 
@@ -68,7 +68,7 @@ def test_finding_targets(tmp_path: Path) -> None:
 
 def test_put_file_ids_validation(tmp_path: Path) -> None:
     from fixtures.scandb import _preflight
-    from wheremygb.core.models import ScanPlan, ScanStrategy
+    from whereismygb.core.models import ScanPlan, ScanStrategy
 
     with Writer(tmp_path / "scan.db") as w:
         w.start(_preflight(ROOT), ScanPlan(strategy=ScanStrategy.SCANDIR_SEQUENTIAL, workers=1))

@@ -16,10 +16,10 @@ import pytest
 
 from fixtures.system import NOW_NS, make_ctx
 from fixtures.trees import DAY_NS, TreeBuilder
-from wheremygb.core import paths
-from wheremygb.core.appdirs import HOME_ENV, ensure_dirs, resolve_dirs
-from wheremygb.core.errors import ExitCode
-from wheremygb.core.models import (
+from whereismygb.core import paths
+from whereismygb.core.appdirs import HOME_ENV, ensure_dirs, resolve_dirs
+from whereismygb.core.errors import ExitCode
+from whereismygb.core.models import (
     DirFlags,
     DriveType,
     FsType,
@@ -28,16 +28,16 @@ from wheremygb.core.models import (
     ScanStatus,
     VolumeInfo,
 )
-from wheremygb.platform import fileid, media, volume, win_env
-from wheremygb.rules.engine import judge
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.rules.matchers import compile_rules
-from wheremygb.scan import preflight as pre_mod
-from wheremygb.scan import router
-from wheremygb.scan.service import run_scan
-from wheremygb.session.scan import exit_code_for
-from wheremygb.store import queries
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.platform import fileid, media, volume, win_env
+from whereismygb.rules.engine import judge
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.rules.matchers import compile_rules
+from whereismygb.scan import preflight as pre_mod
+from whereismygb.scan import router
+from whereismygb.scan.service import run_scan
+from whereismygb.session.scan import exit_code_for
+from whereismygb.store import queries
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="drive letters")
 PROFILE = r"C:\Users\alice"
@@ -109,7 +109,7 @@ def test_routing_a_system_drive_excludes_own_dirs_sync_roots_and_other_profiles(
     users = tmp_path / "Users"
     (users / "alice").mkdir(parents=True)
     (users / "bob").mkdir()
-    home = tmp_path / "Users" / "alice" / "AppData" / "Local" / "wheremygb-home"
+    home = tmp_path / "Users" / "alice" / "AppData" / "Local" / "whereismygb-home"
     env = {
         "USERPROFILE": str(users / "alice"),
         HOME_ENV: str(home),
@@ -138,7 +138,7 @@ def test_a_drive_root_is_never_inside_a_sync_root() -> None:
 
 @pytest.fixture
 def fake_drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A tmp folder laid out like a drive, with wheremygb's data folder inside it (as on C:)."""
+    """A tmp folder laid out like a drive, with whereismygb's data folder inside it (as on C:)."""
     root = tmp_path / "drive"
     for rel, size in (
         ("Windows/System32/k.dll", 3000),
@@ -151,7 +151,7 @@ def fake_drive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"x" * size)
-    home = root / "Users" / "me" / "AppData" / "Local" / "wheremygb-home"
+    home = root / "Users" / "me" / "AppData" / "Local" / "whereismygb-home"
     monkeypatch.setenv(HOME_ENV, str(home))
     return root
 
@@ -196,12 +196,12 @@ def test_drive_like_scan_completes_with_denied_folders_as_errors(
 
 @windows
 def test_judging_a_system_drive_root() -> None:
-    tool = rf"{PROFILE}\AppData\Local\WhereDidMyGBGo"
+    tool = rf"{PROFILE}\AppData\Local\WhereIsMyGB"
     ctx = make_ctx(PROFILE, tool=(tool,), scan_root="C:\\")
     b = TreeBuilder("C:\\")
     for sub in ("AppData/Local", "AppData/LocalLow", "AppData/Roaming", "Documents"):
         b.d(f"Users/alice/{sub}")
-    b.f("Users/alice/AppData/Local/WhereDidMyGBGo/cache/scan.db", alloc=GIB)
+    b.f("Users/alice/AppData/Local/WhereIsMyGB/cache/scan.db", alloc=GIB)
     b.d("$Recycle.Bin", flags=int(DirFlags.EXCLUDED))
     b.d("System Volume Information", flags=int(DirFlags.EXCLUDED))
     b.f("ProgramData/Vendor/Cache/blob.bin", alloc=2 * GIB)
@@ -225,7 +225,7 @@ def test_judging_a_system_drive_root() -> None:
     assert by_path[r"C:\Program Files"].selectable == 0
     assert by_path[r"C:\pagefile.sys"].block_reason == "protected:paging_file"
     assert by_path[r"C:\$Recycle.Bin"].source == "protected"
-    tool_finding = by_path[rf"{PROFILE}\AppData\Local\WhereDidMyGBGo"]
+    tool_finding = by_path[rf"{PROFILE}\AppData\Local\WhereIsMyGB"]
     assert (tool_finding.source, tool_finding.block_reason) == ("protected", "protected:tool")
     # A residue holding an unlisted folder is never selectable; a clean one is.
     vendor = by_path[r"C:\ProgramData\Vendor\Cache"]
@@ -259,7 +259,7 @@ def test_files_and_folders_at_a_drive_root_are_never_selectable() -> None:
     assert blocked["__pycache__"].block_reason == "drive_root_child"
     # Files directly at a drive root are never rule targets: a pattern rooted at the drive
     # root is refused when the rules are compiled.
-    from wheremygb.rules.schema import validate_document
+    from whereismygb.rules.schema import validate_document
 
     rules, _ = validate_document(
         {

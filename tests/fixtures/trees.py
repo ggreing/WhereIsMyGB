@@ -4,16 +4,16 @@
 folders along a relative path (reusing existing ones), ``b.f("a/b/x.txt", alloc=...)``
 adds a file. ``b.build()`` computes the aggregates bottom-up like ``store.aggregate``
 (allocated size, newest mtime, CLOUD_DESCENDANT) and returns the
-:class:`~wheremygb.rules.tree.TreeView`. Every folder's files are marked complete.
+:class:`~whereismygb.rules.tree.TreeView`. Every folder's files are marked complete.
 """
 
 from __future__ import annotations
 
 from fixtures.system import NOW_NS
-from wheremygb.core import paths
-from wheremygb.core.models import DirFlags, FileFlags, ext_of
-from wheremygb.rules import keys
-from wheremygb.rules.tree import DirNode, FileNode, TreeView
+from whereismygb.core import paths
+from whereismygb.core.models import DirFlags, FileFlags, ext_of
+from whereismygb.rules import keys
+from whereismygb.rules.tree import DirNode, FileNode, TreeView
 
 __all__ = ["DAY_NS", "OLD_NS", "TreeBuilder"]
 

@@ -9,10 +9,10 @@ from pathlib import Path
 import pytest
 
 from fixtures.trash import item
-from wheremygb.trash import audit as audit_mod
-from wheremygb.trash.audit import AUDIT_FILE_NAME, AuditLog, read_records
-from wheremygb.trash.history import load_history
-from wheremygb.trash.model import ItemResult, Outcome, Reason
+from whereismygb.trash import audit as audit_mod
+from whereismygb.trash.audit import AUDIT_FILE_NAME, AuditLog, read_records
+from whereismygb.trash.history import load_history
+from whereismygb.trash.model import ItemResult, Outcome, Reason
 
 R = r"C:\$Recycle.Bin\S-1-5-21-1\$RABC123"
 

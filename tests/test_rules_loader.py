@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core.models import Risk
-from wheremygb.rules.loader import (
+from whereismygb.core.models import Risk
+from whereismygb.rules.loader import (
     MAX_RULE_FILE_BYTES,
     USER_RULES_DIR,
     load_builtin_rules,

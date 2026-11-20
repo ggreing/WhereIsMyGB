@@ -22,13 +22,13 @@ web
 
 ## Positioning
 
-용량 시각화 도구(WizTree, WinDirStat)는 무엇이 큰지만 보여 주고, 클리너(디스크 정리, CCleaner)는 정해진 목록만 지운다. WhereDidMyGBGo는 큰 항목마다 "무엇이고 지워도 되는지, 왜 그런지"를 설명한다. 등급은 결정론적 규칙이 정하고, 실행은 휴지통 이동뿐이다.
+용량 시각화 도구(WizTree, WinDirStat)는 무엇이 큰지만 보여 주고, 클리너(디스크 정리, CCleaner)는 정해진 목록만 지운다. WhereIsMyGB는 큰 항목마다 "무엇이고 지워도 되는지, 왜 그런지"를 설명한다. 등급은 결정론적 규칙이 정하고, 실행은 휴지통 이동뿐이다.
 
 ## Operating Context
 
 - 설치 프로그램(setup.exe)으로 현재 사용자에게 설치하고, 설치가 끝나면 GUI가 열린다. 관리자 권한을 쓰지 않는다.
 - 한국어와 영어 UI. 기본은 Windows 표시 언어.
-- 개발자용 명령줄 도구 `wheremygb`가 같은 엔진을 쓴다.
+- 개발자용 명령줄 도구 `whereismygb`가 같은 엔진을 쓴다.
 
 ## Capabilities and Constraints
 
@@ -45,14 +45,14 @@ web
 
 ## Brand Commitments
 
-- 이름: WhereDidMyGBGo (명령줄 `wheremygb`). MIT 라이선스 오픈소스. 앱이 답하는 질문 "내 GB는 어디로 갔을까?"를 그대로 이름으로 썼다. 게이머와 개발자에게 맞춘 장난스러운 문장형 이름이다(사용자 결정 2026-11-12, ADR-0012).
-- 앱 아이콘: "도망가는 유령". 파란 둥근 사각형 위의 흰 유령(물결 밑단, 어두운 눈 둘)과 왼쪽의 하늘색 속도선 셋. 그림은 `src/wheremygb/gui/mark.py` 한 곳에 있고, `packaging/make_icon.py`가 `src/wheremygb/gui/wheremygb.ico`로 그린다. 탐색 레일의 표지도 같은 그림이다.
+- 이름: WhereIsMyGB (명령줄 `whereismygb`). MIT 라이선스 오픈소스. 앱이 답하는 질문 "내 GB는 어디 있지?"를 그대로 이름으로 썼다. 게이머와 개발자에게 맞춘 짧은 문장형 이름이다(사용자 결정 2026-11-20, ADR-0013. 그 전 이름 WhereDidMyGBGo는 ADR-0012).
+- 앱 아이콘: "도망가는 유령". 파란 둥근 사각형 위의 흰 유령(물결 밑단, 어두운 눈 둘)과 왼쪽의 하늘색 속도선 셋. 그림은 `src/whereismygb/gui/mark.py` 한 곳에 있고, `packaging/make_icon.py`가 `src/whereismygb/gui/whereismygb.ico`로 그린다. 탐색 레일의 표지도 같은 그림이다.
 - 사용자 요구(2026-11-09): "1980년대 같은" 투박한 화면이 아니라 지금의 Windows 앱처럼 보여야 하며, 비개발자도 쓸 수 있어야 한다.
 
 ## Evidence on Hand
 
-- 실제 규칙 카탈로그: `src/wheremygb/rules/catalog/*.yaml`(규칙 이름과 재생성 안내는 ko/en).
-- 보호 목록: `src/wheremygb/rules/protected.py`.
+- 실제 규칙 카탈로그: `src/whereismygb/rules/catalog/*.yaml`(규칙 이름과 재생성 안내는 ko/en).
+- 보호 목록: `src/whereismygb/rules/protected.py`.
 - 사용자 후기, 사용자 수, 벤치마크는 없다. 만들어 내지 않는다.
 
 ## Product Principles

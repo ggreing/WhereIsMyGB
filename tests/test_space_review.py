@@ -14,17 +14,17 @@ from fixtures.drive_db import write_tree
 from fixtures.system import make_ctx
 from fixtures.trees import TreeBuilder
 from test_space import CATALOG, GIB, MIB, OLD, PROFILE, RULES, c_drive, write_drives
-from wheremygb.core import paths
-from wheremygb.session.explain import Grade, kind_label
-from wheremygb.session.space import (
+from whereismygb.core import paths
+from whereismygb.session.explain import Grade, kind_label
+from whereismygb.session.space import (
     LIST_MIN_BYTES,
     SpaceItem,
     SpaceView,
     load_inside,
     load_space,
 )
-from wheremygb.store import queries
-from wheremygb.store.schema import BIG_FILE_MIN, open_scan_db
+from whereismygb.store import queries
+from whereismygb.store.schema import BIG_FILE_MIN, open_scan_db
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 
@@ -214,7 +214,7 @@ def test_rough_timing_on_a_synthetic_drive(db: Path) -> None:
 def test_a_group_row_takes_the_strictest_grade_of_its_members() -> None:
     import dataclasses
 
-    from wheremygb.session.explain import Explanation
+    from whereismygb.session.explain import Explanation
 
     base = SpaceItem(
         id="u:1",

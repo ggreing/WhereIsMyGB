@@ -1,4 +1,4 @@
-r"""Draw the WhereDidMyGBGo app icon and write it as a multi-size ``.ico`` (ADR-0012).
+r"""Draw the WhereIsMyGB app icon and write it as a multi-size ``.ico`` (ADR-0012).
 
 Usage::
 
@@ -8,7 +8,7 @@ Usage::
 
 The icon is the "fleeing ghost": a white ghost with a wavy hem and two dark eyes on a
 blue rounded tile, with light-blue speed lines on its left as if it is flying away (where
-did my GB go?). The shapes come from :mod:`wheremygb.gui.mark`, the same code that paints
+did my GB go?). The shapes come from :mod:`whereismygb.gui.mark`, the same code that paints
 the mark in the window's nav rail, and are drawn here with ``QPainter`` / ``QPainterPath``
 (antialiased, raster engine, no QtSvg) into ``QImage`` frames. Small frames use the
 mark's pixel layouts (two speed lines, edges on whole pixels, eyes of at least 2 px).
@@ -16,9 +16,9 @@ mark's pixel layouts (two speed lines, edges on whole pixels, eyes of at least 2
 Frames: 16, 20, 24, 32, 40, 48, 64 and 128 px as 32-bit BGRA DIBs (with an AND mask,
 which every Windows component reads), 256 px as PNG (the usual Vista+ layout).
 
-The output, ``src/wheremygb/gui/wheremygb.ico``, is committed. It is used for
-``WhereDidMyGBGo.exe`` (PyInstaller ``icon=``), the installer (``SetupIconFile``; the
-uninstall entry shows the exe's icon) and the window icon (``wheremygb.gui.app.app_icon``,
+The output, ``src/whereismygb/gui/whereismygb.ico``, is committed. It is used for
+``WhereIsMyGB-App.exe`` (PyInstaller ``icon=``), the installer (``SetupIconFile``; the
+uninstall entry shows the exe's icon) and the window icon (``whereismygb.gui.app.app_icon``,
 which also ships it in the wheel). ``--check`` compares decoded pixels, not bytes (the PNG
 frame's zlib stream depends on the zlib build), and allows a difference of
 :data:`CHECK_TOLERANCE` per channel: Qt's raster blending may round differently on other
@@ -34,7 +34,7 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ICON_PATH = ROOT / "src" / "wheremygb" / "gui" / "wheremygb.ico"
+ICON_PATH = ROOT / "src" / "whereismygb" / "gui" / "whereismygb.ico"
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 PNG_MIN_SIZE = 256
 """Frames of at least this size are stored as PNG, smaller ones as DIB."""
@@ -56,7 +56,7 @@ def render(size: int) -> bytes:
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QImage, QPainter
 
-    from wheremygb.gui.mark import paint_mark
+    from whereismygb.gui.mark import paint_mark
 
     image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(Qt.GlobalColor.transparent)

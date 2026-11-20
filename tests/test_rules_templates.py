@@ -7,8 +7,8 @@ import sys
 import pytest
 
 from fixtures.system import make_ctx
-from wheremygb.rules import keys
-from wheremygb.rules.templates import (
+from whereismygb.rules import keys
+from whereismygb.rules.templates import (
     PatternError,
     ResolvedPattern,
     TemplateFailure,
@@ -83,13 +83,15 @@ def test_env_template_default_relocation_and_empty() -> None:
         (r"C:\Sync\One\cache", "sync_root"),
         (r"C:\Sync\One", "sync_root"),
         (r"C:\Sync\Parent", "sync_root"),
-        (r"C:\tools\wheremygb-data\cache", "tool_dir"),
+        (r"C:\tools\whereismygb-data\cache", "tool_dir"),
         (r"C:\tools", "too_shallow"),
     ],
 )
 def test_untrusted_values_are_refused(value: str, code: str) -> None:
     ctx = make_ctx(
-        PROFILE, sync=(r"C:\Sync\One", r"C:\Sync\Parent\Child"), tool=(r"C:\tools\wheremygb-data",)
+        PROFILE,
+        sync=(r"C:\Sync\One", r"C:\Sync\Parent\Child"),
+        tool=(r"C:\tools\whereismygb-data",),
     )
     key, got, _why = check_untrusted(value, ctx.templates)
     assert key is None
@@ -136,8 +138,8 @@ def test_string_key_never_touches_the_file_system() -> None:
 def test_gather_context_uses_the_providers(monkeypatch: pytest.MonkeyPatch) -> None:
     import os
 
-    from wheremygb.core import appdirs
-    from wheremygb.rules import context
+    from whereismygb.core import appdirs
+    from whereismygb.rules import context
 
     monkeypatch.setattr(context, "sync_roots_provider", lambda: [r"C:\Sync\Drop", "relative"])
     dirs = appdirs.resolve_dirs()

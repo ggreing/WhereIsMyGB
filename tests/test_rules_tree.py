@@ -8,9 +8,9 @@ import pytest
 
 from fixtures.trees import TreeBuilder
 from test_store_writer import PLAN, ROOT, dir_rec, preflight, stats
-from wheremygb.core import paths
-from wheremygb.core.models import DirFlags, FileFlags, FileRecord, ext_of
-from wheremygb.rules.tree import (
+from whereismygb.core import paths
+from whereismygb.core.models import DirFlags, FileFlags, FileRecord, ext_of
+from whereismygb.rules.tree import (
     CACHEDIR_TAG_SIGNATURE,
     FileInterest,
     load_dirs,
@@ -18,8 +18,8 @@ from wheremygb.rules.tree import (
     read_cachedir_tags,
     read_head,
 )
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
-from wheremygb.store.writer import Writer
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.store.writer import Writer
 
 
 def file_rec(dir_id: int, name: str) -> FileRecord:

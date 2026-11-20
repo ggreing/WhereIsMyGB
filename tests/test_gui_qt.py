@@ -47,25 +47,25 @@ from fixtures.gui import (  # noqa: E402
     drive_choices,
     space_data,
 )
-from wheremygb.core.errors import LockBusyError, WhereMyGBError  # noqa: E402
-from wheremygb.gui import app as gui_app  # noqa: E402
-from wheremygb.gui import theme  # noqa: E402
-from wheremygb.gui import widgets as wd  # noqa: E402
-from wheremygb.gui.backend import CleanStatus, Suggestion  # noqa: E402
-from wheremygb.gui.presenter import (  # noqa: E402
+from whereismygb.core.errors import LockBusyError, WhereIsMyGBError  # noqa: E402
+from whereismygb.gui import app as gui_app  # noqa: E402
+from whereismygb.gui import theme  # noqa: E402
+from whereismygb.gui import widgets as wd  # noqa: E402
+from whereismygb.gui.backend import CleanStatus, Suggestion  # noqa: E402
+from whereismygb.gui.presenter import (  # noqa: E402
     ConfirmContent,
     folder_target,
     scan_targets,
 )
-from wheremygb.gui.shutdown import (  # noqa: E402
+from whereismygb.gui.shutdown import (  # noqa: E402
     MOVE_MUTEX_NAME,
     MoveMutex,
     ShutdownBlock,
 )
-from wheremygb.gui.tasks import InlineRunner, ThreadRunner  # noqa: E402
-from wheremygb.gui.window import ConfirmDialog, MainWindow, error_text  # noqa: E402
-from wheremygb.trash.model import ItemResult, Outcome, Reason  # noqa: E402
-from wheremygb.trash.service import CleanRefusedError, Excluded  # noqa: E402
+from whereismygb.gui.tasks import InlineRunner, ThreadRunner  # noqa: E402
+from whereismygb.gui.window import ConfirmDialog, MainWindow, error_text  # noqa: E402
+from whereismygb.trash.model import ItemResult, Outcome, Reason  # noqa: E402
+from whereismygb.trash.service import CleanRefusedError, Excluded  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -123,7 +123,7 @@ def results_window(backend: FakeBackend | None = None, **kw: Any) -> MainWindow:
 
 
 def test_window_basics(win: MainWindow, qapp: QApplication) -> None:
-    assert win.windowTitle() == "WhereDidMyGBGo"
+    assert win.windowTitle() == "WhereIsMyGB"
     assert win.stack.currentWidget() is win.drives
     assert list(win.nav.buttons) == ["drives", "results", "history", "about"]
     assert win.nav.buttons["drives"].isChecked()
@@ -191,7 +191,7 @@ def test_failed_drive_keeps_the_scan_page_with_the_reason(qapp: QApplication) ->
     assert w.stack.currentWidget() is w.scanning
     page = w.scanning
     assert page.title.text() == "Some places could not be scanned"
-    assert "Another WhereDidMyGBGo" in page.cards[1].error.text()
+    assert "Another WhereIsMyGB" in page.cards[1].error.text()
     assert page.results_button.isVisibleTo(page) and page.back_button.isVisibleTo(page)
     assert not page.cancel.isVisibleTo(page)
     page.results_button.click()
@@ -207,7 +207,7 @@ def test_failed_drive_keeps_the_scan_page_with_the_reason(qapp: QApplication) ->
 
 
 def test_cancelled_scan_returns_to_the_drives(qapp: QApplication) -> None:
-    backend = FakeBackend(fail_scan={"C:\\": WhereMyGBError("stopped", code="cancelled")})
+    backend = FakeBackend(fail_scan={"C:\\": WhereIsMyGBError("stopped", code="cancelled")})
     w = make_window(backend)
     w.drives.cards["D:\\"].set_checked(True)
     w.start_drive_scan()
@@ -233,7 +233,7 @@ def test_scan_error_after_cancel_is_still_an_error(qapp: QApplication) -> None:
     w.start_drive_scan(["C:\\"])
     assert w.stack.currentWidget() is w.scanning
     assert "not enough space" in w.scanning.cards[0].error.text()
-    w.backend.error = WhereMyGBError("stopped", code="cancelled")  # type: ignore[attr-defined]
+    w.backend.error = WhereIsMyGBError("stopped", code="cancelled")  # type: ignore[attr-defined]
     w.start_drive_scan(["C:\\"])
     assert w.messages[-1][0] == "info"  # type: ignore[attr-defined]
     w.close()
@@ -242,7 +242,7 @@ def test_scan_error_after_cancel_is_still_an_error(qapp: QApplication) -> None:
 def test_load_failure_after_the_scans_is_an_error(qapp: QApplication) -> None:
     class Broken(FakeBackend):
         def load_space(self, scan_uids: Any) -> Any:
-            raise WhereMyGBError("no scan", code="no_scan")
+            raise WhereIsMyGBError("no scan", code="no_scan")
 
     w = make_window(Broken())
     w.start_drive_scan(["C:\\"])
@@ -255,8 +255,8 @@ def test_load_failure_after_the_scans_is_an_error(qapp: QApplication) -> None:
 
 
 def test_scan_page_progress_and_cancel(win: MainWindow) -> None:
-    from wheremygb.core.models import ScanProgress
-    from wheremygb.gui.presenter import ScanRunView, scan_targets
+    from whereismygb.core.models import ScanProgress
+    from whereismygb.gui.presenter import ScanRunView, scan_targets
 
     view = ScanRunView("en", scan_targets(win.drives.models[:2]))
     win.scan_view = view
@@ -312,7 +312,7 @@ def test_last_results_open_the_drives_current_scans(qapp: QApplication) -> None:
 
     class Broken(FakeBackend):
         def load_space(self, scan_uids: Any) -> Any:
-            raise WhereMyGBError("gone", code="scan_not_found")
+            raise WhereIsMyGBError("gone", code="scan_not_found")
 
     b = make_window(Broken(choices=drive_choices(last=True)))
     b.open_last_results()
@@ -636,7 +636,7 @@ def test_lock_busy_move_is_not_finished(qapp: QApplication) -> None:
     w.ask_confirm = lambda c: True  # type: ignore[method-assign]
     w.request_move()
     assert w.executing.title.text() == "Not finished"
-    assert any("Another WhereDidMyGBGo" in t for t in labels(w.executing))
+    assert any("Another WhereIsMyGB" in t for t in labels(w.executing))
     w.close()
 
 
@@ -761,7 +761,7 @@ def test_history_errors(win: MainWindow) -> None:
 
 
 def test_about_opens_bundled_or_tag_pinned_documents(qapp: QApplication) -> None:
-    from wheremygb import __version__
+    from whereismygb import __version__
 
     opened: list[str] = []
     w = MainWindow(
@@ -783,7 +783,7 @@ def test_theme_follows_the_setting(qapp: QApplication, monkeypatch: pytest.Monke
     assert theme.DARK.bg in qapp.styleSheet()
     w.apply_theme("light")
     assert wd.current() is theme.LIGHT and theme.LIGHT.bg in qapp.styleSheet()
-    monkeypatch.delenv("WHEREMYGB_THEME", raising=False)
+    monkeypatch.delenv("WHEREISMYGB_THEME", raising=False)
     sys_window = MainWindow(FakeBackend(), runner=InlineRunner())
     expected = theme.scheme_name(sys_window.system_dark())
     assert sys_window.theme_name == expected
@@ -823,11 +823,11 @@ def test_korean_window(qapp: QApplication) -> None:
 
 
 def test_error_text_is_reexported() -> None:
-    assert error_text(WhereMyGBError("x", code="remote"), "en").startswith("Network")
+    assert error_text(WhereIsMyGBError("x", code="remote"), "en").startswith("Network")
 
 
 def test_tooltips_and_message_boxes_are_plain_text(win: MainWindow) -> None:
-    from wheremygb.gui.window import tip
+    from whereismygb.gui.window import tip
 
     assert tip("<b>x</b> & y\nz") == "<qt>&lt;b&gt;x&lt;/b&gt; &amp; y<br>z</qt>"
     assert tip("") == ""
@@ -848,8 +848,8 @@ def test_tooltips_and_message_boxes_are_plain_text(win: MainWindow) -> None:
 
 
 def test_scan_warnings_are_localized(qapp: QApplication) -> None:
-    from wheremygb.core.models import Notice
-    from wheremygb.gui import window as window_module
+    from whereismygb.core.models import Notice
+    from whereismygb.gui import window as window_module
 
     outcome = FakeBackend().scan(
         "C:\\", progress=lambda p: None, cancel=threading.Event(), on_phase=lambda p: None
@@ -975,7 +975,7 @@ class _FakeShell:
         self.pidl, self.hr_open, self.hr_init = pidl, hr_open, hr_init
 
     def select(self) -> Any:
-        from wheremygb.gui.window import ShellSelect
+        from whereismygb.gui.window import ShellSelect
 
         def rec(name: str, value: object) -> Callable[..., Any]:
             def call(*args: object) -> object:
@@ -994,7 +994,7 @@ class _FakeShell:
 
 
 def test_select_in_explorer_uses_the_shell_api_with_the_exact_path() -> None:
-    from wheremygb.gui.window import select_in_explorer
+    from whereismygb.gui.window import select_in_explorer
 
     path = "C:\\dev\\a,b\\my file, v2.txt"
     fake = _FakeShell()
@@ -1025,7 +1025,7 @@ def test_shell_select_failures() -> None:
 def test_select_in_explorer_falls_back_to_a_quoted_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from wheremygb.gui.window import select_in_explorer
+    from whereismygb.gui.window import select_in_explorer
 
     monkeypatch.setenv("SYSTEMROOT", "C:\\Windows")
 
@@ -1043,7 +1043,7 @@ def test_select_in_explorer_falls_back_to_a_quoted_command(
 def test_shell_select_load_matches_the_platform() -> None:
     import sys
 
-    from wheremygb.gui.window import ShellSelect
+    from whereismygb.gui.window import ShellSelect
 
     if sys.platform == "win32":
         assert callable(ShellSelect.load())
@@ -1109,8 +1109,8 @@ def test_smoke_mode_never_looks_at_folders_or_the_scan_db(
 ) -> None:
     import json
 
-    from wheremygb import __version__
-    from wheremygb.gui import backend as gui_backend
+    from whereismygb import __version__
+    from whereismygb.gui import backend as gui_backend
 
     def touched(*args: object, **kwargs: object) -> Any:
         raise AssertionError("smoke mode touched the disk")
@@ -1124,7 +1124,7 @@ def test_smoke_mode_never_looks_at_folders_or_the_scan_db(
     assert gui_app.main(["--lang", "en", "--smoke-out", str(out)]) == 0
     info = json.loads(out.read_text(encoding="utf-8"))
     assert info["smoke"] == "ok" and info["version"] == __version__
-    assert info["frozen"] is False and info["window_title"] == "WhereDidMyGBGo"
+    assert info["frozen"] is False and info["window_title"] == "WhereIsMyGB"
     assert info["icon_file"] is True and {16, 256} <= set(info["icon_sizes"])
     assert info["qt"] and info["pyside"] and info["platform"]
     assert sorted(info["documents"]) == ["lgpl", "license", "notices"]
@@ -1146,7 +1146,7 @@ def test_smoke_reports_bundled_documents_when_frozen(
         (internal / rel).parent.mkdir(parents=True, exist_ok=True)
         (internal / rel).write_text("x", encoding="utf-8")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(tmp_path / "WhereDidMyGBGo.exe"))
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "WhereIsMyGB-App.exe"))
     out = tmp_path / "smoke.json"
     assert gui_app.smoke("ko", str(out)) == 0
     info = json.loads(out.read_text(encoding="utf-8"))
@@ -1155,13 +1155,13 @@ def test_smoke_reports_bundled_documents_when_frozen(
 
 
 def test_smoke_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("WHEREMYGB_GUI_SMOKE", raising=False)
+    monkeypatch.delenv("WHEREISMYGB_GUI_SMOKE", raising=False)
     assert gui_app._smoke_args([]) == (False, None)
     assert gui_app._smoke_args(["--smoke"]) == (True, None)
     assert gui_app._smoke_args(["--smoke-out", "a.json"]) == (True, "a.json")
     assert gui_app._smoke_args(["--smoke-out=b.json"]) == (True, "b.json")
     assert gui_app._smoke_args(["--smoke-out"]) == (False, None)
-    monkeypatch.setenv("WHEREMYGB_GUI_SMOKE", "1")
+    monkeypatch.setenv("WHEREISMYGB_GUI_SMOKE", "1")
     assert gui_app._smoke_args([]) == (True, None)
 
 
@@ -1188,7 +1188,7 @@ def test_session_end_filter_refuses_only_while_moving(win: MainWindow) -> None:
     items move; Qt sees it at any other time, and other messages are never consumed."""
     import ctypes
 
-    from wheremygb.gui.shutdown import NATIVE_WINDOW_MESSAGE, WM_QUERYENDSESSION
+    from whereismygb.gui.shutdown import NATIVE_WINDOW_MESSAGE, WM_QUERYENDSESSION
 
     f = gui_app.session_end_filter(win)
     query = _msg(WM_QUERYENDSESSION)
@@ -1222,7 +1222,7 @@ def test_native_filter_consumes_a_real_message(qapp: QApplication) -> None:
     ``(True, 0)`` answer is accepted."""
     import ctypes
 
-    from wheremygb.gui.shutdown import NATIVE_WINDOW_MESSAGE, message_id
+    from whereismygb.gui.shutdown import NATIVE_WINDOW_MESSAGE, message_id
 
     wm_app_test = 0x8000 + 0x1D7  # WM_APP range: private to this process
     seen: list[tuple[bytes, int]] = []
@@ -1269,7 +1269,7 @@ def _blocked_window(backend: FakeBackend, block: _Block) -> MainWindow:
 
 
 def test_move_registers_a_shutdown_block_reason_while_it_runs(qapp: QApplication) -> None:
-    from wheremygb.trash.model import ItemResult, Outcome
+    from whereismygb.trash.model import ItemResult, Outcome
 
     block = _Block()
     during: list[bool] = []
@@ -1284,7 +1284,7 @@ def test_move_registers_a_shutdown_block_reason_while_it_runs(qapp: QApplication
     w.ask_confirm = lambda c: True  # type: ignore[method-assign]
     w.request_move()
     hwnd = int(w.winId())
-    reason = "WhereDidMyGBGo is moving items to the Recycle Bin. Wait until it finishes."
+    reason = "WhereIsMyGB is moving items to the Recycle Bin. Wait until it finishes."
     assert during == [True]
     assert block.calls == [
         ("create", hwnd, reason),
@@ -1313,7 +1313,7 @@ def test_move_registers_a_shutdown_block_reason_while_it_runs(qapp: QApplication
     k.show_results(k.backend.data)  # type: ignore[attr-defined]
     k.ask_confirm = lambda c: True  # type: ignore[method-assign]
     k.request_move()
-    assert ko.calls[0][2].startswith("WhereDidMyGBGo가 항목을 휴지통으로 옮기고 있어요")
+    assert ko.calls[0][2].startswith("WhereIsMyGB가 항목을 휴지통으로 옮기고 있어요")
     k.close()
 
 
@@ -1478,7 +1478,7 @@ def test_a_failed_drive_stays_visible_after_a_cancel(qapp: QApplication) -> None
     backend = FakeBackend(
         fail_scan={
             "C:\\": OSError(5, "Access is denied"),
-            "D:\\": WhereMyGBError("stopped", code="cancelled"),
+            "D:\\": WhereIsMyGBError("stopped", code="cancelled"),
         }
     )
     w = make_window(backend)
@@ -1548,7 +1548,7 @@ def test_ampersands_in_names_are_shown_literally(qapp: QApplication) -> None:
     )
 
     def inside(scan_uid: str, path: str, view: Any) -> Any:
-        from wheremygb.session.space import Inside, InsideEntry
+        from whereismygb.session.space import Inside, InsideEntry
 
         return Inside(path, 1, (InsideEntry(f"{path}\\R&D", "R&D", True, 1, 1),), ())
 
@@ -1744,7 +1744,7 @@ def _best(action: Callable[[], None], tries: int = 3) -> float:
 
 
 def large_window() -> MainWindow:
-    from wheremygb.session.explain import Grade
+    from whereismygb.session.explain import Grade
 
     groups = [("pyc", 3000, Grade.CHECK, True, False), *BIG_GROUPS]
     backend = FakeBackend(data=big_space_data(groups=groups))
@@ -1888,7 +1888,7 @@ def test_busy_messages_are_never_stacked(win: MainWindow) -> None:
 
 def test_a_full_history_page_fills_quickly(qapp: QApplication) -> None:
     from fixtures.trash import NOW_S
-    from wheremygb.trash.history import History, HistoryEntry
+    from whereismygb.trash.history import History, HistoryEntry
 
     entries = [
         HistoryEntry(
@@ -1963,7 +1963,7 @@ def test_member_and_confirmation_lists_paint_and_describe_their_rows(qapp: QAppl
 
 
 def test_locked_members_cannot_be_picked(qapp: QApplication) -> None:
-    from wheremygb.gui.presenter import MemberView
+    from whereismygb.gui.presenter import MemberView
 
     members = wd.MemberListModel()
     picked: list[tuple[str, bool]] = []

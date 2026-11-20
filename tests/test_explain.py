@@ -14,11 +14,11 @@ import pytest
 from fixtures.drive_db import write_tree
 from fixtures.system import make_ctx
 from fixtures.trees import TreeBuilder
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.rules.model import Localized
-from wheremygb.session import drives as session_drives
-from wheremygb.session import space as space_mod
-from wheremygb.session.explain import (
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.rules.model import Localized
+from whereismygb.session import drives as session_drives
+from whereismygb.session import space as space_mod
+from whereismygb.session.explain import (
     Grade,
     block_text,
     category_of,
@@ -27,9 +27,9 @@ from wheremygb.session.explain import (
     grade_for,
     grade_label,
 )
-from wheremygb.store.queries import FindingRow
-from wheremygb.trash.model import Reason
-from wheremygb.trash.service import Excluded
+from whereismygb.store.queries import FindingRow
+from whereismygb.trash.model import Reason
+from whereismygb.trash.service import Excluded
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 

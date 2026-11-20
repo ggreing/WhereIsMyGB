@@ -10,23 +10,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **New name: WhereDidMyGBGo** (ADR-0012), the question the app answers: "where did my
-  GB go?". Everything is renamed; the project is unreleased, so nothing keeps the old
+- **New name: WhereIsMyGB** (ADR-0012, ADR-0013), the question the app answers: "where
+  is my GB?". Everything is renamed; the project is unreleased, so nothing keeps the old
   names:
-  - the app, window and installer: Storage Advisor -> WhereDidMyGBGo
-    (`WhereDidMyGBGo.exe`, `WhereDidMyGBGo-<version>-setup-x64.exe`, installed in
-    `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`);
+  - the app, window and installer: Storage Advisor -> WhereIsMyGB
+    (`WhereIsMyGB-App.exe`, `WhereIsMyGB-<version>-setup-x64.exe`, installed in
+    `%LOCALAPPDATA%\Programs\WhereIsMyGB`);
   - the Python package and command: `storage-advisor` / `stadv` / `stadv-gui` ->
-    `wheremygb` / `wheremygb` / `wheremygb-gui` (import package `wheremygb`; console exe
-    and zip `wheremygb.exe`, `wheremygb-<version>-win-x64.zip`);
-  - environment variables `STADV_*` -> `WHEREMYGB_*` (`WHEREMYGB_HOME`, `WHEREMYGB_LANG`,
-    `WHEREMYGB_THEME`, ...);
-  - the data folder `%LOCALAPPDATA%\stadv` -> `%LOCALAPPDATA%\WhereDidMyGBGo`
-    (`WHEREMYGB_HOME\wheremygb-data` with an override). **Previous scan results and
+    `whereismygb` / `whereismygb` / `whereismygb-gui` (import package `whereismygb`; console exe
+    and zip `whereismygb.exe`, `whereismygb-<version>-win-x64.zip`);
+  - environment variables `STADV_*` -> `WHEREISMYGB_*` (`WHEREISMYGB_HOME`, `WHEREISMYGB_LANG`,
+    `WHEREISMYGB_THEME`, ...);
+  - the data folder `%LOCALAPPDATA%\stadv` -> `%LOCALAPPDATA%\WhereIsMyGB`
+    (`WHEREISMYGB_HOME\whereismygb-data` with an override). **Previous scan results and
     cleaning history are not carried over**: the app starts empty, and the old folder is
     left as it is for you to delete.
-- The installer upgrades an existing Storage Advisor install (same AppId) instead of
-  installing a second copy: the app moves to the new folder, and the old program files,
+- The installer upgrades an existing Storage Advisor or WhereDidMyGBGo (a 2026-11-12
+  test build) install (same AppId) instead of installing a second copy: the app moves to the new folder, and the old program files,
   uninstaller, Start menu and desktop shortcuts and PATH entry are removed (only those,
   by name); the finish page says where the old data folder is. Later upgrades keep their
   folder.

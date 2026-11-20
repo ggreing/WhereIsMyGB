@@ -6,7 +6,7 @@ PyPI 업로드, 릴리스 공개)은 모두 메인테이너가 직접 한다.
 
 ## 0. 먼저 정할 것
 
-- **저장소 URL**: `https://github.com/ggreing/WhereDidMyGBGo`로 가정했다. `pyproject.toml`의
+- **저장소 URL**: `https://github.com/ggreing/WhereIsMyGB`로 가정했다. `pyproject.toml`의
   `[project.urls]`, README 3종, `CHANGELOG.md` 끝의 링크, `packaging/release_notes.py`,
   `packaging/make_zip.py`가 이 주소를 쓴다. 이름을 바꾸면 이 파일들을 함께 고친다.
 - **패키지를 어디에 올릴지**: 워크플로 기본값은 다음과 같다.
@@ -19,9 +19,9 @@ PyPI 업로드, 릴리스 공개)은 모두 메인테이너가 직접 한다.
 
 ## 1. 저장소와 Actions 준비 (처음 한 번)
 
-1. GitHub에 **공개** 저장소 `ggreing/wheremygb`를 만든다. 빌드 출처 증명(artifact
+1. GitHub에 **공개** 저장소 `ggreing/whereismygb`를 만든다. 빌드 출처 증명(artifact
    attestation)은 Free/Pro 플랜에서 공개 저장소만 쓸 수 있다.
-2. `git remote add origin https://github.com/ggreing/WhereDidMyGBGo.git` 후 `main`을 push하고
+2. `git remote add origin https://github.com/ggreing/WhereIsMyGB.git` 후 `main`을 push하고
    CI(`ci.yml`)가 모두 통과하는지 확인한다(Windows/Linux/macOS × 3.12–3.14, `package` job).
 3. Settings → Actions → General
    - Workflow permissions: **Read repository contents** (기본 읽기 전용; 각 job이 필요한 권한만
@@ -50,9 +50,9 @@ Settings → Environments에서 두 개를 만든다.
 
 | 항목 | TestPyPI | PyPI |
 |---|---|---|
-| PyPI Project Name | `wheremygb` | `wheremygb` |
+| PyPI Project Name | `whereismygb` | `whereismygb` |
 | Owner | `ggreing` | `ggreing` |
-| Repository name | `wheremygb` | `wheremygb` |
+| Repository name | `whereismygb` | `whereismygb` |
 | Workflow name | `release.yml` | `release.yml` |
 | Environment name | `testpypi` | `pypi` |
 
@@ -61,7 +61,7 @@ Settings → Environments에서 두 개를 만든다.
 ## 4. 태그 전 점검
 
 - [ ] `main`의 최신 커밋에서 CI가 모두 녹색이다.
-- [ ] `src/wheremygb/__about__.py`의 `__version__`이 릴리스 버전과 같다.
+- [ ] `src/whereismygb/__about__.py`의 `__version__`이 릴리스 버전과 같다.
 - [ ] `CHANGELOG.md`에 `## [X.Y.Z] - YYYY-MM-DD` 절이 있고, 비어 있는 `## [Unreleased]`가 그
       위에 있다. 끝의 비교 링크도 고쳤다.
 - [ ] `uv lock --check`가 통과한다(CI의 `uv sync --locked`와 같은 조건).
@@ -71,10 +71,10 @@ Settings → Environments에서 두 개를 만든다.
   py -3.13 -m uv build --no-sources
   py -3.13 -m uv run --with twine twine check --strict dist/*.whl dist/*.tar.gz
   py -3.13 -m uv sync --locked --group build
-  py -3.13 -m uv run pyinstaller packaging/pyinstaller/wheremygb.spec --noconfirm --clean --distpath dist/pyinstaller --workpath build/pyinstaller
-  py -3.13 -m uv run python packaging/check_exe.py dist/pyinstaller/wheremygb
-  py -3.13 -m uv run python packaging/smoke_exe.py dist/pyinstaller/wheremygb/wheremygb.exe --scan-root .
-  py -3.13 -m uv run python packaging/make_zip.py dist/pyinstaller/wheremygb --out dist
+  py -3.13 -m uv run pyinstaller packaging/pyinstaller/whereismygb.spec --noconfirm --clean --distpath dist/pyinstaller --workpath build/pyinstaller
+  py -3.13 -m uv run python packaging/check_exe.py dist/pyinstaller/whereismygb
+  py -3.13 -m uv run python packaging/smoke_exe.py dist/pyinstaller/whereismygb/whereismygb.exe --scan-root .
+  py -3.13 -m uv run python packaging/make_zip.py dist/pyinstaller/whereismygb --out dist
   py -3.13 -m uv run python packaging/sha256sums.py dist/*.whl dist/*.tar.gz dist/*.zip --out dist/SHA256SUMS
   ```
 
@@ -92,7 +92,7 @@ Settings → Environments에서 두 개를 만든다.
 ## 5. 태그와 확인
 
 ```console
-git tag -a v0.0.1 -m "WhereDidMyGBGo 0.0.1 (unsigned preview)"
+git tag -a v0.0.1 -m "WhereIsMyGB 0.0.1 (unsigned preview)"
 git push origin v0.0.1
 ```
 
@@ -103,12 +103,12 @@ git push origin v0.0.1
 3. `dist`(ubuntu): wheel + sdist, `twine check --strict`, 카탈로그 포함 여부, 새 venv 설치 후 실행.
 4. `exe`(windows): python.org Python 3.13으로 PyInstaller onedir 빌드(UPX 없음) →
    `check_exe.py`(longPathAware, asInvoker, 버전 리소스, UPX 없음, 카탈로그·pywin32·라이선스
-   포함) → `smoke_exe.py`(읽기 전용 명령, 임시 `WHEREMYGB_HOME`) → zip.
+   포함) → `smoke_exe.py`(읽기 전용 명령, 임시 `WHEREISMYGB_HOME`) → zip.
 5. `installer`(windows): Inno Setup 6.7.4를 내려받아 SHA-256과 Authenticode 서명(Pyrsys B.V.)을
-   확인한 뒤 러너에 설치한다 → `build_installer.py`가 GUI onedir 빌드(`wheredidmygbgo.spec`) →
-   `check_exe.py`(창 모드 exe·아이콘, `wheremygb.exe`에 Qt 없음, 줄인 Qt가 별도 파일, 라이선스 문서) →
-   `smoke_gui_exe.py`(`WhereDidMyGBGo.exe --smoke`, offscreen, 아무것도 스캔하지 않음) → ISCC로
-   `WhereDidMyGBGo-<버전>-setup-x64.exe`를 만든다. 설치 프로그램은 실행하지 않는다.
+   확인한 뒤 러너에 설치한다 → `build_installer.py`가 GUI onedir 빌드(`whereismygb-app.spec`) →
+   `check_exe.py`(창 모드 exe·아이콘, `whereismygb.exe`에 Qt 없음, 줄인 Qt가 별도 파일, 라이선스 문서) →
+   `smoke_gui_exe.py`(`WhereIsMyGB-App.exe --smoke`, offscreen, 아무것도 스캔하지 않음) → ISCC로
+   `WhereIsMyGB-<버전>-setup-x64.exe`를 만든다. 설치 프로그램은 실행하지 않는다.
 6. `checksums`: zip, setup.exe, wheel, sdist의 `SHA256SUMS` 생성과 `sha256sum -c`,
    `actions/attest-build-provenance`로 빌드 출처 증명.
 7. `publish-testpypi` 또는 `publish-pypi`: 환경 승인 대기 → Trusted Publishing으로 업로드
@@ -124,19 +124,19 @@ git push origin v0.0.1
 
   ```console
   sha256sum -c SHA256SUMS
-  gh attestation verify WhereDidMyGBGo-0.0.1-setup-x64.exe --repo ggreing/wheremygb
-  gh attestation verify wheremygb-0.0.1-win-x64.zip --repo ggreing/wheremygb
-  gh attestation verify wheremygb-0.0.1-py3-none-any.whl --repo ggreing/wheremygb
-  gh attestation verify wheremygb-0.0.1.tar.gz --repo ggreing/wheremygb
+  gh attestation verify WhereIsMyGB-0.0.1-setup-x64.exe --repo ggreing/whereismygb
+  gh attestation verify whereismygb-0.0.1-win-x64.zip --repo ggreing/whereismygb
+  gh attestation verify whereismygb-0.0.1-py3-none-any.whl --repo ggreing/whereismygb
+  gh attestation verify whereismygb-0.0.1.tar.gz --repo ggreing/whereismygb
   ```
 
-- [ ] 깨끗한 Windows(VM 권장)에서 zip을 풀고 `wheremygb.exe --version`, `doctor`를 실행한다.
+- [ ] 깨끗한 Windows(VM 권장)에서 zip을 풀고 `whereismygb.exe --version`, `doctor`를 실행한다.
       SmartScreen 경고가 README FAQ대로 나오는지 본다.
 - [ ] 같은 VM에서 아래 "설치 프로그램 수동 점검"을 한다.
-- [ ] wheel 설치 확인: `uv tool install <릴리스의 wheel URL>` 후 `wheremygb --version`.
+- [ ] wheel 설치 확인: `uv tool install <릴리스의 wheel URL>` 후 `whereismygb --version`.
       TestPyPI에서 직접 설치해 보려면 의존성은 PyPI에서 받도록 한다(TestPyPI에는 같은 이름의
       엉뚱한 패키지가 있을 수 있다):
-      `uv pip install --no-deps --index-url https://test.pypi.org/simple/ wheremygb==0.0.1`
+      `uv pip install --no-deps --index-url https://test.pypi.org/simple/ whereismygb==0.0.1`
       후 `uv pip install typer rich platformdirs pyyaml "pywin32==312; sys_platform == 'win32'"`.
 - [ ] 초안을 검토하고 **Publish release**를 누른다.
 
@@ -144,12 +144,12 @@ git push origin v0.0.1
 
 `packaging/build_installer.py`가 다음을 차례로 한다. 결과물은 `dist/`·`build/`에만 생긴다.
 
-1. PyInstaller `packaging/pyinstaller/wheredidmygbgo.spec` → `dist/pyinstaller/WhereDidMyGBGo/`
-   (`WhereDidMyGBGo.exe` + `wheremygb.exe` + `_internal/`, onedir, UPX 없음)
-2. `packaging/check_exe.py dist/pyinstaller/WhereDidMyGBGo`
-3. `packaging/smoke_gui_exe.py dist/pyinstaller/WhereDidMyGBGo/WhereDidMyGBGo.exe`
-4. `ISCC.exe /DAppVersion=<버전> /DAppVersionNumeric=<X.Y.Z.0> ... packaging/installer/wheredidmygbgo.iss`
-   → `dist/WhereDidMyGBGo-<버전>-setup-x64.exe`
+1. PyInstaller `packaging/pyinstaller/whereismygb-app.spec` → `dist/pyinstaller/WhereIsMyGB/`
+   (`WhereIsMyGB-App.exe` + `whereismygb.exe` + `_internal/`, onedir, UPX 없음)
+2. `packaging/check_exe.py dist/pyinstaller/WhereIsMyGB`
+3. `packaging/smoke_gui_exe.py dist/pyinstaller/WhereIsMyGB/WhereIsMyGB-App.exe`
+4. `ISCC.exe /DAppVersion=<버전> /DAppVersionNumeric=<X.Y.Z.0> ... packaging/installer/whereismygb.iss`
+   → `dist/WhereIsMyGB-<버전>-setup-x64.exe`
 5. onedir과 setup.exe 크기, setup.exe의 SHA-256 출력
 
 ISCC는 `--iscc`, 환경 변수 `ISCC`, `build/tools/innosetup/ISCC.exe`, `PATH`, 기본 Inno Setup 6
@@ -182,25 +182,25 @@ py -3.13 -m uv run --no-sync python packaging/build_installer.py --iscc build\to
 
 - [ ] 일반 사용자 계정에서 setup.exe 실행: UAC 창이 뜨지 않는다. SmartScreen은 "추가 정보 → 실행".
 - [ ] 설치 언어 선택(영어·한국어·일본어) → 환영 화면(현재 사용자만, 관리자 불필요) → 라이선스 페이지(제3자 요약 + MIT 원문) → 정보 페이지(하는 일·하지 않는 일, 개인정보, 권한, 설치 내용·위치, 레지스트리, 데이터, 제거, 요구 사항) → 설치 위치
-      `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`, 작업(바탕 화면 아이콘, PATH 추가: 기본 해제).
-- [ ] 마지막 페이지의 "WhereDidMyGBGo 실행"(기본 체크)으로 창이 열린다. 작업 표시줄 아이콘이 새
+      `%LOCALAPPDATA%\Programs\WhereIsMyGB`, 작업(바탕 화면 아이콘, PATH 추가: 기본 해제).
+- [ ] 마지막 페이지의 "WhereIsMyGB 실행"(기본 체크)으로 창이 열린다. 작업 표시줄 아이콘이 새
       아이콘이다. 진단·정보 화면의 세 문서 버튼이 설치 폴더의 파일을 연다.
-- [ ] 시작 메뉴에 WhereDidMyGBGo가 있다. PATH 작업을 골랐다면 새 터미널에서 `wheremygb --version`.
+- [ ] 시작 메뉴에 WhereIsMyGB가 있다. PATH 작업을 골랐다면 새 터미널에서 `whereismygb --version`.
 - [ ] `HKLM`에 아무것도 생기지 않았다. 제거 항목은 `HKCU\...\Uninstall\{C133E468-...}_is1`.
 - [ ] 앱을 켠 채로 같은 setup.exe를 다시 실행(업그레이드): 앱을 닫겠다고 묻고 정상 설치된다.
 - [ ] 이전 이름 설치에서 업그레이드(ADR-0012): 0.0.1 프리뷰 설치 프로그램으로 설치하고(PATH 작업과
-      바탕 화면 아이콘 선택) 새 setup.exe를 실행한다. 폴더 화면 없이 `%LOCALAPPDATA%\Programs\WhereDidMyGBGo`에
+      바탕 화면 아이콘 선택) 새 setup.exe를 실행한다. 폴더 화면 없이 `%LOCALAPPDATA%\Programs\WhereIsMyGB`에
       설치되고, 예전 설치 폴더와 예전 이름의 시작 메뉴·바탕 화면 바로 가기가 사라지며, 설정 > 앱에는
-      WhereDidMyGBGo 하나만 있다. PATH에는 새 폴더만 있다. 마침 화면이 예전 데이터 폴더를 알려 주고,
+      WhereIsMyGB 하나만 있다. PATH에는 새 폴더만 있다. 마침 화면이 예전 데이터 폴더를 알려 주고,
       그 폴더는 그대로다. 이어서 제거하면 새 폴더가 사라진다.
 - [ ] 설정 > 앱에서 제거: 설치 폴더가 사라지고, PATH에서 그 항목만 빠지며(다른 항목은 그대로),
-      `%LOCALAPPDATA%\WhereDidMyGBGo`는 남는다는 안내가 나오고 실제로 남아 있다.
+      `%LOCALAPPDATA%\WhereIsMyGB`는 남는다는 안내가 나오고 실제로 남아 있다.
 
 ## 6. 수동 거부 매트릭스 (DESIGN §7.5) — 아직 수행하지 않음
 
 실제 휴지통을 쓰는 검사이므로 **버릴 수 있는 Windows VM에서만** 한다. 개발 PC에서는 하지 않는다
 (이 PC는 OneDrive/필터 드라이버 근처의 대량 I/O로 BSOD가 난 적이 있다). 각 항목마다 작은 테스트
-폴더를 만들고 `wheremygb scan <폴더>` → `wheremygb clean --select <핸들> --execute --yes`를 실행한다.
+폴더를 만들고 `whereismygb scan <폴더>` → `whereismygb clean --select <핸들> --execute --yes`를 실행한다.
 기대 결과는 모두 **거부(exit 3), 아무것도 이동하지 않음, `audit.jsonl`에 거부 기록**이다.
 
 | # | 상황 | 준비 | 결과 |
@@ -217,7 +217,7 @@ py -3.13 -m uv run --no-sync python packaging/build_installer.py --iscc build\to
 | 10 | 관리자 권한 실행 | 관리자 터미널에서 `clean --execute` | 거부(권한 정책 §7.4) |
 
 - [ ] 1–10 결과와 Windows 빌드 번호를 릴리스 이슈에 기록했다.
-- [ ] 같은 VM에서 `WHEREMYGB_TEST_RECYCLE=1 uv run pytest tests/test_trash_recycle_real.py`를 돌렸다.
+- [ ] 같은 VM에서 `WHEREISMYGB_TEST_RECYCLE=1 uv run pytest tests/test_trash_recycle_real.py`를 돌렸다.
 
 ## 7. 릴리스 후
 

@@ -28,7 +28,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from fixtures.trash import NOW_S, item
-from wheremygb.core.models import (
+from whereismygb.core.models import (
     Media,
     ProgressCallback,
     ScanProgress,
@@ -36,19 +36,19 @@ from wheremygb.core.models import (
     ScanStats,
     ScanStatus,
 )
-from wheremygb.doctor.checks import Check, DoctorReport, Status
-from wheremygb.gui.backend import CleanStatus, MoveReport, SpaceData, Suggestion
-from wheremygb.platform.drives import DriveInfo, DriveStatus
-from wheremygb.platform.recycle import StorageSense
-from wheremygb.scan.service import PhaseCallback, ScanOutcome
-from wheremygb.session.clean import CleanSummary, Confirmed, MultiSummary, ScanRun
-from wheremygb.session.drives import DriveChoice
-from wheremygb.session.explain import Explanation, Grade, Guidance
-from wheremygb.session.space import DriveSpace, Inside, InsideEntry, SpaceItem, SpaceView
-from wheremygb.store.queries import FindingRow
-from wheremygb.trash.history import History, HistoryEntry
-from wheremygb.trash.model import Item, ItemResult, Outcome
-from wheremygb.trash.service import Excluded, VolumePlan
+from whereismygb.doctor.checks import Check, DoctorReport, Status
+from whereismygb.gui.backend import CleanStatus, MoveReport, SpaceData, Suggestion
+from whereismygb.platform.drives import DriveInfo, DriveStatus
+from whereismygb.platform.recycle import StorageSense
+from whereismygb.scan.service import PhaseCallback, ScanOutcome
+from whereismygb.session.clean import CleanSummary, Confirmed, MultiSummary, ScanRun
+from whereismygb.session.drives import DriveChoice
+from whereismygb.session.explain import Explanation, Grade, Guidance
+from whereismygb.session.space import DriveSpace, Inside, InsideEntry, SpaceItem, SpaceView
+from whereismygb.store.queries import FindingRow
+from whereismygb.trash.history import History, HistoryEntry
+from whereismygb.trash.model import Item, ItemResult, Outcome
+from whereismygb.trash.service import Excluded, VolumePlan
 
 __all__ = [
     "BIG_GROUPS",

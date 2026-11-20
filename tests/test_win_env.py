@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from wheremygb.platform import win_env
+from whereismygb.platform import win_env
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only probe")
 non_windows_only = pytest.mark.skipif(sys.platform == "win32", reason="non-Windows fallback")

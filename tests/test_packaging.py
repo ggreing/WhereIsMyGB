@@ -70,7 +70,7 @@ def test_ui_access_fails(check_exe: ModuleType) -> None:
 
 
 def test_source_version_matches_package(check_exe: ModuleType) -> None:
-    from wheremygb import __version__
+    from whereismygb import __version__
 
     assert check_exe.source_version() == __version__
 

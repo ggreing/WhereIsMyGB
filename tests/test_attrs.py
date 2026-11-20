@@ -8,9 +8,9 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from wheremygb.core import attrs as a
-from wheremygb.core.attrs import EntryKind, classify_entry
-from wheremygb.core.models import DirFlags, FileFlags
+from whereismygb.core import attrs as a
+from whereismygb.core.attrs import EntryKind, classify_entry
+from whereismygb.core.models import DirFlags, FileFlags
 
 DIR = a.FILE_ATTRIBUTE_DIRECTORY
 RP = a.FILE_ATTRIBUTE_REPARSE_POINT

@@ -7,14 +7,14 @@ Usage (Windows, from the repository root)::
 
 Steps:
 
-1. PyInstaller ``packaging/pyinstaller/wheredidmygbgo.spec`` ->
-   ``dist/pyinstaller/WhereDidMyGBGo/`` (``WhereDidMyGBGo.exe`` + ``wheremygb.exe``, onedir);
+1. PyInstaller ``packaging/pyinstaller/whereismygb-app.spec`` ->
+   ``dist/pyinstaller/WhereIsMyGB/`` (``WhereIsMyGB-App.exe`` + ``whereismygb.exe``, onedir);
 2. ``packaging/check_exe.py`` on that folder (manifests, version resources, windowed GUI
-   exe with icon, no Qt in ``wheremygb.exe``, trimmed Qt as separate files, licence texts);
-3. ``packaging/smoke_gui_exe.py`` (``WhereDidMyGBGo.exe --smoke`` offscreen; nothing is
+   exe with icon, no Qt in ``whereismygb.exe``, trimmed Qt as separate files, licence texts);
+3. ``packaging/smoke_gui_exe.py`` (``WhereIsMyGB-App.exe --smoke`` offscreen; nothing is
    scanned);
-4. ``ISCC.exe /DAppVersion=<version> ... packaging/installer/wheredidmygbgo.iss`` ->
-   ``dist/WhereDidMyGBGo-<version>-setup-x64.exe``;
+4. ``ISCC.exe /DAppVersion=<version> ... packaging/installer/whereismygb.iss`` ->
+   ``dist/WhereIsMyGB-<version>-setup-x64.exe``;
 5. prints the size of the onedir folder and of the setup, and the setup's SHA-256.
 
 The installer is compiled, never run. ISCC is looked up in this order: ``--iscc``, the
@@ -40,10 +40,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = ROOT / "packaging" / "pyinstaller" / "wheredidmygbgo.spec"
-ISS = ROOT / "packaging" / "installer" / "wheredidmygbgo.iss"
+SPEC = ROOT / "packaging" / "pyinstaller" / "whereismygb-app.spec"
+ISS = ROOT / "packaging" / "installer" / "whereismygb.iss"
 DIST = ROOT / "dist"
-BUNDLE = DIST / "pyinstaller" / "WhereDidMyGBGo"
+BUNDLE = DIST / "pyinstaller" / "WhereIsMyGB"
 WORK = ROOT / "build" / "pyinstaller-gui"
 
 # The Inno Setup build that compiles release installers (pinned; see release.yml).
@@ -65,7 +65,7 @@ INNOEXTRACT_SHA256 = "6989342c9b026a00a72a38f23b62a8e6a22cc5de69805cf47d68ac2fec
 
 
 def source_version() -> str:
-    about = (ROOT / "src" / "wheremygb" / "__about__.py").read_text(encoding="utf-8")
+    about = (ROOT / "src" / "whereismygb" / "__about__.py").read_text(encoding="utf-8")
     match = re.search(r'^__version__ = "([^"]+)"$', about, re.MULTILINE)
     if match is None:
         raise SystemExit("cannot read __version__ from __about__.py")
@@ -81,7 +81,7 @@ def numeric_version(version: str) -> str:
 
 
 def setup_name(version: str) -> str:
-    return f"WhereDidMyGBGo-{version}-setup-x64.exe"
+    return f"WhereIsMyGB-{version}-setup-x64.exe"
 
 
 def sha256(path: Path) -> str:
@@ -160,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         [
             py,
             str(ROOT / "packaging" / "smoke_gui_exe.py"),
-            str(BUNDLE / "WhereDidMyGBGo.exe"),
+            str(BUNDLE / "WhereIsMyGB-App.exe"),
             "--version",
             version,
         ]

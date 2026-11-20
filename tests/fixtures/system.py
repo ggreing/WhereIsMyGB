@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from wheremygb.rules import keys
-from wheremygb.rules.context import JudgeContext
-from wheremygb.rules.templates import TemplateContext
+from whereismygb.rules import keys
+from whereismygb.rules.context import JudgeContext
+from whereismygb.rules.templates import TemplateContext
 
 __all__ = ["NOW_NS", "fake_known_folders", "make_ctx"]
 

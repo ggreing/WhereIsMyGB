@@ -15,7 +15,7 @@ from PySide6.QtCore import QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from wheremygb.gui import mark  # noqa: E402
+from whereismygb.gui import mark  # noqa: E402
 
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 
@@ -115,12 +115,12 @@ def test_paint_mark_uses_the_brand_colours(qapp: QApplication, size: int) -> Non
 
 @pytest.mark.parametrize("name", ["light", "dark"])
 def test_nav_rail_header_shows_the_mark_and_the_name(qapp: QApplication, name: str) -> None:
-    from wheremygb.gui import widgets as wd
+    from whereismygb.gui import widgets as wd
 
     wd.apply_theme(qapp, name)
     rail = wd.NavRail([("drives", "drive", "Drives")], "trust")
     try:
-        assert rail.brand_label.text() == "WhereDidMyGBGo"
+        assert rail.brand_label.text() == "WhereIsMyGB"
         size = rail.mark.width()
         assert rail.mark.height() == size == wd._BrandMark.SIZE
         pix = rail.mark.grab().toImage()

@@ -9,7 +9,7 @@ Usage (from the repository root)::
 
 Safety (this tool must never touch the user's drives, profile or Recycle Bin):
 
-* everything lives under ``build/demo`` (sample tree, ``WHEREMYGB_HOME``, a fake Recycle Bin
+* everything lives under ``build/demo`` (sample tree, ``WHEREISMYGB_HOME``, a fake Recycle Bin
   folder) and is deleted at the end;
 * the drive list comes from a fake ``DriveApi`` (``C:`` nearly full, ``D:``, an exFAT
   ``E:``); the real drive enumeration is disabled. The ``C:\`` and ``D:\`` scans are
@@ -40,7 +40,7 @@ if DEMO.exists():
 (DEMO / "home").mkdir(parents=True)
 (DEMO / "fake-bin").mkdir()
 OUT.mkdir(parents=True, exist_ok=True)
-os.environ["WHEREMYGB_HOME"] = str(DEMO / "home")
+os.environ["WHEREISMYGB_HOME"] = str(DEMO / "home")
 for _k in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
     os.environ.pop(_k, None)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -95,16 +95,16 @@ from fixtures.doctor import fake_probes  # noqa: E402
 from fixtures.drive_db import write_tree  # noqa: E402
 from fixtures.system import fake_known_folders, make_ctx  # noqa: E402
 from fixtures.trees import DAY_NS, TreeBuilder  # noqa: E402
-from wheremygb.core.models import (  # noqa: E402
+from whereismygb.core.models import (  # noqa: E402
     DriveType,
     FsType,
     Media,
     ScanProgress,
     VolumeInfo,
 )
-from wheremygb.platform import drives as platform_drives  # noqa: E402
-from wheremygb.platform import recycle  # noqa: E402
-from wheremygb.rules import context  # noqa: E402
+from whereismygb.platform import drives as platform_drives  # noqa: E402
+from whereismygb.platform import recycle  # noqa: E402
+from whereismygb.rules import context  # noqa: E402
 
 context.known_folders_provider = lambda: fake_known_folders(PROFILE)  # type: ignore[assignment]
 context.user_env_provider = lambda name: None  # type: ignore[assignment]
@@ -140,8 +140,8 @@ DRIVE_API = platform_drives.DriveApi(
 )
 
 # -- fabricated whole-drive scans (path strings only, judged by the real rules) ----------------
-from wheremygb.rules.loader import load_builtin_rules  # noqa: E402
-from wheremygb.store.schema import SCAN_DB_NAME  # noqa: E402
+from whereismygb.rules.loader import load_builtin_rules  # noqa: E402
+from whereismygb.store.schema import SCAN_DB_NAME  # noqa: E402
 
 CATALOG = [r for r in load_builtin_rules() if "windows" in r.platforms]
 U = "Users/minjun"
@@ -199,7 +199,7 @@ def d_drive() -> TreeBuilder:
 
 
 DB = DEMO / "home"
-from wheremygb.core.appdirs import ensure_dirs, resolve_dirs  # noqa: E402
+from whereismygb.core.appdirs import ensure_dirs, resolve_dirs  # noqa: E402
 
 dirs = ensure_dirs(resolve_dirs())
 db_path = dirs.cache / SCAN_DB_NAME
@@ -210,14 +210,14 @@ d_scan = write_tree(db_path, d_drive().build(), make_ctx(PROFILE, scan_root="D:\
 from PySide6.QtCore import QCoreApplication  # noqa: E402
 
 from test_clean_cmd import MovingRecycler, make_runtime  # noqa: E402
-from wheremygb.gui import app as gui_app  # noqa: E402
-from wheremygb.gui.backend import Suggestion, SystemBackend  # noqa: E402
-from wheremygb.gui.presenter import ScanRunView, drive_cards, scan_targets  # noqa: E402
-from wheremygb.gui.tasks import InlineRunner  # noqa: E402
-from wheremygb.gui.window import ConfirmDialog, MainWindow  # noqa: E402
-from wheremygb.platform.recycle import StorageSense  # noqa: E402
-from wheremygb.session.explain import Grade  # noqa: E402
-from wheremygb.trash.service import VolumePlan  # noqa: E402
+from whereismygb.gui import app as gui_app  # noqa: E402
+from whereismygb.gui.backend import Suggestion, SystemBackend  # noqa: E402
+from whereismygb.gui.presenter import ScanRunView, drive_cards, scan_targets  # noqa: E402
+from whereismygb.gui.tasks import InlineRunner  # noqa: E402
+from whereismygb.gui.window import ConfirmDialog, MainWindow  # noqa: E402
+from whereismygb.platform.recycle import StorageSense  # noqa: E402
+from whereismygb.session.explain import Grade  # noqa: E402
+from whereismygb.trash.service import VolumePlan  # noqa: E402
 
 rec = MovingRecycler(DEMO / "fake-bin")
 

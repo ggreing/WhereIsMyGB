@@ -15,16 +15,16 @@ import pytest
 from fixtures.system import NOW_NS, fake_known_folders, make_ctx
 from fixtures.trees import DAY_NS, TreeBuilder
 from test_store_writer import preflight
-from wheremygb.core import paths
-from wheremygb.core.models import FindingRecord
-from wheremygb.rules import context, keys
-from wheremygb.rules.context import JudgeContext, gather_context
-from wheremygb.rules.engine import Judgement, judge
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.rules.matchers import compile_rules
-from wheremygb.rules.model import Rule
-from wheremygb.rules.schema import validate_document
-from wheremygb.rules.tree import TreeView
+from whereismygb.core import paths
+from whereismygb.core.models import FindingRecord
+from whereismygb.rules import context, keys
+from whereismygb.rules.context import JudgeContext, gather_context
+from whereismygb.rules.engine import Judgement, judge
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.rules.matchers import compile_rules
+from whereismygb.rules.model import Rule
+from whereismygb.rules.schema import validate_document
+from whereismygb.rules.tree import TreeView
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 
@@ -334,20 +334,20 @@ def test_install_folders_are_tool_folders() -> None:
     ctx = gather_context(now_ns=NOW_NS)
     for p in (sys.prefix, sys.base_prefix):
         assert keys.string_key(p) in ctx.tool_dir_keys
-    import wheremygb
+    import whereismygb
 
-    pkg = keys.string_key(os.path.dirname(wheremygb.__file__))  # noqa: PTH120
+    pkg = keys.string_key(os.path.dirname(whereismygb.__file__))  # noqa: PTH120
     assert pkg in ctx.tool_dir_keys
 
 
 def test_frozen_exe_folder_is_a_tool_folder(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # PyInstaller onedir: wheremygb.exe sits one level above sys.prefix (<app>\_internal).
-    app = tmp_path / "wheremygb"
+    # PyInstaller onedir: whereismygb.exe sits one level above sys.prefix (<app>\_internal).
+    app = tmp_path / "whereismygb"
     (app / "_internal").mkdir(parents=True)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
-    monkeypatch.setattr(sys, "executable", str(app / "wheremygb.exe"))
+    monkeypatch.setattr(sys, "executable", str(app / "whereismygb.exe"))
     ctx = gather_context(now_ns=NOW_NS)
     canon = paths.canonical(str(app))
     assert keys.string_key(canon) in ctx.tool_dir_keys
@@ -448,8 +448,8 @@ def test_contents_child_is_counted_once() -> None:
 
 
 def test_protected_items_are_not_grouped_under_a_cache_rule() -> None:
-    from wheremygb.cli.findings_view import group_findings
-    from wheremygb.store.queries import FindingRow
+    from whereismygb.cli.findings_view import group_findings
+    from whereismygb.store.queries import FindingRow
 
     by_id = {r.id: r for r in CAT}
 

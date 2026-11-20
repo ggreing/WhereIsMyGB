@@ -1,4 +1,4 @@
-r"""``wheremygb report --plan`` (DESIGN §10.3): ranking and merging of Recycle Bin groups and
+r"""``whereismygb report --plan`` (DESIGN §10.3): ranking and merging of Recycle Bin groups and
 native-command steps, exclusions, the capacity/usage/Storage Sense footer, JSON and the
 CLI. Scans are synthetic (``fixtures.scandb``); the process list, the volume probes and
 Storage Sense are fakes. Nothing touches the real Recycle Bin or registry."""
@@ -17,14 +17,14 @@ from typer.testing import CliRunner
 
 from fixtures.scandb import Spec, write_scan
 from fixtures.trash import NOW_S, volume_probe
-from wheremygb.cli import plan_view
-from wheremygb.cli.app import app
-from wheremygb.core.appdirs import ensure_dirs, resolve_dirs
-from wheremygb.platform.recycle import StorageSense
-from wheremygb.rules import protected
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
-from wheremygb.trash.service import CleanRefusedError
+from whereismygb.cli import plan_view
+from whereismygb.cli.app import app
+from whereismygb.core.appdirs import ensure_dirs, resolve_dirs
+from whereismygb.platform.recycle import StorageSense
+from whereismygb.rules import protected
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.trash.service import CleanRefusedError
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths")
 
@@ -151,7 +151,7 @@ def write(db: Path, specs: list[Spec], finished: int = NOW_S - 60) -> str:
 def build(db: Path, lang: str = "en") -> plan_view.ExecutionPlan:
     conn = open_scan_db(db, readonly=True)
     try:
-        from wheremygb.store import queries
+        from whereismygb.store import queries
 
         row = queries.latest_scan(conn)
         assert row is not None
@@ -257,7 +257,7 @@ def test_text_output_en_and_ko(tmp_path: Path) -> None:
     assert "application running (msedge.exe x2)" in out
     assert "sync folder: needs --allow-sync-root" in out
     assert "(--allow-sync-root)" not in out
-    assert "path too long" in out and "wheremygb never runs the commands above" in out
+    assert "path too long" in out and "whereismygb never runs the commands above" in out
     ko = render(build(db, "ko"), "ko")
     assert "실행 계획" in ko and "휴지통 (g2:" in ko and "명령: ollama" in ko
     assert "핸들로 선택" in ko and "관리자 권한 필요" in ko and "직접 실행하세요" in ko
@@ -297,7 +297,7 @@ def test_empty_plan_still_shows_bin_usage(tmp_path: Path, monkeypatch: pytest.Mo
     assert plan.recoverable_days is None
     out = render(plan, "en")
     assert "Nothing to plan" in out and "Recycle Bin C:\\ is empty." in out
-    assert "wheremygb never runs" not in out
+    assert "whereismygb never runs" not in out
     monkeypatch.setattr(plan_view, "volume_probe_factory", lambda: volume_probe(capacity_mb=None))
     assert build(db).usage == []
 
@@ -332,7 +332,7 @@ def test_not_current_scan_is_refused(tmp_path: Path) -> None:
     conn.close()
     conn2 = open_scan_db(db, readonly=True)
     try:
-        from wheremygb.store import queries
+        from whereismygb.store import queries
 
         row = queries.scan_by_uid(conn2, conn2.execute("SELECT scan_uid FROM scan").fetchone()[0])
         assert row is not None
@@ -394,7 +394,7 @@ def test_cli_report_plan(tmp_path: Path) -> None:
 
 def test_cli_report_plan_errors(tmp_path: Path) -> None:
     result = runner.invoke(app, ["report", "--plan", "--json"])
-    assert result.exit_code == 1 and "wheremygb scan" in result.output
+    assert result.exit_code == 1 and "whereismygb scan" in result.output
     cli_scan(SPECS[:1])
     dirs = resolve_dirs()
     conn = sqlite3.connect(dirs.cache / SCAN_DB_NAME)

@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.trash import shellop
-from wheremygb.trash.shellop import (
+from whereismygb.trash import shellop
+from whereismygb.trash.shellop import (
     E_ABORT,
     OPERATION_FLAGS,
     ComApi,
@@ -239,7 +239,7 @@ def test_real_pywin32_glue_builds_objects_without_performing(tmp_path: Path) -> 
     reads the item's path back. ``PerformOperations`` is never called: nothing moves."""
     import pywintypes
 
-    target = tmp_path / "wheremygb-m3-glue.txt"
+    target = tmp_path / "whereismygb-m3-glue.txt"
     target.write_text("glue")
     out: dict[str, object] = {}
 

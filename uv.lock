@@ -828,7 +828,7 @@ wheels = [
 ]
 
 [[package]]
-name = "wheremygb"
+name = "whereismygb"
 source = { editable = "." }
 dependencies = [
     { name = "platformdirs" },
@@ -855,7 +855,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "types-pyyaml" },
-    { name = "wheremygb", extra = ["gui"] },
+    { name = "whereismygb", extra = ["gui"] },
 ]
 
 [package.metadata]
@@ -879,5 +879,5 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.1" },
     { name = "ruff", specifier = ">=0.17.3,<0.18" },
     { name = "types-pyyaml", specifier = ">=6.0.12" },
-    { name = "wheremygb", extras = ["gui"] },
+    { name = "whereismygb", extras = ["gui"] },
 ]

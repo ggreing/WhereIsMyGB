@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core import paths
-from wheremygb.core.attrs import FILE_ATTRIBUTE_DIRECTORY, is_directory
-from wheremygb.platform import fileid, processes, recycle
-from wheremygb.platform.recycle import (
+from whereismygb.core import paths
+from whereismygb.core.attrs import FILE_ATTRIBUTE_DIRECTORY, is_directory
+from whereismygb.platform import fileid, processes, recycle
+from whereismygb.platform.recycle import (
     BITBUCKET_KEY,
     HKCU,
     HKLM,

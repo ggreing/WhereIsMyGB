@@ -12,7 +12,7 @@ Requirements: Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
 
 ```console
 uv sync                      # creates .venv and installs the dev dependency group
-uv run wheremygb --version
+uv run whereismygb --version
 ```
 
 On Windows, if `uv` is not on `PATH`, run it through the launcher: `py -3.13 -m uv sync`.

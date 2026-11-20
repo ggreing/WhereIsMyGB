@@ -1,6 +1,6 @@
 """CLI failure paths: Ctrl+C, partial scans, I/O errors, unresolvable paths, unsafe text.
 
-Trees, scan.db and the data dirs live under ``tmp_path`` (``WHEREMYGB_HOME`` from conftest).
+Trees, scan.db and the data dirs live under ``tmp_path`` (``WHEREISMYGB_HOME`` from conftest).
 """
 
 from __future__ import annotations
@@ -16,19 +16,19 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
-from wheremygb.cli import scan_cmd
-from wheremygb.cli._text import clean
-from wheremygb.cli.app import app
-from wheremygb.core import paths
-from wheremygb.core.appdirs import resolve_dirs
-from wheremygb.core.errors import WriterError
-from wheremygb.core.models import ScanStatus
-from wheremygb.scan import scanner as scanner_mod
-from wheremygb.scan import service
-from wheremygb.scan.scanner import ScandirScanner
-from wheremygb.scan.service import run_scan
-from wheremygb.store import queries
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.cli import scan_cmd
+from whereismygb.cli._text import clean
+from whereismygb.cli.app import app
+from whereismygb.core import paths
+from whereismygb.core.appdirs import resolve_dirs
+from whereismygb.core.errors import WriterError
+from whereismygb.core.models import ScanStatus
+from whereismygb.scan import scanner as scanner_mod
+from whereismygb.scan import service
+from whereismygb.scan.scanner import ScandirScanner
+from whereismygb.scan.service import run_scan
+from whereismygb.store import queries
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 runner = CliRunner()
 

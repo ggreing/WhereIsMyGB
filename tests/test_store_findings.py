@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 from test_store_writer import PLAN, ROOT, dir_rec, file_rec, preflight, read, scan_status, stats
-from wheremygb.core.errors import WriterError
-from wheremygb.core.models import FindingRecord, ScanStatus
-from wheremygb.store import queries
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
-from wheremygb.store.writer import Writer
+from whereismygb.core.errors import WriterError
+from whereismygb.core.models import FindingRecord, ScanStatus
+from whereismygb.store import queries
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.store.writer import Writer
 
 
 def _finding(scan_id: int, target_id: int, **kw: object) -> FindingRecord:

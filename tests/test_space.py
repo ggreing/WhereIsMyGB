@@ -15,12 +15,12 @@ import pytest
 from fixtures.drive_db import write_tree
 from fixtures.system import NOW_NS, make_ctx
 from fixtures.trees import DAY_NS, TreeBuilder
-from wheremygb.core import paths
-from wheremygb.core.models import FileFlags, ScanRow
-from wheremygb.rules.loader import load_builtin_rules
-from wheremygb.rules.model import Rule
-from wheremygb.session.explain import Grade
-from wheremygb.session.space import (
+from whereismygb.core import paths
+from whereismygb.core.models import FileFlags, ScanRow
+from whereismygb.rules.loader import load_builtin_rules
+from whereismygb.rules.model import Rule
+from whereismygb.session.explain import Grade
+from whereismygb.session.space import (
     SpaceItem,
     SpaceView,
     build_space,
@@ -28,9 +28,9 @@ from wheremygb.session.space import (
     load_inside,
     load_space,
 )
-from wheremygb.store import queries
-from wheremygb.store.schema import open_scan_db
-from wheremygb.trash.service import CleanRequest, build_plan
+from whereismygb.store import queries
+from whereismygb.store.schema import open_scan_db
+from whereismygb.trash.service import CleanRequest, build_plan
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows paths and catalog")
 
@@ -330,12 +330,12 @@ def test_unusable_scans_become_notices(db: Path, monkeypatch: pytest.MonkeyPatch
     assert [n.code for n in view.notices] == ["scan_not_found", "not_completed"]
     assert len(view.drives) == 1
     # A scan that is not current any more (another completed scan of the same root).
-    from wheremygb.trash import service
+    from whereismygb.trash import service
 
     def refuse(*_a: object, **_k: object) -> None:
         raise service.CleanRefusedError("not current", code="scan_not_current")
 
-    monkeypatch.setattr("wheremygb.session.space.build_plan", refuse)
+    monkeypatch.setattr("whereismygb.session.space.build_plan", refuse)
     view = load_space(db, [c.scan_uid], rules=RULES, lang="en")
     assert [n.code for n in view.notices] == ["scan_not_current"] and not view.items
 

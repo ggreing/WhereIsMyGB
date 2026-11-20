@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core import paths
-from wheremygb.core.attrs import (
+from whereismygb.core import paths
+from whereismygb.core.attrs import (
     FILE_ATTRIBUTE_RECALL_ON_OPEN,
     IO_REPARSE_TAG_DEDUP,
     IO_REPARSE_TAG_PROJFS,
@@ -24,8 +24,8 @@ from wheremygb.core.attrs import (
     may_measure_alloc,
     merge_probe_attrs,
 )
-from wheremygb.core.models import DriveType, FsType, Media
-from wheremygb.platform import fileid, media, volume
+from whereismygb.core.models import DriveType, FsType, Media
+from whereismygb.platform import fileid, media, volume
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows probe")
 non_windows_only = pytest.mark.skipif(sys.platform == "win32", reason="non-Windows fallback")
@@ -297,7 +297,7 @@ def test_may_measure_alloc(attrs: int, tag: int, allowed: bool) -> None:
 def test_compressed_size_never_calls_the_api_for_other_tags(
     monkeypatch: pytest.MonkeyPatch, tag: int
 ) -> None:
-    from wheremygb.platform import _win32 as w
+    from whereismygb.platform import _win32 as w
 
     calls: list[str] = []
     monkeypatch.setattr(w, "probe_attributes", lambda _p: (0x420, tag))
@@ -312,7 +312,7 @@ def test_compressed_size_never_calls_the_api_for_other_tags(
 
 @windows_only
 def test_compressed_size_measures_wof(monkeypatch: pytest.MonkeyPatch) -> None:
-    from wheremygb.platform import _win32 as w
+    from whereismygb.platform import _win32 as w
 
     calls: list[str] = []
     monkeypatch.setattr(w, "probe_attributes", lambda _p: (0x420, IO_REPARSE_TAG_WOF))
@@ -327,7 +327,7 @@ def test_compressed_size_measures_wof(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @windows_only
 def test_identity_never_opens_sync_entries(monkeypatch: pytest.MonkeyPatch) -> None:
-    from wheremygb.platform import _win32 as w
+    from whereismygb.platform import _win32 as w
 
     opened: list[str] = []
     monkeypatch.setattr(w, "probe_attributes", lambda _p: (0x431, 0x9000701A))
@@ -340,7 +340,7 @@ def test_identity_never_opens_sync_entries(monkeypatch: pytest.MonkeyPatch) -> N
 def test_probe_skips_direct_query_for_listed_placeholders(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from wheremygb.platform import _win32 as w
+    from whereismygb.platform import _win32 as w
 
     direct: list[str] = []
     monkeypatch.setattr(w, "find_entry", lambda _p: ("x", 0x400420, 0x9000001A))

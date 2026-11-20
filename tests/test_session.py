@@ -1,7 +1,7 @@
 """The UI-neutral ``session`` package and the GUI's real backend over it (DESIGN §10.5).
 
-``session.clean`` drives the same ``trash.service`` gates for ``wheremygb clean`` and the GUI;
-``gui.backend.SystemBackend.execute`` is ``wheremygb clean --select <handles> --execute``
+``session.clean`` drives the same ``trash.service`` gates for ``whereismygb clean`` and the GUI;
+``gui.backend.SystemBackend.execute`` is ``whereismygb clean --select <handles> --execute``
 with changed items skipped. Every tree here is a few files under ``tmp_path``; the
 runtime is the fake of ``test_clean_cmd`` (the "recycler" renames into ``tmp_path``).
 """
@@ -18,16 +18,16 @@ import pytest
 from fixtures.doctor import fake_probes
 from fixtures.trash import item
 from test_clean_cmd import MovingRecycler, _old, make_runtime, scan
-from wheremygb.core.appdirs import HOME_ENV, resolve_dirs
-from wheremygb.core.errors import ExitCode, LockBusyError, WhereMyGBError
-from wheremygb.core.lock import DataDirLock
-from wheremygb.core.models import ScanRow
-from wheremygb.gui.backend import CleanStatus, SmokeBackend, SystemBackend
-from wheremygb.gui.presenter import ResultsModel
-from wheremygb.platform.drives import DriveApi
-from wheremygb.platform.recycle import StorageSense
-from wheremygb.session import clean as session_clean
-from wheremygb.session.clean import (
+from whereismygb.core.appdirs import HOME_ENV, resolve_dirs
+from whereismygb.core.errors import ExitCode, LockBusyError, WhereIsMyGBError
+from whereismygb.core.lock import DataDirLock
+from whereismygb.core.models import ScanRow
+from whereismygb.gui.backend import CleanStatus, SmokeBackend, SystemBackend
+from whereismygb.gui.presenter import ResultsModel
+from whereismygb.platform.drives import DriveApi
+from whereismygb.platform.recycle import StorageSense
+from whereismygb.session import clean as session_clean
+from whereismygb.session.clean import (
     CleanSession,
     CleanSummary,
     Confirmed,
@@ -38,10 +38,10 @@ from wheremygb.session.clean import (
     never_confirm,
     total_size,
 )
-from wheremygb.session.plan import recoverable_days
-from wheremygb.trash.audit import read_records
-from wheremygb.trash.model import Item, ItemResult, Outcome, Reason
-from wheremygb.trash.service import (
+from whereismygb.session.plan import recoverable_days
+from whereismygb.trash.audit import read_records
+from whereismygb.trash.model import Item, ItemResult, Outcome, Reason
+from whereismygb.trash.service import (
     CleanRefusedError,
     CleanRequest,
     CleanUsageError,
@@ -75,9 +75,9 @@ def tree(tmp_path: Path) -> Path:
     for name in ("a", "b"):
         pyc = root / name / "__pycache__"
         pyc.mkdir(parents=True)
-        (pyc / f"wheremygb-gui-{name}.pyc").write_bytes(b"x" * 100)
+        (pyc / f"whereismygb-gui-{name}.pyc").write_bytes(b"x" * 100)
         (root / name / "m.py").write_text("x = 1\n")
-        _old(pyc / f"wheremygb-gui-{name}.pyc", pyc)
+        _old(pyc / f"whereismygb-gui-{name}.pyc", pyc)
     return root
 
 
@@ -181,7 +181,7 @@ def _backend(rec: MovingRecycler, **kw: object) -> SystemBackend:
 
 def _one_drive_api() -> DriveApi:
     """A fake ``C:`` only (no real drive is ever listed in tests)."""
-    from wheremygb.core.models import DriveType, FsType, Media, VolumeInfo
+    from whereismygb.core.models import DriveType, FsType, Media, VolumeInfo
 
     return DriveApi(
         logical_drives=lambda: 1 << 2,
@@ -242,7 +242,7 @@ def _age_scan(by_s: int) -> None:
     """Move the recorded times of every scan ``by_s`` seconds into the past."""
     import sqlite3
 
-    from wheremygb.store.schema import SCAN_DB_NAME
+    from whereismygb.store.schema import SCAN_DB_NAME
 
     conn = sqlite3.connect(resolve_dirs().cache / SCAN_DB_NAME)
     try:
@@ -341,12 +341,14 @@ def test_backend_reports_last_run_when_the_executor_fails(
     model = _scanned(_backend(rec), tree)
 
     def broken(*_a: object, **_k: object) -> object:
-        raise WhereMyGBError("the executor cannot start", code="executor_unavailable")
+        raise WhereIsMyGBError("the executor cannot start", code="executor_unavailable")
 
     monkeypatch.setattr(session_clean, "execute", broken)
     excluded: list[Excluded] = []
     report = _backend(rec).execute(model.confirmed(), lambda r: None, excluded.append)
-    assert isinstance(report.error, WhereMyGBError) and report.error.code == "executor_unavailable"
+    assert (
+        isinstance(report.error, WhereIsMyGBError) and report.error.code == "executor_unavailable"
+    )
     assert report.summary.runs and report.summary.results == () and rec.calls == []
 
 
@@ -372,7 +374,7 @@ def test_backend_status_and_empty_data(home: Path, rec: MovingRecycler) -> None:
 
 
 def test_backend_suggestions_and_sync_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    from wheremygb.gui import backend as gui_backend
+    from whereismygb.gui import backend as gui_backend
 
     calls: list[object] = []
     monkeypatch.setattr(gui_backend, "suggest_folders", lambda: calls.append(1) or [])
@@ -389,12 +391,12 @@ def test_backend_suggestions_and_sync_check(monkeypatch: pytest.MonkeyPatch) -> 
 def test_cli_never_imports_qt() -> None:
     code = (
         "import sys\n"
-        "import wheremygb.cli.app\n"
-        "import wheremygb.gui.app\n"
-        "import wheremygb.gui.backend\n"
-        "import wheremygb.gui.presenter\n"
-        "import wheremygb.gui.theme\n"
-        "import wheremygb.gui.icons\n"
+        "import whereismygb.cli.app\n"
+        "import whereismygb.gui.app\n"
+        "import whereismygb.gui.backend\n"
+        "import whereismygb.gui.presenter\n"
+        "import whereismygb.gui.theme\n"
+        "import whereismygb.gui.icons\n"
         "bad = [m for m in sys.modules if m.split('.')[0] in ('PySide6', 'shiboken6')]\n"
         "raise SystemExit(1 if bad else 0)\n"
     )
@@ -411,8 +413,8 @@ class _Pool:
 
 
 def _latest() -> ScanRow | None:
-    from wheremygb.store import queries
-    from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+    from whereismygb.store import queries
+    from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
 
     db = resolve_dirs().cache / SCAN_DB_NAME
     if not db.exists():
@@ -437,7 +439,7 @@ def test_gui_main_without_pyside6(
 ) -> None:
     import builtins
 
-    from wheremygb.gui import app as gui_app
+    from whereismygb.gui import app as gui_app
 
     real_import = builtins.__import__
 
@@ -448,14 +450,14 @@ def test_gui_main_without_pyside6(
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
     assert gui_app.main([]) == 1
-    assert 'pip install "wheremygb[gui]"' in capsys.readouterr().err
+    assert 'pip install "whereismygb[gui]"' in capsys.readouterr().err
 
 
-def test_wheremygb_gui_command(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_whereismygb_gui_command(monkeypatch: pytest.MonkeyPatch) -> None:
     from typer.testing import CliRunner
 
-    from wheremygb.cli.app import app
-    from wheremygb.gui import app as gui_app
+    from whereismygb.cli.app import app
+    from whereismygb.gui import app as gui_app
 
     seen: list[list[str]] = []
     monkeypatch.setattr(gui_app, "main", lambda argv=None: seen.append(list(argv or [])) or 0)
@@ -466,16 +468,16 @@ def test_wheremygb_gui_command(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_session_module_is_used_by_the_cli() -> None:
-    from wheremygb.cli import clean_cmd
+    from whereismygb.cli import clean_cmd
 
     assert clean_cmd.clean_session is session_clean.clean_session
 
 
 def test_finding_helpers_and_admin_rows() -> None:
     from fixtures.gui import finding
-    from wheremygb.rules.loader import load_rules
-    from wheremygb.session import plan as session_plan
-    from wheremygb.session.findings import risk_totals
+    from whereismygb.rules.loader import load_rules
+    from whereismygb.session import plan as session_plan
+    from whereismygb.session.findings import risk_totals
 
     rows = [
         finding(1, "C:\\a", default_selected=True, bulk_ok=True, reclaim=10),
@@ -503,49 +505,49 @@ def test_finding_helpers_and_admin_rows() -> None:
     assert cmds == [] and excluded == []  # admin-only, but not a rule/protected finding
 
 
-def test_wheremygb_gui_without_the_gui_package(
+def test_whereismygb_gui_without_the_gui_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A console exe that does not bundle wheremygb.gui (or a pip install without the
+    """A console exe that does not bundle whereismygb.gui (or a pip install without the
     extra) says what to do instead of failing with a traceback."""
     import builtins
 
     from typer.testing import CliRunner
 
-    from wheremygb.cli.app import app
-    from wheremygb.gui import app as gui_app
+    from whereismygb.cli.app import app
+    from whereismygb.gui import app as gui_app
 
     real_import = builtins.__import__
 
     def fake_import(name: str, *args: object, **kwargs: object) -> object:
-        if name.startswith("wheremygb.gui"):
-            raise ImportError("No module named 'wheremygb.gui'")
+        if name.startswith("whereismygb.gui"):
+            raise ImportError("No module named 'whereismygb.gui'")
         return real_import(name, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
     result = CliRunner().invoke(app, ["gui", "--lang", "en"])
-    assert result.exit_code == 1 and 'pip install "wheremygb[gui]"' in result.output
+    assert result.exit_code == 1 and 'pip install "whereismygb[gui]"' in result.output
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     result = CliRunner().invoke(app, ["gui", "--lang", "ko"])
-    assert result.exit_code == 1 and "WhereDidMyGBGo.exe" in result.output
+    assert result.exit_code == 1 and "WhereIsMyGB-App.exe" in result.output
     result = CliRunner().invoke(app, ["gui", "--lang", "xx"])
-    assert result.exit_code == 1 and "WhereDidMyGBGo.exe" in result.output
+    assert result.exit_code == 1 and "WhereIsMyGB-App.exe" in result.output
     monkeypatch.setattr(builtins, "__import__", real_import)
     assert "Start menu" in gui_app.unavailable_text("en", frozen=True)
     assert "pip install" in gui_app.unavailable_text("en", frozen=False)
 
 
 def test_console_spec_keeps_qt_out() -> None:
-    spec = (Path(__file__).parents[1] / "packaging" / "pyinstaller" / "wheremygb.spec").read_text(
+    spec = (Path(__file__).parents[1] / "packaging" / "pyinstaller" / "whereismygb.spec").read_text(
         encoding="utf-8"
     )
-    assert 'GUI_EXCLUDES = ["wheremygb.gui", "PySide6", "shiboken6"]' in spec
+    assert 'GUI_EXCLUDES = ["whereismygb.gui", "PySide6", "shiboken6"]' in spec
     assert "*GUI_EXCLUDES" in spec
-    assert 'not m.startswith("wheremygb.gui")' in spec
+    assert 'not m.startswith("whereismygb.gui")' in spec
 
 
 def test_unfinished_and_alarm_helpers() -> None:
-    from wheremygb.session.clean import is_alarm, is_unfinished
+    from whereismygb.session.clean import is_alarm, is_unfinished
 
     a = item("C:\\x\\a", fid=1)
     timeout_gone = ItemResult(a, Outcome.TIMEOUT, Reason.TIMEOUT, target_present=False)
@@ -566,7 +568,7 @@ def test_run_scan_honours_a_cancel_during_judging(
 ) -> None:
     """Cancel pressed while the rules run: the scan is aborted (code "cancelled") and
     nothing of it is kept."""
-    from wheremygb.scan import service
+    from whereismygb.scan import service
 
     cancel = threading.Event()
     real_judge = service._judge
@@ -577,7 +579,7 @@ def test_run_scan_honours_a_cancel_during_judging(
         return out
 
     monkeypatch.setattr(service, "_judge", judge_then_cancel)
-    with pytest.raises(WhereMyGBError) as exc:
+    with pytest.raises(WhereIsMyGBError) as exc:
         service.run_scan(tree, cancel=cancel)
     assert exc.value.code == "cancelled"
     assert _latest() is None
@@ -589,7 +591,7 @@ def test_run_scan_honours_a_cancel_during_judging(
 def _set_scan_uid(old: str, new: str) -> None:
     import sqlite3
 
-    from wheremygb.store.schema import SCAN_DB_NAME
+    from whereismygb.store.schema import SCAN_DB_NAME
 
     conn = sqlite3.connect(resolve_dirs().cache / SCAN_DB_NAME)
     try:
@@ -603,9 +605,9 @@ def _second_tree(tmp_path: Path) -> Path:
     root = tmp_path / "other"
     pyc = root / "c" / "__pycache__"
     pyc.mkdir(parents=True)
-    (pyc / "wheremygb-gui-c.pyc").write_bytes(b"z" * 100)
+    (pyc / "whereismygb-gui-c.pyc").write_bytes(b"z" * 100)
     (root / "c" / "m.py").write_text("x = 1\n")
-    _old(pyc / "wheremygb-gui-c.pyc", pyc)
+    _old(pyc / "whereismygb-gui-c.pyc", pyc)
     return root
 
 
@@ -705,7 +707,7 @@ def test_confirmed_scan_with_a_shared_prefix_is_planned_exactly(
             assert confirmed.plan.scan.scan_uid == items[0].scan_uid
             assert [i.handle for i in confirmed.items] == [i.handle for i in items]
             assert confirmed.excluded == [] and s.floor is ExitCode.OK
-    # wheremygb clean --select <short handle> keeps its prefix semantics: ambiguous, not found
+    # whereismygb clean --select <short handle> keeps its prefix semantics: ambiguous, not found
     with clean_session(CleanRequest(select=(first[0].handle,)), make_runtime(rec)) as s:
         plan = s.open()
     assert [e.reason for e in plan.excluded if e.handle == first[0].handle] == [

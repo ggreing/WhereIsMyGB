@@ -10,10 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core import paths
-from wheremygb.core.models import DirFlags, DirRecord, FileFlags, FileRecord, ScanStatus
-from wheremygb.store import queries
-from wheremygb.store.schema import SCAN_DB_NAME, open_scan_db
+from whereismygb.core import paths
+from whereismygb.core.models import DirFlags, DirRecord, FileFlags, FileRecord, ScanStatus
+from whereismygb.store import queries
+from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
 
 ROOT = "C:\\data" if sys.platform == "win32" else "/data"
 

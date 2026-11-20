@@ -1,8 +1,8 @@
-# UI 디자인: WhereDidMyGBGo 데스크톱 창
+# UI 디자인: WhereIsMyGB 데스크톱 창
 
 > 2026-11-11 화면 개편의 시각 체계다. 승인된 시안(드라이브 선택, 검사 중, 결과, 확인 창, 결과 다크 모드 다섯 장)을 Qt Widgets로 옮긴 결과를 기준으로 적었다. 동작과 안전 규칙은 DESIGN §10.5, 등급과 공간 보기는 §10.6, 제품 원칙은 `PRODUCT.md`에 있다.
 >
-> 코드: `src/wheremygb/gui/theme.py`(토큰, 글자 크기, 스타일 시트), `gui/icons.py`(아이콘), `gui/widgets.py`(직접 그리는 부품), `gui/window.py`(화면), `gui/presenter.py`(모든 문구와 규칙). 화면 확인: `packaging/capture_gui.py`.
+> 코드: `src/whereismygb/gui/theme.py`(토큰, 글자 크기, 스타일 시트), `gui/icons.py`(아이콘), `gui/widgets.py`(직접 그리는 부품), `gui/window.py`(화면), `gui/presenter.py`(모든 문구와 규칙). 화면 확인: `packaging/capture_gui.py`.
 
 ## 1. 원칙
 
@@ -14,7 +14,7 @@
 
 ## 2. 색 토큰
 
-모든 색은 `gui/theme.py`의 `Theme` 토큰이다. 표준 위젯은 토큰으로 만든 스타일 시트(`stylesheet()`)와 팔레트를, 직접 그리는 부품은 그리는 시점의 토큰(`widgets.current()`)을 쓴다. 다크 모드는 Windows 설정을 실시간으로 따른다(`QStyleHints.colorScheme`). `WHEREMYGB_THEME=light|dark`로 덮어쓸 수 있다.
+모든 색은 `gui/theme.py`의 `Theme` 토큰이다. 표준 위젯은 토큰으로 만든 스타일 시트(`stylesheet()`)와 팔레트를, 직접 그리는 부품은 그리는 시점의 토큰(`widgets.current()`)을 쓴다. 다크 모드는 Windows 설정을 실시간으로 따른다(`QStyleHints.colorScheme`). `WHEREISMYGB_THEME=light|dark`로 덮어쓸 수 있다.
 
 | 토큰 | 밝은 테마 | 어두운 테마 | 쓰임 |
 |---|---|---|---|
@@ -89,7 +89,7 @@
 
 | 부품 | 모양 | 상태 |
 |---|---|---|
-| 탐색 레일 (`NavRail`, `NavButton`) | 위에 표지(앱 아이콘과 같은 도망가는 유령, 32 px, 두 테마 모두 같은 브랜드 색) "WhereDidMyGBGo", 항목 넷, 아래에 안내 메모 | 현재: `accent_soft` 배경과 `accent` 글자. 꺼짐(검사·이동 중, 결과 없음): `ink3`, 70%. 좁은 창: 아이콘만, 이름은 툴팁 |
+| 탐색 레일 (`NavRail`, `NavButton`) | 위에 표지(앱 아이콘과 같은 도망가는 유령, 32 px, 두 테마 모두 같은 브랜드 색) "WhereIsMyGB", 항목 넷, 아래에 안내 메모 | 현재: `accent_soft` 배경과 `accent` 글자. 꺼짐(검사·이동 중, 결과 없음): `ink3`, 70%. 좁은 창: 아이콘만, 이름은 툴팁 |
 | 주 버튼 | `accent` 채움, 15 px 600 | 마우스 올림 `accent_hover`, 꺼짐 `bar` 바탕 |
 | 보조 버튼 | `panel`, 1 px `line` | 마우스 올림 `panel2` |
 | 링크 버튼 | 글자만 `accent` | 마우스 올림 밑줄 |

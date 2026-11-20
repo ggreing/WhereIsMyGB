@@ -17,14 +17,14 @@ import pytest
 from typer.testing import CliRunner
 
 from fixtures.golden_rules import build_rules_golden
-from wheremygb.cli.app import app
-from wheremygb.core import appdirs
-from wheremygb.rules import context
-from wheremygb.rules.loader import RuleSet, load_rules
-from wheremygb.scan.service import run_scan
-from wheremygb.store import queries
-from wheremygb.store.queries import FindingRow
-from wheremygb.store.schema import open_scan_db
+from whereismygb.cli.app import app
+from whereismygb.core import appdirs
+from whereismygb.rules import context
+from whereismygb.rules.loader import RuleSet, load_rules
+from whereismygb.scan.service import run_scan
+from whereismygb.store import queries
+from whereismygb.store.queries import FindingRow
+from whereismygb.store.schema import open_scan_db
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows golden tree")
 

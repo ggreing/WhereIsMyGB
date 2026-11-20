@@ -8,19 +8,19 @@ from pathlib import Path
 
 import pytest
 
-from wheremygb.core import paths
-from wheremygb.core.attrs import (
+from whereismygb.core import paths
+from whereismygb.core.attrs import (
     FILE_ATTRIBUTE_DIRECTORY,
     FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_REPARSE_POINT,
     IO_REPARSE_TAG_CLOUD,
     IO_REPARSE_TAG_MOUNT_POINT,
 )
-from wheremygb.core.errors import ExitCode, PreflightError, ScanRefusedError
-from wheremygb.core.models import DriveType, FsType, Media, Preflight, VolumeInfo
-from wheremygb.platform import fileid, media, volume, win_env
-from wheremygb.scan import preflight as pre_mod
-from wheremygb.scan.preflight import FALLBACK_CLUSTER_SIZE, run_preflight
+from whereismygb.core.errors import ExitCode, PreflightError, ScanRefusedError
+from whereismygb.core.models import DriveType, FsType, Media, Preflight, VolumeInfo
+from whereismygb.platform import fileid, media, volume, win_env
+from whereismygb.scan import preflight as pre_mod
+from whereismygb.scan.preflight import FALLBACK_CLUSTER_SIZE, run_preflight
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="Windows-only behaviour")
 
@@ -245,7 +245,7 @@ def test_root_resolving_to_unc_is_refused(root: Path, monkeypatch: pytest.Monkey
 def test_cloud_placeholder_root_is_never_opened(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from wheremygb.platform import _win32 as w
+    from whereismygb.platform import _win32 as w
 
     placeholder = DIR | REPARSE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
     root_key = str(root).casefold()

@@ -27,7 +27,7 @@ import os
 import time
 from pathlib import Path
 
-from wheremygb.rules.tree import CACHEDIR_TAG_SIGNATURE
+from whereismygb.rules.tree import CACHEDIR_TAG_SIGNATURE
 
 __all__ = ["OLD_AGE_S", "build_rules_golden"]
 
