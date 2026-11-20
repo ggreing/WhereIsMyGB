@@ -18,7 +18,10 @@ few megabytes still hits the cache.
 **Names are data** (DESIGN §8.2): :func:`display_name` strips control / bidi characters
 and truncates to 64 characters; :func:`suspicious_name` spots names that contain a label
 string or instruction-like text. Such an item is never sent: it is labelled ``unknown``
-locally (``Features.forced_unknown``).
+locally (``Features.forced_unknown``). The check covers the item's path segments, its
+sample children **and every extension of** ``ext_top`` (an extension is the text after
+the last dot of any file deep inside the folder, so it is a name too). Extensions are
+sent through the masker as well (``Masker.ext``).
 """
 
 from __future__ import annotations
@@ -216,16 +219,25 @@ class Features:
         share = sum(s for ext, s in self.ext_top if ext in USER_CONTENT_EXTS)
         return share >= USER_CONTENT_SHARE
 
-    def bucketed(self, path_text: str, children_text: Sequence[str]) -> dict[str, Any]:
-        """The cache-key form: the path and child names *as sent* (masked or raw) and
-        buckets instead of exact numbers."""
+    def bucketed(
+        self,
+        path_text: str,
+        children_text: Sequence[str],
+        ext_text: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """The cache-key form: the path, child names and extensions *as sent* (masked or
+        raw) and buckets instead of exact numbers."""
+        exts = list(ext_text) if ext_text is not None else [e for e, _ in self.ext_top]
         return {
             "kind": self.kind,
             "path": path_text,
             "size": size_bucket(self.size),
             "files": files_bucket(self.files),
             "depth": self.depth,
-            "ext": [[ext, _share_bucket(share)] for ext, share in self.ext_top],
+            "ext": [
+                [ext, _share_bucket(share)]
+                for ext, (_raw, share) in zip(exts, self.ext_top, strict=True)
+            ],
             "age": age_bucket(self.newest_age_days),
             "markers": list(self.markers),
             "has_exe": self.has_exe,
@@ -279,10 +291,12 @@ def _age_days(newest_ns: int | None, scan: ScanRow) -> int | None:
     return max(0, (scan.started_at - newest_ns // 1_000_000_000) // _DAY_S)
 
 
-def _forced(path: str, children: Iterable[tuple[str, bool]]) -> bool:
+def _forced(path: str, children: Iterable[tuple[str, bool]], exts: Iterable[str] = ()) -> bool:
     segments = [s for s in path.replace("/", "\\").split("\\") if s]
-    return any(suspicious_name(s) for s in segments[1:]) or any(
-        suspicious_name(n) for n, _ in children
+    return (
+        any(suspicious_name(s) for s in segments[1:])
+        or any(suspicious_name(n) for n, _ in children)
+        or any(suspicious_name(e) for e in exts)
     )
 
 
@@ -303,6 +317,7 @@ def build_features(conn: sqlite3.Connection, scan: ScanRow, item: SpaceItem) -> 
             ]
         )
         children_for_markers = [(n, is_dir) for n, is_dir, _ in all_children]
+        ext_top = tuple((e, (a / total) if total else 0.0) for e, a in exts)
         return Features(
             item_id=item.id,
             scan_uid=scan.scan_uid,
@@ -311,13 +326,13 @@ def build_features(conn: sqlite3.Connection, scan: ScanRow, item: SpaceItem) -> 
             size=item.size,
             files=d.files,
             depth=depth,
-            ext_top=tuple((e, (a / total) if total else 0.0) for e, a in exts),
+            ext_top=ext_top,
             newest_age_days=_age_days(d.newest_mtime_ns, scan),
             markers=_markers(children_for_markers),
             has_exe=queries.subtree_has_ext(conn, d.id, "exe"),
             children=sample,
             sync_root=bool(d.flags & DirFlags.SYNC_ROOT),
-            forced_unknown=_forced(item.path, children_for_markers),
+            forced_unknown=_forced(item.path, children_for_markers, (e for e, _ in ext_top)),
         )
     parent = keys.parent_key(item.path_key)
     pd = queries.find_dir(conn, scan.id, parent) if parent else None

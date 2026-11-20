@@ -13,7 +13,9 @@ The JSON line must say:
 * ``smoke: ok``, the expected version, ``frozen: true``, platform ``offscreen``;
 * the Qt and PySide6 versions pinned in ``pyproject.toml`` (extra ``gui``);
 * the window icon was loaded from the bundled ``.ico`` with the 16-256 px frames;
-* all three documents of the About page (notices, LGPL-3.0, licence) are bundled files.
+* all three documents of the About page (notices, LGPL-3.0, licence) are bundled files;
+* the Claude SDK pinned in ``pyproject.toml`` (extra ``cloud``) imports and builds a
+  client offline, and the local AI engine is found next to the exe (``engine\``).
 
 When ``whereismygb.exe`` sits next to it (the installer bundle), ``whereismygb.exe --version`` must
 print the same version.
@@ -53,8 +55,24 @@ def pinned_qt_version() -> str:
     return match.group(1)
 
 
-def check_info(info: dict[str, Any], version: str, qt: str) -> list[str]:
-    """Problems in the ``--smoke`` JSON of a frozen build (pure; unit-tested)."""
+def pinned_cloud_version() -> str:
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    match = re.search(r'"anthropic==([^"]+)"', text)
+    if match is None:
+        raise SystemExit("cannot find the anthropic pin in pyproject.toml")
+    return match.group(1)
+
+
+def check_info(
+    info: dict[str, Any],
+    version: str,
+    qt: str,
+    *,
+    cloud: str | None = None,
+    engine: bool = False,
+) -> list[str]:
+    """Problems in the ``--smoke`` JSON of a frozen build (pure; unit-tested). ``cloud``:
+    the Claude SDK version required; ``engine``: the local AI engine must be found."""
     problems: list[str] = []
     expect = {
         "smoke": "ok",
@@ -76,6 +94,10 @@ def check_info(info: dict[str, Any], version: str, qt: str) -> list[str]:
     found = sorted(info.get("documents_found") or [])
     if found != sorted(DOCUMENTS):
         problems.append(f"bundled documents found {found}, expected {sorted(DOCUMENTS)}")
+    if cloud is not None and info.get("cloud_sdk") != cloud:
+        problems.append(f"cloud_sdk={info.get('cloud_sdk')!r}, expected {cloud!r}")
+    if engine and info.get("engine") is not True:
+        problems.append("the local AI engine (engine\\llama-server.exe) was not found")
     return problems
 
 
@@ -114,7 +136,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             line = out.read_text(encoding="utf-8").strip()
             print(f"    {line}")
-            problems += check_info(json.loads(line), version, pinned_qt_version())
+            problems += check_info(
+                json.loads(line),
+                version,
+                pinned_qt_version(),
+                cloud=pinned_cloud_version(),
+                engine=(exe.parent / "engine" / "llama-server.exe").is_file(),
+            )
 
         cli = exe.with_name("whereismygb.exe")
         if cli.is_file():

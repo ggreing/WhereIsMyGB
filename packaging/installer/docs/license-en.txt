@@ -7,6 +7,9 @@ Third-party components installed with it (each under its own licence)
 · pywin32 - PSF-2.0 / Typer, Rich, platformdirs, PyYAML - MIT / Click, Pygments, colorama - BSD
 · Microsoft Visual C++ runtime - Microsoft Distributable Code
 · PyInstaller bootloader - GPL-2.0-or-later with the bootloader exception
+· Local AI engine: llama.cpp / ggml b12360 (engine folder) - MIT; its OpenMP runtime (libomp.dll) - Apache-2.0 with LLVM exceptions. Texts: engine\LICENSE-llama.cpp.txt, engine\LICENSE-LLVM-OpenMP
+· Claude add-on: anthropic 2.6.0 - Apache-2.0 / pydantic, pydantic-core, anyio, h11, jiter, truststore, docstring-parser, annotated-types, typing-inspection - MIT / httpx2, httpcore2, idna - BSD-3-Clause / opentelemetry-api - Apache-2.0 / typing-extensions - PSF-2.0 / sniffio - MIT or Apache-2.0
+· The AI models (Qwen3.5, Apache-2.0) are not included. They are downloaded from huggingface.co only if you turn on the local AI and agree.
 · Installer: Inno Setup 6.7.4 (Jordan Russell, Martijn Laan)
 Full list and texts: _internal\THIRD_PARTY_NOTICES.md, _internal\licenses\LGPL-3.0.txt and _internal\licenses\GPL-3.0.txt in the install folder (also on the app's "Diagnostics and about" page).
 

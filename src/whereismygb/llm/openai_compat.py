@@ -12,10 +12,19 @@ prompt instruction only. Only a 400 / 422 whose message is about the response fo
 the schema moves one step down (for the rest of this backend's life); any other 400 is a
 configuration error and stops at once.
 
-**Retries**: network errors, 408, 409, 429 and 5xx are retried with exponential backoff
-and full jitter (1 s base, at most 60 s, 5 attempts in all); a ``retry-after`` header (in
-seconds) is used instead of the jitter when present. 401 / 403 stop at once. A
-:class:`threading.Event` cancels between attempts and during the waits.
+**Token limit parameter**: a 400 / 422 that is not about the schema but names
+``max_tokens`` or ``max_completion_tokens`` (OpenAI reasoning models want the latter)
+switches to ``max_completion_tokens`` with :data:`REASONING_OVERHEAD` more room, once, for
+the rest of this backend's life; it is not a configuration error on the first try.
+
+**Retries** (``max_attempts``, default 5; the factory uses 1 and lets the runner retry, so
+every attempt is checked against the cost cap and the run's cancel event): network errors,
+408, 409, 429 and 5xx are retried with exponential backoff and full jitter (1 s base, at
+most 60 s); a ``retry-after`` header (in seconds) is used instead of the jitter when
+present and is handed on in :attr:`BackendError.retry_after`. 401 / 403 stop at once. With
+``retry_timeouts=False`` (the bundled engine: one request at a time, a timed-out one is
+still running) a timeout is never retried. A :class:`threading.Event` cancels between
+attempts, during the waits and **during a request**: setting it shuts the socket down.
 
 An API key goes only in the ``Authorization`` header, never in a message or exception,
 and never over plain HTTP to another computer (``insecure``).
@@ -26,6 +35,7 @@ from __future__ import annotations
 import http.client
 import json
 import random
+import socket
 import ssl
 import threading
 from collections.abc import Callable, Mapping
@@ -40,20 +50,26 @@ from whereismygb.llm.backend import (
     Request,
     Resolver,
     Usage,
+    call_cancellable,
     endpoint_class_for,
     host_of,
+    origin_of,
+    parse_retry_after,
     scrub,
 )
 from whereismygb.llm.pricing import ModelPrice
 from whereismygb.llm.privacy import EndpointClass
 
-__all__ = ["STAGES", "OpenAICompatBackend", "Quirks", "chat_url"]
+__all__ = ["REASONING_OVERHEAD", "STAGES", "OpenAICompatBackend", "Quirks", "chat_url"]
 
 #: The output format ladder, strictest first.
 STAGES = ("json_schema", "json_object", "prompt")
 _RETRYABLE = frozenset({408, 409, 429})
 _SCHEMA_WORDS = ("response_format", "json_schema", "json schema", "schema", "json_object")
 _MAX_BODY = 4 * 1024 * 1024
+_TOKEN_WORDS = ("max_tokens", "max_completion_tokens")
+#: Extra output room once the endpoint asked for ``max_completion_tokens`` (reasoning).
+REASONING_OVERHEAD = 1024
 _BASE_DELAY_S = 1.0
 _MAX_DELAY_S = 60.0
 
@@ -100,6 +116,7 @@ class OpenAICompatBackend:
         cancel: threading.Event | None = None,
         rand: Callable[[], float] = random.random,
         resolver: Resolver | None = None,
+        retry_timeouts: bool = True,
     ) -> None:
         parts = urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -107,6 +124,7 @@ class OpenAICompatBackend:
         self.name = name
         self.model = model
         self.host = host_of(base_url)
+        self.origin = origin_of(base_url)
         if endpoint_class is None:
             endpoint_class = (
                 endpoint_class_for(base_url)
@@ -125,6 +143,9 @@ class OpenAICompatBackend:
         self._cancel = cancel or threading.Event()
         self._rand = rand
         self._stage = STAGES.index(self.quirks.start_stage)
+        self._retry_timeouts = retry_timeouts
+        self._max_param = self.quirks.max_tokens_param
+        self._overhead = self.quirks.reasoning_overhead_tokens
 
     @property
     def stage(self) -> str:
@@ -134,9 +155,7 @@ class OpenAICompatBackend:
     def estimate_cost(self, input_tokens: int, max_output_tokens: int) -> float | None:
         if self.price is None:
             return None
-        return self.price.cost(
-            input_tokens, max_output_tokens + self.quirks.reasoning_overhead_tokens
-        )
+        return self.price.cost(input_tokens, max_output_tokens + self._overhead)
 
     # -- HTTP --
 
@@ -162,13 +181,23 @@ class OpenAICompatBackend:
         }
         if self._key:
             headers["Authorization"] = f"Bearer {self._key}"
-        try:
-            conn.request("POST", target, body=body, headers=headers)
-            resp = conn.getresponse()
-            data = resp.read(_MAX_BODY + 1)
-            return resp.status, {k.casefold(): v for k, v in resp.getheaders()}, data
-        finally:
-            conn.close()
+
+        def send() -> tuple[int, Mapping[str, str], bytes]:
+            try:
+                conn.request("POST", target, body=body, headers=headers)
+                resp = conn.getresponse()
+                data = resp.read(_MAX_BODY + 1)
+                return resp.status, {k.casefold(): v for k, v in resp.getheaders()}, data
+            finally:
+                conn.close()
+
+        def abort() -> None:
+            sock = conn.sock
+            if sock is not None:
+                sock.shutdown(socket.SHUT_RDWR)
+
+        # A cancel returns at once; the abandoned request ends on its own timeout.
+        return call_cancellable(send, self._cancel, on_cancel=abort)
 
     def _body(self, request: Request) -> bytes:
         body: dict[str, Any] = {
@@ -177,8 +206,7 @@ class OpenAICompatBackend:
                 {"role": "system", "content": request.system},
                 {"role": "user", "content": request.user},
             ],
-            self.quirks.max_tokens_param: request.max_tokens
-            + self.quirks.reasoning_overhead_tokens,
+            self._max_param: request.max_tokens + self._overhead,
             "stream": False,
         }
         if self.quirks.send_temperature:
@@ -209,12 +237,7 @@ class OpenAICompatBackend:
         return scrub(text[:300], self._key)
 
     def _wait(self, attempt: int, retry_after: str | None) -> None:
-        delay: float | None = None
-        if retry_after:
-            try:
-                delay = min(_MAX_DELAY_S, max(0.0, float(retry_after)))
-            except ValueError:
-                delay = None
+        delay = parse_retry_after(retry_after, _MAX_DELAY_S)
         if delay is None:
             delay = self._rand() * min(_MAX_DELAY_S, _BASE_DELAY_S * 2 ** (attempt - 1))
         if self._cancel.wait(delay):
@@ -234,8 +257,11 @@ class OpenAICompatBackend:
             try:
                 status, headers, data = self._post(self._body(request))
             except (OSError, http.client.HTTPException) as exc:
+                if self._cancel.is_set():
+                    raise BackendError("cancelled") from None
                 attempt += 1
-                if attempt >= self._attempts:
+                timed_out = isinstance(exc, TimeoutError)
+                if attempt >= self._attempts or (timed_out and not self._retry_timeouts):
                     raise BackendError("network", scrub(str(exc), self._key)) from None
                 self._wait(attempt, None)
                 continue
@@ -248,6 +274,10 @@ class OpenAICompatBackend:
                 raise BackendError("forbidden", message, status=status)
             if status in (400, 422):
                 folded = message.casefold()
+                if self._max_param == "max_tokens" and any(w in folded for w in _TOKEN_WORDS):
+                    self._max_param = "max_completion_tokens"  # a reasoning model
+                    self._overhead += REASONING_OVERHEAD
+                    continue
                 if self._stage < len(STAGES) - 1 and any(w in folded for w in _SCHEMA_WORDS):
                     self._stage += 1
                     continue
@@ -258,7 +288,12 @@ class OpenAICompatBackend:
                 attempt += 1
                 if attempt >= self._attempts:
                     code = "rate_limited" if status == 429 else "server"
-                    raise BackendError(code, message, status=status)
+                    raise BackendError(
+                        code,
+                        message,
+                        status=status,
+                        retry_after=parse_retry_after(headers.get("retry-after")),
+                    )
                 self._wait(attempt, headers.get("retry-after"))
                 continue
             raise BackendError("config", message, status=status)

@@ -131,11 +131,11 @@ jobs:
           version: "0.13.6"
           enable-cache: true
 
-      - name: Install build dependencies and the GUI extra (locked)
+      - name: Install build dependencies, the GUI and cloud extras (locked)
         env:
           UV_PYTHON: ${{ steps.python.outputs.python-path }}
           UV_PYTHON_DOWNLOADS: never
-        run: uv sync --locked --no-dev --group build --extra gui
+        run: uv sync --locked --no-dev --group build --extra gui --extra cloud
 
       - name: Build, check, smoke test, compile (runner's Inno Setup 6)
         run: uv run --no-sync python packaging/build_installer.py

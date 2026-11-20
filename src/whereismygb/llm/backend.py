@@ -7,9 +7,15 @@ are the runner's job (``llm.runner``), so every backend shares them.
 
 Each backend has an :class:`~whereismygb.llm.privacy.EndpointClass`: ``bundled`` (our
 engine), ``loopback`` (another server on this PC) or ``remote``. :func:`endpoint_class_for`
-derives it from a URL: a literal loopback address or ``localhost`` is loopback; any other
-name is loopback only when it resolves *only* to loopback addresses; everything else,
-including a name that does not resolve, is remote.
+derives it from a URL **without any DNS lookup**: only a literal loopback address
+(``127.0.0.0/8``, ``::1``) or ``localhost`` is loopback; every other name is remote. (A
+name that resolves to loopback once could resolve elsewhere when the request connects, so
+it never gets the loopback treatment: plain HTTP with a key, and no lookup happens before
+the user's consent.)
+
+Consent records and stored keys of a user-configured endpoint are per **origin**
+(:func:`origin_of`: ``scheme://host:port``), so a changed URL needs a new consent and its
+own key.
 
 Failures are :class:`BackendError` with a small set of codes the GUI can turn into a
 plain message. Messages never contain an API key (:func:`scrub`).
@@ -17,8 +23,9 @@ plain message. Messages never contain an API key (:func:`scrub`).
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
-import socket
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -35,6 +42,9 @@ __all__ = [
     "Usage",
     "endpoint_class_for",
     "host_of",
+    "origin_of",
+    "call_cancellable",
+    "parse_retry_after",
     "scrub",
 ]
 
@@ -56,13 +66,66 @@ ERROR_CODES = (
 
 
 class BackendError(Exception):
-    """A request failed (``code`` is one of :data:`ERROR_CODES`)."""
+    """A request failed (``code`` is one of :data:`ERROR_CODES`). ``retry_after``: the
+    server's ``retry-after`` in seconds, when it sent one (the runner's backoff uses it)."""
 
-    def __init__(self, code: str, message: str = "", *, status: int | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str = "",
+        *,
+        status: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
         super().__init__(message or code)
         self.code = code
         self.message = message or code
         self.status = status
+        self.retry_after = retry_after
+
+
+def call_cancellable[T](
+    fn: Callable[[], T], cancel: threading.Event | None, *, on_cancel: Callable[[], None]
+) -> T:
+    """``fn()`` on a helper daemon thread; returns its result or raises its exception, or
+    raises ``BackendError("cancelled")`` as soon as ``cancel`` is set (then ``on_cancel``
+    runs to abort the request where it can; the abandoned call ends on its own timeout).
+    Python cannot interrupt a blocking socket read on Windows, so the caller does not wait
+    for it."""
+    if cancel is None:
+        return fn()
+    if cancel.is_set():
+        raise BackendError("cancelled")
+    done = threading.Event()
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # handed to the caller
+            box["error"] = exc
+        finally:
+            done.set()
+
+    threading.Thread(target=work, name="whereismygb-ai-request", daemon=True).start()
+    while not done.wait(0.05):
+        if cancel.is_set():
+            with contextlib.suppress(Exception):
+                on_cancel()
+            raise BackendError("cancelled")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]  # type: ignore[no-any-return]
+
+
+def parse_retry_after(value: str | None, limit_s: float = 60.0) -> float | None:
+    """A ``retry-after`` header in seconds (HTTP dates are ignored), at most ``limit_s``."""
+    if not value:
+        return None
+    try:
+        return min(limit_s, max(0.0, float(value)))
+    except ValueError:
+        return None
 
 
 def scrub(text: str, *secrets: str | None) -> str:
@@ -109,7 +172,7 @@ class LLMBackend(Protocol):
     endpoint_class: EndpointClass
     model: str
     host: str
-    """The host the requests go to (consent records are per host)."""
+    """The host the requests go to (shown on the consent screen)."""
     max_batch: int
     """1 for the local engine (single-object schema), up to 25 for cloud backends."""
     strict_schema: bool
@@ -124,11 +187,7 @@ class LLMBackend(Protocol):
 
 
 Resolver = Callable[[str], Sequence[str]]
-
-
-def _resolve(host: str) -> Sequence[str]:
-    infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    return [str(info[4][0]) for info in infos]
+"""Kept for API compatibility: :func:`endpoint_class_for` no longer resolves names."""
 
 
 def host_of(url: str) -> str:
@@ -136,8 +195,27 @@ def host_of(url: str) -> str:
     return (urlsplit(url).hostname or "").casefold()
 
 
-def endpoint_class_for(url: str, *, resolver: Resolver = _resolve) -> EndpointClass:
-    """``loopback`` or ``remote`` for a user-configured URL (see module docstring)."""
+def origin_of(url: str) -> str:
+    """``scheme://host:port`` of ``url`` (lower case, default port filled in; ``""`` when
+    it has no host): what consent records and stored keys are bound to."""
+    parts = urlsplit(url.strip())
+    host = (parts.hostname or "").casefold()
+    if not host:
+        return ""
+    scheme = parts.scheme.casefold()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    shown = f"[{host}]" if ":" in host else host
+    return f"{scheme}://{shown}:{port}"
+
+
+def endpoint_class_for(url: str, *, resolver: Resolver | None = None) -> EndpointClass:
+    """``loopback`` or ``remote`` for a user-configured URL, from the URL text alone (see
+    module docstring; ``resolver`` is ignored)."""
     host = host_of(url)
     if not host:
         return EndpointClass.REMOTE
@@ -150,14 +228,4 @@ def endpoint_class_for(url: str, *, resolver: Resolver = _resolve) -> EndpointCl
             else EndpointClass.REMOTE
         )
     except ValueError:
-        pass
-    try:
-        addrs = list(resolver(host))
-    except (OSError, UnicodeError):
         return EndpointClass.REMOTE
-    try:
-        if addrs and all(ipaddress.ip_address(a.split("%")[0]).is_loopback for a in addrs):
-            return EndpointClass.LOOPBACK
-    except ValueError:
-        pass
-    return EndpointClass.REMOTE

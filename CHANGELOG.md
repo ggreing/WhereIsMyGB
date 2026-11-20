@@ -10,6 +10,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- AI sub-categories in the desktop window (ADR-0014, phase 3 slice B). Still **off by
+  default**: nothing is downloaded, started or sent until you turn it on.
+  - New **Settings** page: turn AI sub-categories on, choose "On this PC (built-in AI)",
+    "Claude (your API key)" or "OpenAI-compatible server". For the built-in AI: model
+    status, a download consent screen (model, size, Apache-2.0 licence with the model page,
+    location, free space, downloaded once from huggingface.co) with progress and cancel,
+    delete the model, another location. Claude: the key is stored in the Windows
+    Credential Manager and never shown again (only "Saved"); model list with prices per
+    1M tokens; a spending limit (default $1.00).
+  - Results page: with AI off, a quiet line counts the large items the rules cannot
+    explain and offers to open Settings (closable for the session). With AI on, a slim
+    progress line ("The AI is looking at N items · k/N", Stop) while each result updates
+    only its own row; AI labels are shown next to the grade in the info colour ("AI guess ·
+    Rebuildable cache") and in an "AI guess (for reference)" box in the detail pane. AI
+    text never changes a grade, a selection or the plan and never appears in the move
+    confirmation. Errors become one plain line; the rule results stay.
+  - Before the first request to any service other than the built-in engine, a consent
+    screen shows the provider and host, the items, the worst-case cost and the exact first
+    request as it would be sent (masked). Cancel is the default.
+  - AI work runs on background threads that never hold up closing or moving items; the
+    local engine starts on first use and stops when idle and when the app closes.
+- AI review fixes: file extensions are masked and checked like names before anything is
+  sent; Stop, leaving the page or turning AI off ends a request in flight and sends no
+  retry (the runner retries, with cancellable waits; the local engine is never retried);
+  the spending limit counts every attempt and the Claude fallback attempt, and holds for
+  the whole app session; keys and consent for an OpenAI-compatible server belong to its
+  exact address; only literal loopback addresses and `localhost` count as this PC (no DNS
+  before consent); reasoning models get `max_completion_tokens`; the local engine starts
+  only when something is not cached; the model file is verified (stamp or hash) before
+  use and every download redirect is checked; items already moved are not sent; the model
+  folder cannot be changed while a model is in it.
+- The Windows installer now includes the local AI engine (upstream llama.cpp b12360
+  `llama-server` and only the DLLs it needs, pinned by size and SHA-256 at build time) and
+  the Claude add-on (`anthropic` 2.6.0 and its dependencies, window only). No AI model is
+  bundled. Third-party notices and the installer's licence summaries list them.
 - AI sub-category labelling, engine side (ADR-0014; no window for it yet, and it is
   **off by default**). For space-view items no rule explains that are at least 100 MiB
   (never protected or system items; at most 20 per run locally, 200 in the cloud, the rest
@@ -39,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Installer and README texts: "sends nothing over the internet" is now accurate: by default
+  nothing is sent; only if you turn on AI does the app download the model once from
+  huggingface.co, and a cloud AI you choose receives masked folder information.
 - **New name: WhereIsMyGB** (ADR-0012, ADR-0013), the question the app answers: "where
   is my GB?". Everything is renamed; the project is unreleased, so nothing keeps the old
   names:

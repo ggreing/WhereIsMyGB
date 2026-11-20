@@ -1,12 +1,14 @@
 """Qt widgets of the GUI (DESIGN §10.5, docs/UI-DESIGN.md): thin views over :mod:`.presenter`.
 
-A left nav rail (drive scan, results, cleanup history, diagnostics and about) and one
-``QStackedWidget`` of pages: drives (home), scanning, results, moving, history and
-diagnostics. Every decision about what may be checked is made by
-:class:`~.presenter.ResultsModel`; the list and the detail pane only mirror it. All
-untrusted text is shown as plain text (``Qt.TextFormat.PlainText`` or ``drawText``),
-never as rich text. Tooltips would auto-detect rich text, so they are built with
-:func:`~.widgets.tip` (escaped); message boxes are created with ``PlainText``.
+A left nav rail (drive scan, results, cleanup history, settings, diagnostics and about)
+and one ``QStackedWidget`` of pages: drives (home), scanning, results, moving, history,
+settings (the AI sub-categories, :mod:`.aiwidgets`) and diagnostics. AI work runs on its
+own daemon-thread runner (:class:`~.aicontrol.AIController`) and never takes ``busy``.
+Every decision about what may be checked is made by :class:`~.presenter.ResultsModel`;
+the list and the detail pane only mirror it. All untrusted text is shown as plain text
+(``Qt.TextFormat.PlainText`` or ``drawText``), never as rich text. Tooltips would
+auto-detect rich text, so they are built with :func:`~.widgets.tip` (escaped); message
+boxes are created with ``PlainText``.
 
 Long work runs through a :class:`~.tasks.TaskRunner` (``QThread`` s); the window only
 reacts to results on the GUI thread. Only one task runs at a time (``MainWindow.busy``):
@@ -90,6 +92,10 @@ from whereismygb.trash.service import Excluded, VolumePlan
 
 from . import theme as th
 from . import widgets as wd
+from .aicontrol import AIController
+from .aiservice import AIService, NullAIService
+from .aiview import CloudConsentContent, ModelConsentContent
+from .aiwidgets import AIStrip, CloudConsentDialog, ModelConsentDialog, SettingsPage
 from .backend import Backend, MoveReport, SpaceData, document_location
 from .presenter import (
     Banner,
@@ -116,7 +122,7 @@ from .presenter import (
     warning_text,
 )
 from .shutdown import MoveMutex, ShutdownBlock
-from .tasks import Progress, TaskRunner, ThreadRunner
+from .tasks import DaemonRunner, Progress, TaskRunner, ThreadRunner
 
 __all__ = [
     "ConfirmDialog",
@@ -326,6 +332,23 @@ def _section(title: str, body: str) -> QWidget:
     box.addWidget(plain(title, "section"))
     box.addWidget(plain(body))
     return w
+
+
+def _ai_section(view: DetailView) -> QFrame:
+    """The "AI guess (for reference)" box: the advisory label and description and the
+    fixed note that the rules decide (DESIGN §10.5 〔AI GUI 결정〕). Secondary: a quiet
+    note box, never a grade."""
+    frame = _frame("note")
+    box = _vbox(frame, (14, 12, 14, 12), 6)
+    head = _hbox(spacing=8)
+    head.addWidget(wd.IconLabel("ai", 16, "info_text"), 0, Qt.AlignmentFlag.AlignVCenter)
+    head.addWidget(plain(view.ai_title, "section"), 1)
+    box.addLayout(head)
+    if view.ai_label:
+        box.addWidget(plain(view.ai_label, "ai"))
+    box.addWidget(plain(view.ai_text, "small"))
+    box.addWidget(plain(view.ai_note, "meta"))
+    return frame
 
 
 # --- confirmation dialog -----------------------------------------------------------------------
@@ -672,6 +695,8 @@ class DetailPane(QWidget):
         self.members.on_toggle = page.member_toggled
         self.member_list: wd.MemberList | None = None
         self.details_frame: QFrame | None = None
+        self.ai_section: QFrame | None = None
+        """The "AI guess" box of the current item (None when the AI did not describe it)."""
         self.inside_anchor: QFrame | None = None
         self.scroll_pending = False
         self.top_pending = False
@@ -709,6 +734,10 @@ class DetailPane(QWidget):
         self.box.addWidget(plain(view.title, "heading"))
         self.box.addWidget(plain(view.size, "big", wrap=False))
         self.box.addWidget(_section(tr(lang, "gui.detail.what"), view.what))
+        self.ai_section = None
+        if view.ai_title:
+            self.ai_section = _ai_section(view)
+            self.box.addWidget(self.ai_section)
         self.box.addWidget(_section(view.why_title, view.why))
         how = _section(tr(lang, "gui.detail.how"), view.how)
         self.box.addWidget(how)
@@ -873,6 +902,13 @@ class ResultsPage(QWidget):
         tcol.addLayout(bins)
         self.notices = _vbox(spacing=4)
         tcol.addLayout(self.notices)
+        self.ai_strip = AIStrip(
+            lang,
+            on_settings=lambda: win.show_settings(),
+            on_stop=lambda: win.ai.stop(),
+            on_close=lambda: win.ai.close_strip(),
+        )
+        tcol.addWidget(self.ai_strip)
         outer.addWidget(top)
         mid = _hbox(margins=(40, 16, 40, 16), spacing=20)
         listp = _frame("panel")
@@ -1083,6 +1119,19 @@ class ResultsPage(QWidget):
             self.model.clear()
             self._sync()
             self._refresh_members()
+
+    def ai_rows_changed(self, keys: Sequence[str]) -> None:
+        """Advisory labels arrived (or were removed) for the rows ``keys``: repaint only
+        those rows (``dataChanged``), never the whole list, and rebuild the detail pane
+        only when the current row is one of them."""
+        model = self.model
+        if model is None or not keys:
+            return
+        rows = [r for r in (model.row(k) for k in keys) if r is not None]
+        self.list_model.replace_rows(rows)
+        current = self.current_key()
+        if current is not None and current in keys:
+            self._current_changed()
 
     def copy_command(self, command: str) -> None:
         QGuiApplication.clipboard().setText(command)
@@ -1405,9 +1454,14 @@ class MainWindow(QMainWindow):
         move_mutex: MoveMutex | None = None,
         theme: str | None = None,
         open_async: bool | None = None,
+        ai: AIService | None = None,
+        ai_runner: TaskRunner | None = None,
     ) -> None:
         """``open_async``: run ``opener`` on a short-lived thread (default: for the real
-        Explorer call on Windows, which can take seconds; never for a test opener)."""
+        Explorer call on Windows, which can take seconds; never for a test opener).
+        ``ai``: the AI service (default: the backend's ``ai_service()``, else one that keeps
+        everything in memory); ``ai_runner``: where AI work runs (default: daemon threads,
+        :class:`~.tasks.DaemonRunner`)."""
         super().__init__()
         self.backend = backend
         platform = QGuiApplication.platformName()
@@ -1417,6 +1471,12 @@ class MainWindow(QMainWindow):
         self.move_mutex = move_mutex if move_mutex is not None else MoveMutex.load(platform)
         self.lang = backend.lang
         self.runner: TaskRunner = runner if runner is not None else ThreadRunner(self)
+        factory = getattr(backend, "ai_service", None)
+        self.ai_service: AIService = (
+            ai if ai is not None else (factory() if callable(factory) else NullAIService())
+        )
+        self.ai_runner: TaskRunner = ai_runner if ai_runner is not None else DaemonRunner(self)
+        self.ai = AIController(self, self.ai_service, self.ai_runner)
         self.opener = opener
         self.url_opener = url_opener
         self.open_async = (
@@ -1454,6 +1514,7 @@ class MainWindow(QMainWindow):
                 ("drives", "drive", tr(lang, "gui.nav.drives")),
                 ("results", "list", tr(lang, "gui.nav.results")),
                 ("history", "history", tr(lang, "gui.nav.history")),
+                ("settings", "settings", tr(lang, "gui.nav.settings")),
                 ("about", "about", tr(lang, "gui.nav.about")),
             ],
             tr(lang, "gui.nav.trust"),
@@ -1461,6 +1522,7 @@ class MainWindow(QMainWindow):
         self.nav.buttons["drives"].clicked.connect(lambda _=False: self.show_drives())
         self.nav.buttons["results"].clicked.connect(lambda _=False: self.show_results_page())
         self.nav.buttons["history"].clicked.connect(lambda _=False: self.show_history())
+        self.nav.buttons["settings"].clicked.connect(lambda _=False: self.show_settings())
         self.nav.buttons["about"].clicked.connect(lambda _=False: self.show_about())
         self.stack = QStackedWidget()
         self.stack.setObjectName("stack")
@@ -1469,6 +1531,7 @@ class MainWindow(QMainWindow):
         self.results = ResultsPage(self)
         self.executing = ExecutePage(self)
         self.history_page = HistoryPage(self)
+        self.settings_page = SettingsPage(self)
         self.about = AboutPage(self)
         for page in (
             self.drives,
@@ -1476,6 +1539,7 @@ class MainWindow(QMainWindow):
             self.results,
             self.executing,
             self.history_page,
+            self.settings_page,
             self.about,
         ):
             self.stack.addWidget(page)
@@ -1523,6 +1587,8 @@ class MainWindow(QMainWindow):
             wd.apply_theme(app, name)
         if self.stack.currentWidget() is self.results:
             self.results.refresh(detail=True)  # button icons carry colours
+        self.results.ai_strip.restyle()
+        self.settings_page.restyle()
 
     # -- hooks tests replace ---------------------------------------------------------------
 
@@ -1550,6 +1616,27 @@ class MainWindow(QMainWindow):
         """The modal confirmation; True only when the user pressed the move button."""
         dialog = ConfirmDialog(content, self)
         return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def ask_model_download(self, content: ModelConsentContent) -> bool:
+        """The consent before the AI model download (Cancel is the default)."""
+        dialog = ModelConsentDialog(content, self._open_url, self)
+        return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def ask_ai_consent(self, content: CloudConsentContent) -> bool:
+        """The consent before the first request to a non-bundled AI endpoint (Cancel is
+        the default); False while closing."""
+        if self.closing:
+            return False
+        dialog = CloudConsentDialog(content, self)
+        return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def pick_folder(self, title: str) -> str | None:
+        """A folder chosen in the native folder dialog, or None."""
+        from PySide6.QtWidgets import QFileDialog
+
+        start = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")  # noqa: PTH111
+        path = QFileDialog.getExistingDirectory(self, title, start)
+        return os.path.normpath(path) if path else None
 
     def open_path(self, path: str) -> None:
         """Show ``path`` in Explorer. The shell call can block for seconds (Explorer busy,
@@ -1582,6 +1669,10 @@ class MainWindow(QMainWindow):
         if isinstance(error, OSError):
             self.notify("warning", error_text(error, self.lang))
 
+    def _open_url(self, url: str) -> None:
+        """Open a web page (the model page of the download consent) in the browser."""
+        self.url_opener(QUrl(url))
+
     def open_document(self, name: str) -> None:
         """Open a bundled licence document (installed app) or its tag-pinned URL."""
         where = document_location(name)
@@ -1606,6 +1697,9 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(page)
         self.nav.set_current(nav)
         self._sync_nav()
+        if page is self.settings_page:
+            self.settings_page.refresh()
+        self.ai.page_changed(page is self.results)
 
     def _sync_nav(self) -> None:
         locked = self.busy in LOCKING_TASKS
@@ -1661,6 +1755,11 @@ class MainWindow(QMainWindow):
     def show_results_page(self) -> None:
         if self.results_model is not None and self.busy not in ("scan", "execute"):
             self._show(self.results, "results")
+
+    def show_settings(self) -> None:
+        if self.busy in ("scan", "execute"):
+            return
+        self._show(self.settings_page, "settings")
 
     def browse_folder(self) -> None:
         from PySide6.QtWidgets import QFileDialog
@@ -1835,6 +1934,7 @@ class MainWindow(QMainWindow):
     def show_results(self, data: SpaceData) -> None:
         self.status = self.backend.clean_status()
         self.results_model = ResultsModel(data, self.lang, self.status, moved=self.moved_ids)
+        self.ai.results_changed(self.results_model)
         self.results.show_model(self.results_model)
         self._show(self.results, "results")
 
@@ -2088,6 +2188,7 @@ class MainWindow(QMainWindow):
         self.closing = True
         if self._cancel is not None:
             self._cancel.set()
+        self._stop_ai()
         while self.runner.busy:
             self.runner.wait(self.FINISH_STEP_MS)
             process_events()
@@ -2095,6 +2196,12 @@ class MainWindow(QMainWindow):
 
     #: How long closing waits for a task before the window hides and waits in the background.
     CLOSE_WAIT_MS = 3_000
+
+    def _stop_ai(self) -> None:
+        """Closing: the AI run and a model download are cancelled and never waited for
+        (daemon threads); the local engine is stopped with a short, bounded wait."""
+        self.settings_page.cancel_download()
+        self.ai.shutdown()
 
     def _close_when_idle(self) -> None:
         self.close()
@@ -2111,6 +2218,7 @@ class MainWindow(QMainWindow):
         self.closing = True
         if self._cancel is not None:
             self._cancel.set()
+        self._stop_ai()
         if self.runner.busy and not self.runner.wait(self.CLOSE_WAIT_MS):
             event.ignore()
             self.hide()

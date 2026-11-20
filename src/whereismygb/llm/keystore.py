@@ -1,7 +1,9 @@
 r"""API keys in the Windows Credential Manager (DESIGN §9.1, ADR-0014).
 
 One generic credential per provider, target name ``WhereIsMyGB/<provider>`` (e.g.
-``WhereIsMyGB/anthropic``), persisted for the local machine profile of the current
+``WhereIsMyGB/anthropic``); a key for an OpenAI-compatible server is bound to that
+server's origin: ``WhereIsMyGB/openai_compat/<scheme://host:port>``, so changing the URL
+never sends the saved key to another host. Persisted for the local machine profile of the current
 user, through pywin32's ``win32cred`` (already a dependency). Keys are never written to
 files, logs, the databases or exception messages: errors here name the provider only.
 
@@ -34,6 +36,7 @@ _CRED_PERSIST_LOCAL_MACHINE = 2
 _ERROR_NOT_FOUND = 1168
 _MAX_KEY_CHARS = 1024
 _PRINTABLE = re.compile(r"^[\x21-\x7e]+$")
+_ORIGIN = re.compile(r"^https?://[^/\s]+:\d{1,5}$")
 
 #: The ``win32cred`` module (None until first use; tests set a fake).
 cred_api: Any = None
@@ -56,9 +59,15 @@ def _api() -> Any:
     return cred_api
 
 
-def target_name(provider: str) -> str:
+def target_name(provider: str, origin: str | None = None) -> str:
+    """``WhereIsMyGB/<provider>``; for ``openai_compat`` the origin is required and
+    appended (see module docstring)."""
     if provider not in PROVIDERS:
         raise ValueError(f"unknown provider {provider!r}")
+    if provider == "openai_compat":
+        if not origin or not _ORIGIN.match(origin):
+            raise ValueError("a key for an OpenAI-compatible server needs its origin")
+        return f"{_TARGET_PREFIX}{provider}/{origin}"
     return _TARGET_PREFIX + provider
 
 
@@ -69,11 +78,12 @@ def _winerror(exc: BaseException) -> int | None:
     return value if isinstance(value, int) else None
 
 
-def get_key(provider: str) -> str | None:
+def get_key(provider: str, origin: str | None = None) -> str | None:
     """The stored key, or None when there is none."""
+    target = target_name(provider, origin)
     api = _api()
     try:
-        cred = api.CredRead(target_name(provider), _CRED_TYPE_GENERIC, 0)
+        cred = api.CredRead(target, _CRED_TYPE_GENERIC, 0)
     except Exception as exc:
         if _winerror(exc) == _ERROR_NOT_FOUND:
             return None
@@ -88,11 +98,11 @@ def get_key(provider: str) -> str | None:
     return text.strip() or None
 
 
-def has_key(provider: str) -> bool:
-    return get_key(provider) is not None
+def has_key(provider: str, origin: str | None = None) -> bool:
+    return get_key(provider, origin) is not None
 
 
-def set_key(provider: str, key: str) -> None:
+def set_key(provider: str, key: str, origin: str | None = None) -> None:
     """Store ``key`` for ``provider`` (replacing an older one).
 
     Raises:
@@ -102,10 +112,11 @@ def set_key(provider: str, key: str) -> None:
     key = key.strip()
     if not key or len(key) > _MAX_KEY_CHARS or not _PRINTABLE.match(key):
         raise ValueError("that does not look like an API key")
+    target = target_name(provider, origin)
     api = _api()
     credential: dict[str, Any] = {
         "Type": _CRED_TYPE_GENERIC,
-        "TargetName": target_name(provider),
+        "TargetName": target,
         "UserName": _USER_NAME,
         "CredentialBlob": key,
         "Comment": "WhereIsMyGB AI labelling",
@@ -117,11 +128,12 @@ def set_key(provider: str, key: str) -> None:
         raise KeyStoreError(f"cannot store the {provider} key") from None
 
 
-def delete_key(provider: str) -> bool:
+def delete_key(provider: str, origin: str | None = None) -> bool:
     """Remove the stored key; False when there was none."""
+    target = target_name(provider, origin)
     api = _api()
     try:
-        api.CredDelete(target_name(provider), _CRED_TYPE_GENERIC, 0)
+        api.CredDelete(target, _CRED_TYPE_GENERIC, 0)
     except Exception as exc:
         if _winerror(exc) == _ERROR_NOT_FOUND:
             return False

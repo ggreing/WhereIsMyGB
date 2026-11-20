@@ -11,7 +11,8 @@
 · It never scans or cleans on its own. No startup entry, background service or scheduled task is registered.
 
 ■ Privacy
-· All analysis happens on this PC. File lists and history are never sent over the internet.
+· By default nothing is sent over the internet: the rules run on this PC, and file lists and history never leave it.
+· AI sub-categories are off until you turn them on in Settings. With the built-in AI, WhereIsMyGB then downloads the AI model once from huggingface.co (after asking you); the AI itself runs on this PC. If you choose a cloud AI (Claude or another service, with your own key), it sends masked folder information (names replaced, sizes, file types; never file contents) to that provider, after showing you what will be sent.
 · No telemetry, no ads, no automatic updates.
 · File contents are not read; only names, sizes, dates and attributes. The one exception: the first few bytes of cache marker files (CACHEDIR.TAG).
 
@@ -22,7 +23,7 @@
 ■ What is installed, and where
 · Program folder: %LOCALAPPDATA%\Programs\WhereIsMyGB (you can change it on the next pages)
   - WhereIsMyGB-App.exe (desktop app), whereismygb.exe (command-line tool)
-  - the Python and Qt files it needs, and the licence documents (about 76 MB)
+  - the Python and Qt files it needs, the local AI engine (llama.cpp) and the licence documents. The AI model is not included.
 · A Start menu shortcut. A desktop icon and the PATH entry only if you choose them.
 · Registry: only the current user's (HKCU) "uninstall" entry and, if you choose it, your user PATH. Nothing is written machine-wide (HKLM).
 · Your data: %LOCALAPPDATA%\WhereIsMyGB (scan results, cleaning history), created when you first use the app.

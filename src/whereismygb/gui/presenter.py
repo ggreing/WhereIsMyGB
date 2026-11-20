@@ -13,6 +13,9 @@ display:
   ``bulk_ok`` items; removing works on every item. DANGER items are never movable.
 * Commands in the guidance (``powercfg /h off``, ``docker system prune``) are text to
   copy; nothing runs them.
+* Advisory AI labels (``ResultsModel.apply_advisory``) replace display rows only; the
+  selection, the totals and the confirmation keep reading the rule items, so AI text can
+  never change what may be checked or appear in the confirmation (ADR-0001).
 
 All text is localized through ``locales.tr`` (keys ``gui.*`` plus the CLI's ``reason.*``)
 and every path or name from the file system goes through ``core.text.clean``. Rule ids,
@@ -32,15 +35,18 @@ from whereismygb.core.models import Media, ScanProgress
 from whereismygb.core.sizes import format_size
 from whereismygb.core.text import clean
 from whereismygb.doctor.checks import SECTIONS, DoctorReport, Status
+from whereismygb.llm.features import is_candidate
+from whereismygb.llm.runner import AIResult
 from whereismygb.locales import MESSAGES, tr
 from whereismygb.platform.recycle import StorageSense
+from whereismygb.session.advisory import apply_advisory
 from whereismygb.session.clean import Confirmed, is_alarm, is_big_batch, is_unfinished
 from whereismygb.session.drives import DriveChoice
 from whereismygb.session.explain import Grade, grade_label
 from whereismygb.session.findings import RISK_LABELS
 from whereismygb.session.history import storage_sense_text
 from whereismygb.session.plan import reason_text
-from whereismygb.session.space import Inside, SpaceItem, SpaceRow
+from whereismygb.session.space import Inside, SpaceItem, SpaceRow, SpaceView
 from whereismygb.trash.history import History
 from whereismygb.trash.model import Item, ItemResult, Outcome
 from whereismygb.trash.service import DEFAULT_MAX_SCAN_AGE_S, Excluded, VolumePlan
@@ -472,6 +478,9 @@ class RowView:
     size_text: str
     drive: str
     items: tuple[SpaceItem, ...]
+    advisory: str = ""
+    """``AI 추정 · 다시 만들어지는 캐시`` of an item the AI described (template text, drawn
+    after the grade in the info colour); "" otherwise. Display only."""
 
     @property
     def movable(self) -> tuple[SpaceItem, ...]:
@@ -542,6 +551,13 @@ class DetailView:
     details: tuple[tuple[str, str], ...]
     members: tuple[MemberView, ...] = ()
     group_hint: str = ""
+    ai_title: str = ""
+    """``AI 추정 (참고용)`` when the AI described the item, else ""."""
+    ai_label: str = ""
+    ai_text: str = ""
+    """The advisory description (template, confidence, the model's short reason)."""
+    ai_note: str = ""
+    """The fixed note: the rules decide, the AI only describes."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -601,12 +617,18 @@ def grade_icon(grade: Grade) -> str:
 
 
 def _sub_label(item: SpaceItem, lang: str) -> str:
-    if item.advisory_label:
-        return clean(item.advisory_label)
     return item.subcategory_label or tr(lang, "space.kind.unknown")
 
 
-def _chip(item: SpaceItem, grade: Grade, lang: str) -> str:
+def _advisory(item: SpaceItem) -> str:
+    return clean(item.advisory_label) if item.advisory_label else ""
+
+
+def _chip(item: SpaceItem, grade: Grade, lang: str, *, advised: bool = False) -> str:
+    """``확인 필요 · 게임 (Steam)``; only the grade when the AI described the item (its
+    label is drawn next to it, in the info colour: :attr:`RowView.advisory`)."""
+    if advised:
+        return grade_label(grade, lang)
     return f"{grade_label(grade, lang)} · {_sub_label(item, lang)}"
 
 
@@ -633,8 +655,16 @@ class ResultsModel:
         self.lang = lang
         self.status = status
         self.clock = clock
-        self.rows = [self._row(r) for r in self.view.rows()]
+        space_rows = self.view.rows()
+        self.rows = [self._row(r) for r in space_rows]
         self._by_key = {r.key: r for r in self.rows}
+        self._space_rows = {r.key: r for r in space_rows}
+        self._row_of_item = {i.id: r.key for r in space_rows for i in r.items}
+        self._row_index = {r.key: n for n, r in enumerate(self.rows)}
+        self._advised: dict[str, SpaceItem] = {}
+        """Items with an advisory label (``session.advisory``), by id: display only. The
+        selection, the totals and the confirmation keep reading the rule items
+        (``self._items``, ``self.view``), so AI text can never reach them."""
         movable = {i.id: i for i in self.view.items if i.movable}
         self._moved: set[str] = set(moved) & movable.keys()
         self._items = {k: v for k, v in movable.items() if k not in self._moved}
@@ -662,18 +692,20 @@ class ResultsModel:
         else:
             description = clean(first.description)
             title = clean(first.title)
+        advisory = _advisory(first) if len(r.items) == 1 else ""
         return RowView(
             key=r.key,
             title=title,
             description=description,
             grade=r.grade,
             grade_label=grade_label(r.grade, lang),
-            chip=_chip(first, r.grade, lang),
+            chip=_chip(first, r.grade, lang, advised=bool(advisory)),
             icon=icon_for(first.subcategory, first.target_kind),
             size=r.size,
             size_text=format_size(r.size),
             drive=first.drive,
             items=r.items,
+            advisory=advisory,
         )
 
     # -- state ---------------------------------------------------------------------------
@@ -851,6 +883,67 @@ class ResultsModel:
         """Space expected to be freed: the exclusive allocated sizes shown on the rows
         (not the Recycle Bin size of ``session.clean.total_size``)."""
         return sum(self._items[i].size for i in self._selected)
+
+    # -- advisory AI labels (display only) ---------------------------------------------
+
+    def ai_candidates(self) -> tuple[int, int]:
+        """``(count, bytes)`` of the items the AI may describe (``llm.features``), not
+        counting what was moved in this session."""
+        found = [i for i in self.view.items if is_candidate(i) and i.id not in self._moved]
+        return len(found), sum(i.size for i in found)
+
+    def ai_view(self) -> SpaceView:
+        """The space view the labeller gets: without the items moved to the Recycle Bin in
+        this session (they are gone; nothing about them is sent or labelled)."""
+        if not self._moved:
+            return self.view
+        kept = tuple(i for i in self.view.items if i.id not in self._moved)
+        return SpaceView(kept, self.view.drives, self.view.notices)
+
+    def apply_advisory(self, results: Iterable[AIResult]) -> list[str]:
+        """Show advisory results (``session.advisory.apply_advisory``) and return the keys
+        of the rows that changed (only those need a repaint). Grades, ``movable``, the
+        selection, the totals and the confirmation do not change: only the rows' display
+        items are replaced."""
+        wanted = [r for r in results if r.item_id in self._row_of_item]
+        if not wanted:
+            return []
+        originals = tuple(
+            it for it in (self.view.item(r.item_id) for r in wanted) if it is not None
+        )
+        described = apply_advisory(SpaceView(originals, ()), wanted, self.lang)
+        keys: list[str] = []
+        for it in described.items:
+            if it.advisory_label is None:  # not an item the AI may describe: ignored
+                continue
+            self._advised[it.id] = it
+            keys.append(self._row_of_item[it.id])
+        keys = list(dict.fromkeys(keys))
+        for key in keys:
+            self._rebuild_row(key)
+        return keys
+
+    def clear_advisory(self) -> list[str]:
+        """Drop every advisory label (AI turned off); returns the rows that changed."""
+        keys = list(dict.fromkeys(self._row_of_item[i] for i in self._advised))
+        self._advised.clear()
+        for key in keys:
+            self._rebuild_row(key)
+        return keys
+
+    @property
+    def advised(self) -> frozenset[str]:
+        return frozenset(self._advised)
+
+    def _rebuild_row(self, key: str) -> None:
+        base = self._space_rows[key]
+        items = tuple(self._advised.get(i.id, i) for i in base.items)
+        row = self._row(SpaceRow(base.key, base.title, base.grade, base.size, items))
+        self.rows[self._row_index[key]] = row
+        self._by_key[key] = row
+        self._movable.pop(key, None)
+        self._states.pop(key, None)
+        self._visible = None
 
     # -- text ----------------------------------------------------------------------------
 
@@ -1043,6 +1136,12 @@ class ResultsModel:
             )
             if movable and not any(i.bulk_ok for i in movable):
                 hint = tr(lang, "gui.detail.one_by_one")
+        ai_title = ai_label = ai_text = ai_note = ""
+        if single and first.advisory_description:
+            ai_title = tr(lang, "gui.ai.detail.title")
+            ai_label = row.advisory
+            ai_text = clean(first.advisory_description)
+            ai_note = tr(lang, "gui.ai.detail.note")
         return DetailView(
             key=key,
             title=row.title,
@@ -1064,6 +1163,10 @@ class ResultsModel:
             details=tuple(details),
             members=members,
             group_hint=hint,
+            ai_title=ai_title,
+            ai_label=ai_label,
+            ai_text=ai_text,
+            ai_note=ai_note,
         )
 
     def inside_view(self, inside: Inside | None) -> InsideView:

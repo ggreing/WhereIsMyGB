@@ -40,5 +40,5 @@
 - (+) Claude 요청 규칙 변화(사고 설정, 폴백, 과금 필드)를 SDK 업데이트로 따라간다. 코어와 기본 설치는 SDK 없이 그대로 가볍다.
 - (+) 키가 디스크 파일에 남지 않는다.
 - (−) 서명되지 않은 업스트림 엔진은 Smart App Control 강제 모드에서 막힌다. 그 경우 `blocked`로 안내하고 Ollama·LM Studio를 대안으로 권한다(ADR-0002와 같다).
-- (−) `cloud` extra는 의존성 15개(pydantic, httpx2 등)를 더한다. 설치 프로그램에 넣을 때는 THIRD_PARTY_NOTICES와 PyInstaller 설정을 함께 갱신해야 한다(이 단계에서는 아직 넣지 않았다).
+- (−) `cloud` extra는 의존성 15개(pydantic, httpx2 등)를 더한다. 설치 프로그램에 넣을 때는 THIRD_PARTY_NOTICES와 PyInstaller 설정을 함께 갱신해야 한다(slice A에서는 넣지 않았고, slice B에서 창에만 넣으며 함께 갱신했다: DESIGN §10.5 〔AI GUI 결정〕).
 - (−) 업스트림 엔진 버전과 SDK 버전을 직접 올려야 한다. 둘 다 정확한 버전과 해시로 고정한다.

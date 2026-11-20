@@ -17,7 +17,11 @@ downloaded at run time.
   ``LLAMA_ARG_*`` override are removed from the child's environment.
 * No console window, ``BELOW_NORMAL`` priority, EcoQoS (power throttling) where Windows
   allows it, and a Job Object with ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` that holds the
-  only handle: when WhereIsMyGB exits, even by a crash, Windows ends the engine.
+  only handle: when WhereIsMyGB exits, even by a crash, Windows ends the engine. The
+  process is assigned right after ``CreateProcess`` returns (``subprocess`` cannot start
+  it suspended and resume its thread), so a crash of WhereIsMyGB within that moment could
+  leave it running until the engine's own idle exit; a failed assignment is logged and
+  the engine then ends with :meth:`EngineManager.stop` only.
 * ``GET /health`` is polled until it answers 200 (503 while the model loads) or the
   timeout; :meth:`EngineManager.check_idle` stops an engine unused for the idle time;
   :meth:`EngineManager.stop` ends it (terminate, then kill).
@@ -31,6 +35,7 @@ e.g. a missing runtime or an unsupported CPU) or ``health_timeout``.
 from __future__ import annotations
 
 import http.client
+import logging
 import os
 import socket
 import subprocess
@@ -43,6 +48,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from whereismygb.platform import sysinfo
+
+_log = logging.getLogger(__name__)
 
 __all__ = [
     "API_KEY_ENV",
@@ -423,6 +430,8 @@ class EngineManager:
         self._proc = proc
         if self._use_job and proc.pid != os.getpid():
             self._job = _kill_on_close_job(proc.pid)
+            if self._job is None and sys.platform == "win32":
+                _log.warning("the AI engine could not be tied to the app (Job Object)")
             _eco_qos(proc.pid)
         deadline = self._clock() + self._health_timeout
         while True:

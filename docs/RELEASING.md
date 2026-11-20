@@ -81,8 +81,9 @@ Settings → Environments에서 두 개를 만든다.
 - [ ] 설치 프로그램 로컬 점검(선택, 아래 "Windows 설치 프로그램 빌드" 참고):
 
   ```console
-  py -3.13 -m uv sync --locked --group build --extra gui
+  UV_LINK_MODE=copy py -3.13 -m uv sync --locked --no-dev --group build --extra gui --extra cloud
   py -3.13 -m uv run --no-sync python packaging/build_installer.py --iscc "<Inno Setup 6 폴더>\ISCC.exe"
+  UV_LINK_MODE=copy py -3.13 -m uv sync --locked   # 개발 환경으로 되돌리기
   ```
 
   공개하는 파일은 **반드시 워크플로가 만든 것**이다. 로컬 결과물은 올리지 않는다(빌드 출처 증명은
@@ -105,9 +106,12 @@ git push origin v0.0.1
    `check_exe.py`(longPathAware, asInvoker, 버전 리소스, UPX 없음, 카탈로그·pywin32·라이선스
    포함) → `smoke_exe.py`(읽기 전용 명령, 임시 `WHEREISMYGB_HOME`) → zip.
 5. `installer`(windows): Inno Setup 6.7.4를 내려받아 SHA-256과 Authenticode 서명(Pyrsys B.V.)을
-   확인한 뒤 러너에 설치한다 → `build_installer.py`가 GUI onedir 빌드(`whereismygb-app.spec`) →
-   `check_exe.py`(창 모드 exe·아이콘, `whereismygb.exe`에 Qt 없음, 줄인 Qt가 별도 파일, 라이선스 문서) →
-   `smoke_gui_exe.py`(`WhereIsMyGB-App.exe --smoke`, offscreen, 아무것도 스캔하지 않음) → ISCC로
+   확인한 뒤 러너에 설치한다 → `uv sync ... --extra gui --extra cloud` → `build_installer.py`가 GUI
+   onedir 빌드(`whereismygb-app.spec`, 창에는 Claude SDK 포함) → 로컬 AI 엔진(고정한 llama.cpp
+   b12360 zip을 크기·SHA-256으로 확인, `engine\`에 `llama-server`와 필요한 DLL만, `--version` 실행
+   확인) → `check_exe.py`(창 모드 exe·아이콘, `whereismygb.exe`에 Qt·Claude SDK 없음, 줄인 Qt가
+   별도 파일, 라이선스 문서, 엔진 파일) → `smoke_gui_exe.py`(`WhereIsMyGB-App.exe --smoke`, offscreen,
+   아무것도 스캔하지 않음, Claude SDK import와 엔진 위치 확인) → ISCC로
    `WhereIsMyGB-<버전>-setup-x64.exe`를 만든다. 설치 프로그램은 실행하지 않는다.
 6. `checksums`: zip, setup.exe, wheel, sdist의 `SHA256SUMS` 생성과 `sha256sum -c`,
    `actions/attest-build-provenance`로 빌드 출처 증명.
@@ -144,16 +148,36 @@ git push origin v0.0.1
 
 `packaging/build_installer.py`가 다음을 차례로 한다. 결과물은 `dist/`·`build/`에만 생긴다.
 
+빌드 환경에는 `gui`와 `cloud` extra가 모두 있어야 한다:
+`uv sync --locked --no-dev --group build --extra gui --extra cloud`. 창(`WhereIsMyGB-App.exe`)에는
+Claude SDK(`anthropic`)와 그 의존성이 들어가고, `whereismygb.exe`에는 들어가지 않는다
+(`spec_common.CLOUD_EXCLUDES`). 독립 콘솔 zip(`whereismygb.spec`)은 extra 없이 빌드한다.
+
 1. PyInstaller `packaging/pyinstaller/whereismygb-app.spec` → `dist/pyinstaller/WhereIsMyGB/`
    (`WhereIsMyGB-App.exe` + `whereismygb.exe` + `_internal/`, onedir, UPX 없음)
-2. `packaging/check_exe.py dist/pyinstaller/WhereIsMyGB`
-3. `packaging/smoke_gui_exe.py dist/pyinstaller/WhereIsMyGB/WhereIsMyGB-App.exe`
-4. `ISCC.exe /DAppVersion=<버전> /DAppVersionNumeric=<X.Y.Z.0> ... packaging/installer/whereismygb.iss`
+2. 로컬 AI 엔진(ADR-0014): `LLAMA_URL`(llama.cpp b12360 `win-cpu-x64` zip, 25,097,627 바이트,
+   SHA-256 `eae17260…4e17`)을 `build/cache/llama.cpp/`에 한 번 받는다. 이미 있으면 확인 후
+   재사용하고, 크기·해시가 다르면 **빌드를 멈춘다**(파일을 직접 지우고 다시 빌드). zip에서
+   `llama-server.exe`와 그 import 폐포(`ENGINE_FILES`: `llama-server-impl.dll`, `llama-common.dll`,
+   `llama.dll`, `mtmd.dll`, `ggml.dll`, `ggml-base.dll`, `libomp.dll`), 실행 중 고르는 CPU 백엔드
+   `ggml-cpu-*.dll` 14개, `LICENSE-LLVM-OpenMP`만 `dist/pyinstaller/WhereIsMyGB/engine/`에 넣고,
+   llama.cpp MIT 라이선스(`packaging/licenses/llama.cpp-MIT.txt` → `LICENSE-llama.cpp.txt`)와
+   번들에 이미 있는 VC++ 런타임 DLL 사본(`MSVCP140.dll`, `VCRUNTIME140*.dll`)을 더한다. 나머지
+   30개 파일(다른 도구, `ggml-rpc.dll`, RPC 서버)은 넣지 않는다. PE import 표로 폐포를 다시
+   확인하고 `engine\llama-server.exe --version`을 실행한다(빌드 중 실행하는 유일한 업스트림
+   바이너리이며 모델은 읽지 않는다).
+3. `packaging/check_exe.py dist/pyinstaller/WhereIsMyGB`
+4. `packaging/smoke_gui_exe.py dist/pyinstaller/WhereIsMyGB/WhereIsMyGB-App.exe`
+5. `ISCC.exe /DAppVersion=<버전> /DAppVersionNumeric=<X.Y.Z.0> ... packaging/installer/whereismygb.iss`
    → `dist/WhereIsMyGB-<버전>-setup-x64.exe`
-5. onedir과 setup.exe 크기, setup.exe의 SHA-256 출력
+6. onedir과 setup.exe 크기, setup.exe의 SHA-256 출력
 
 ISCC는 `--iscc`, 환경 변수 `ISCC`, `build/tools/innosetup/ISCC.exe`, `PATH`, 기본 Inno Setup 6
-설치 폴더 순서로 찾는다. 없으면 3단계까지 하고 종료 코드 2로 끝난다(`--no-installer`면 0).
+설치 폴더 순서로 찾는다. 없으면 4단계까지 하고 종료 코드 2로 끝난다(`--no-installer`면 0).
+
+엔진 버전을 올릴 때는 `build_installer.py`의 `LLAMA_*`와 `ENGINE_*`, ADR-0014,
+THIRD_PARTY_NOTICES.md, 설치 프로그램 라이선스 요약을 함께 고친다. AI 모델은 설치 프로그램에
+넣지 않는다(사용자가 AI를 켜고 동의한 뒤 앱이 huggingface.co에서 받는다).
 
 **ISCC 구하기.** 릴리스는 CI가 고정한 Inno Setup으로 만든다(값은 `build_installer.py`의
 `INNO_SETUP_*`와 `release.yml`이 같아야 하며 테스트가 확인한다).

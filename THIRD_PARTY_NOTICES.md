@@ -6,7 +6,8 @@ PyPI) contains only WhereIsMyGB's own code; pip/uv installs these dependencies
 separately under their own licences. The **Windows exe** (`whereismygb-<version>-win-x64.zip`,
 built with PyInstaller) bundles all of them, plus the CPython runtime. The **Windows
 installer** (`WhereIsMyGB-<version>-setup-x64.exe`) installs the same components plus
-the desktop window's Qt/PySide6 libraries (see "Desktop GUI" below).
+the desktop window's Qt/PySide6 libraries (see "Desktop GUI" below), the local AI engine
+(llama.cpp) and the Claude add-on (see "AI sub-categories" below). No AI model is bundled.
 
 In the exe zip and in the install folder (`%LOCALAPPDATA%\Programs\WhereIsMyGB`), the
 full licence texts are in `_internal/`:
@@ -127,6 +128,95 @@ How the LGPL-3.0 is met:
 - The corresponding source code of these exact versions is available from the links
   above. WhereIsMyGB's own licence (MIT) does not restrict modification or reverse
   engineering for debugging such modifications.
+
+## AI sub-categories: the local engine and the Claude add-on (ADR-0014)
+
+AI sub-categories are **off by default**. The components below only run after the user
+turns them on in the window's Settings page.
+
+### Local AI engine (Windows installer only)
+
+The installer puts the upstream [llama.cpp](https://github.com/ggml-org/llama.cpp) release
+**b12360** (= v1.0.0, commit `2d8a325029`), Windows x64 CPU build
+(`llama-b12360-bin-win-cpu-x64.zip`, SHA-256
+`eae1726047e0eaa707b1302929d196c999b96c2f243b21aea6e93bcebacc4e17`), into
+`%LOCALAPPDATA%\Programs\WhereIsMyGB\engine\`. Only `llama-server.exe` and what it loads are
+installed: `llama-server-impl.dll`, `llama-common.dll`, `llama.dll`, `mtmd.dll`,
+`ggml.dll`, `ggml-base.dll`, `libomp.dll` and the CPU backends `ggml-cpu-*.dll`. The files are
+the unmodified upstream binaries (not signed by this project). The Python package and the
+console exe zip do not contain them.
+
+| Component | Version | Licence | Text in the install folder |
+|---|---|---|---|
+| llama.cpp and ggml (`llama-server.exe`, `llama*.dll`, `ggml*.dll`, `mtmd.dll`) | b12360 | MIT | `engine\LICENSE-llama.cpp.txt` (below) |
+| LLVM OpenMP runtime (`libomp.dll`, shipped in the llama.cpp zip) | as shipped in b12360 | Apache-2.0 WITH LLVM-exception (older parts: University of Illinois/NCSA and MIT) | `engine\LICENSE-LLVM-OpenMP` (from the zip) |
+| Microsoft Visual C++ runtime (`MSVCP140.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`) | as shipped in the bundle | Microsoft Distributable Code | copies of the files the bundle already ships (see "Desktop GUI") |
+
+llama.cpp licence (`packaging/licenses/llama.cpp-MIT.txt`, installed as
+`engine\LICENSE-llama.cpp.txt`):
+
+```text
+MIT License
+
+Copyright (c) 2023-2026 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### AI models (not bundled)
+
+The local models are **not** part of the installer, the exe zip or the Python package.
+When the user turns on the built-in AI and agrees on the download screen, the app downloads
+one GGUF file from huggingface.co (pinned repository revision, size and SHA-256 in
+`src/whereismygb/llm/models.py`) into its own data folder:
+
+| Model | File | Licence | Source |
+|---|---|---|---|
+| Qwen3.5-2B (default with 8 GB RAM or more) | `Qwen3.5-2B-Q4_K_M.gguf` (1,280,835,840 bytes) | Apache-2.0 | https://huggingface.co/unsloth/Qwen3.5-2B-GGUF |
+| Qwen3.5-0.8B (less than 8 GB RAM) | `Qwen3.5-0.8B-Q4_K_M.gguf` (532,517,120 bytes) | Apache-2.0 | https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF |
+
+### Claude add-on: extra `cloud`
+
+The window of the Windows installer bundles the official Anthropic SDK and the runtime
+dependencies it pulls in (versions from `uv.lock`); `pip install "whereismygb[cloud]"`
+installs the same. The installer's `whereismygb.exe`, the console exe zip and the plain
+Python package do not contain them. Their licence texts are installed with their
+`.dist-info` folders in `_internal\`.
+
+| Component | Version | Licence | Pulled in by | Project |
+|---|---|---|---|---|
+| anthropic | 2.6.0 | Apache-2.0 (its vendored `httpx_aiohttp` code: its own notice in the package; `LICENSE-MIT` for MIT-licensed parts) | extra `cloud` | https://github.com/anthropics/anthropic-sdk-python |
+| anyio | 4.16.0 | MIT | anthropic, httpx2 | https://github.com/agronholm/anyio |
+| idna | 3.20 | BSD-3-Clause | anyio, httpx2 | https://github.com/kjd/idna |
+| typing-extensions | 4.16.0 | PSF-2.0 | anthropic, pydantic | https://github.com/python/typing_extensions |
+| docstring-parser | 0.18.0 | MIT | anthropic | https://github.com/rr-/docstring_parser |
+| httpx2 | 2.16.2 | BSD-3-Clause | anthropic | https://pypi.org/project/httpx2/ |
+| httpcore2 | 2.16.2 | BSD-3-Clause | httpx2 | https://pypi.org/project/httpcore2/ |
+| h11 | 0.16.0 | MIT | httpcore2 | https://github.com/python-hyper/h11 |
+| truststore | 0.10.5 | MIT | httpx2, httpcore2 | https://github.com/sethmlarson/truststore |
+| jiter | 0.19.0 | MIT | anthropic | https://github.com/pydantic/jiter |
+| opentelemetry-api | 1.45.2 | Apache-2.0 | anthropic | https://github.com/open-telemetry/opentelemetry-python |
+| pydantic | 2.14.4 | MIT | anthropic | https://github.com/pydantic/pydantic |
+| pydantic-core | 2.50.5 | MIT | pydantic | https://github.com/pydantic/pydantic-core |
+| annotated-types | 0.8.0 | MIT | pydantic | https://github.com/annotated-types/annotated-types |
+| typing-inspection | 0.4.5 | MIT | pydantic | https://github.com/pydantic/typing-inspection |
+| sniffio | 1.3.1 | MIT OR Apache-2.0 | anthropic | https://github.com/python-trio/sniffio |
 
 ## Windows installer (Inno Setup)
 

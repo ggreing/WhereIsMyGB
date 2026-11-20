@@ -248,15 +248,14 @@ def test_factory_builds_backends() -> None:
     oc = create_backend(
         AISettings(provider="openai_compat", base_url="http://127.0.0.1:11434", model="qwen"),
         table=TABLE,
-        get_key=lambda p: None,
+        get_key=lambda p, origin=None: None,
     )
     assert oc.endpoint_class is EndpointClass.LOOPBACK
     with pytest.raises(UnknownPriceError):
         create_backend(
             AISettings(provider="openai_compat", base_url="https://api.example.com", model="gpt"),
             table=TABLE,
-            get_key=lambda p: KEY,
-            resolver=lambda h: ["203.0.113.5"],
+            get_key=lambda p, origin=None: KEY,
         )
     remote = create_backend(
         AISettings(
@@ -266,8 +265,7 @@ def test_factory_builds_backends() -> None:
             cost_cap_explicit=True,
         ),
         table=TABLE,
-        get_key=lambda p: KEY,
-        resolver=lambda h: ["203.0.113.5"],
+        get_key=lambda p, origin=None: KEY,
     )
     assert remote.estimate_cost(1000, 100) is not None
     with pytest.raises(BackendError):

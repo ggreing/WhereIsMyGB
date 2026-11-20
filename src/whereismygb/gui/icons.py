@@ -95,6 +95,17 @@ ICONS: dict[str, tuple[Shape, ...]] = {
     "down": (_p("M6 9l6 6 6-6"),),
     "alert": (_p("M12 3l9 16H3z"), _p("M12 10v4M12 17h.01")),
     "close": (_p("M6 6l12 12M18 6L6 18"),),
+    # nav rail: settings (two sliders)
+    "settings": (
+        _p("M4 7h8M17 7h3M4 17h2M11 17h9"),
+        _circle(14.5, 7, 2.5),
+        _circle(8.5, 17, 2.5),
+    ),
+    # an AI guess: a four-point sparkle and a small one (drawn like the grade icons)
+    "ai": (
+        _p("M10 3.5l1.6 4.4 4.4 1.6-4.4 1.6L10 15.5l-1.6-4.4L4 9.5l4.4-1.6z"),
+        _p("M18 14v6M15 17h6"),
+    ),
 }
 
 #: Row icon of each sub-category (``session.explain.KINDS``).

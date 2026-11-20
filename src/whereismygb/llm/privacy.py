@@ -26,6 +26,11 @@ The secret key lives in ``secret.key`` in the owned data folder (JSON with ``key
 the key; created once, only inside a folder with the ``.whereismygb-owned`` marker). Its
 ``key_id`` is part of the cache key, so a new key invalidates masked cache entries.
 
+**Extensions** (:meth:`Masker.ext`) are names too: when masking, an extension is sent
+only when it is 1-8 lower-case letters or digits and holds no identity value; anything
+else becomes ``<EXT>``. Unmasked (the bundled engine) it is cleaned and cut to
+:data:`EXT_MAX` characters.
+
 **Unmasking** (:meth:`Masker.unmask`) keeps no reverse table: tokens in a model reason are
 resolved by recomputing the HMAC of the item's own path segments and sample child names.
 Tokens that resolve to nothing show as "(folder)" / "(file)". Masking lowers the risk of
@@ -54,6 +59,7 @@ from whereismygb.locales import tr
 from whereismygb.rules import keys
 
 __all__ = [
+    "EXT_MAX",
     "KEEP_NAMES",
     "SECRET_FILE",
     "EndpointClass",
@@ -67,6 +73,10 @@ __all__ = [
 ]
 
 SECRET_FILE = "secret.key"  # noqa: S105 - a file name
+#: Longest extension sent unmasked (the bundled engine).
+EXT_MAX = 16
+#: An extension that cannot be sent as it is (masking).
+EXT_TOKEN = "<EXT>"  # noqa: S105 - a placeholder, not a secret
 
 
 class EndpointClass(enum.StrEnum):
@@ -314,6 +324,15 @@ class Masker:
                     return token
                 return token + name[len(stem) :].casefold()
         return self._hashed(name, is_dir=is_dir)
+
+    def ext(self, ext: str) -> str:
+        """One extension (without the dot) as it is sent (see module docstring)."""
+        shown = display_name(ext)[:EXT_MAX]
+        if not self.masking:
+            return shown
+        if not ext or self._identity_sub(ext) != ext or not _EXT_OK.match(ext):
+            return EXT_TOKEN
+        return ext
 
     def _hashed(self, name: str, *, is_dir: bool) -> str:
         if is_dir:

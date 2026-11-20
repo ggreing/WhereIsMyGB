@@ -21,9 +21,10 @@ Why this name, and what it replaced: [ADR-0013](docs/adr/0013-rename-to-whereism
 - **Deterministic rules decide.** Structural protection, a protected list (system files,
   credentials, certificates, virtual disks, mail stores) and declarative YAML rules classify each
   item as `safe`, `likely safe`, `review` or `protected`. The strictest verdict always wins.
-- **AI only advises.** A small local model (llama.cpp) summarizes large, unclassified folders and
-  explains what they probably are. It can sort and explain, but it can never make anything
-  selectable or change a risk level.
+- **AI only advises, and only when you turn it on.** Off by default. Turned on, a small local
+  model (llama.cpp, or a cloud AI with your own key) labels large items of 100 MB or more that no
+  rule explains, as an "AI guess". It can describe, but it can never make anything selectable or
+  change a grade, a selection or the cleanup plan.
 - **Knows developer and ML clutter.** `node_modules`, `.venv`, build outputs, package caches,
   Hugging Face / Ollama models (per model), Docker/WSL disks, and Korean apps (KakaoTalk, Whale,
   NPKI protection).
@@ -38,9 +39,10 @@ Why this name, and what it replaced: [ADR-0013](docs/adr/0013-rename-to-whereism
   explicitly selected* to the recycle bin. If a location cannot guarantee a recycle (network
   drives, FAT/exFAT, `NukeOnDelete`, over-capacity, long paths, running as administrator), the tool
   refuses. It never empties the recycle bin and never deletes permanently.
-- **Nothing leaves your PC by default.** No telemetry, no auto-update, no remote rules. The
-  default AI runs locally. Cloud AI (bring your own key) is opt-in, and paths are masked before
-  they are sent.
+- **Nothing leaves your PC by default.** No telemetry, no auto-update, no remote rules, and AI
+  is off. If you turn AI on, the built-in AI downloads its model once from huggingface.co (after
+  you agree) and then runs on your PC. A cloud AI you choose (bring your own key) receives masked
+  folder information; you see exactly what is sent before the first request.
 - **No self-elevation.** It never asks for administrator rights, and it refuses to clean when
   it is run elevated.
 - **Fail closed.** Every item is checked again right before it moves (same file ID, no

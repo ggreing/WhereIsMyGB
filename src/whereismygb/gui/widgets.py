@@ -386,17 +386,26 @@ def draw_checkbox(p: QPainter, rect: QRectF, state: str, t: th.Theme) -> None:
         _rounded(p, rect, 5, t.panel, t.box, 1.5)
 
 
-def draw_status(p: QPainter, rect: QRectF, text: str, color: str, icon: str | None) -> None:
+def draw_status(
+    p: QPainter,
+    rect: QRectF,
+    text: str,
+    color: str,
+    icon: str | None,
+    *,
+    weight: int = 700,
+    stroke: float = 2.4,
+) -> None:
     """A status as icon + coloured text, no background or outline (the text always names
     the status: colour is never the only cue)."""
     x = rect.left()
     if icon:
-        draw_icon(p, icon, QRectF(x, rect.center().y() - 7, 14, 14), color, 2.4)
+        draw_icon(p, icon, QRectF(x, rect.center().y() - 7, 14, 14), color, stroke)
         x += 20
     p.save()
-    p.setFont(font(12.5, 700))
+    p.setFont(font(12.5, weight))
     p.setPen(qcolor(color))
-    fm = metrics(12.5, 700)
+    fm = metrics(12.5, weight)
     avail = int(rect.right() - x)
     p.drawText(
         QRectF(x, rect.top(), avail + 1, rect.height()),
@@ -412,8 +421,17 @@ def draw_chip(p: QPainter, rect: QRectF, text: str, grade: str, *, icon: str | N
 
 
 @lru_cache(maxsize=4096)
-def chip_width(text: str, *, icon: bool = True) -> int:
-    return metrics(12.5, 700).horizontalAdvance(text) + (20 if icon else 0) + 2
+def chip_width(text: str, *, icon: bool = True, weight: int = 700) -> int:
+    return metrics(12.5, weight).horizontalAdvance(text) + (20 if icon else 0) + 2
+
+
+#: The advisory AI label next to the grade: secondary (info colour, semi-bold, thin icon).
+AI_WEIGHT = 600
+
+
+def draw_advisory(p: QPainter, rect: QRectF, text: str) -> None:
+    """``[sparkle] AI 추정 · 다시 만들어지는 캐시`` in the info colour, no background."""
+    draw_status(p, rect, text, current().info_text, "ai", weight=AI_WEIGHT, stroke=1.8)
 
 
 def grade_icon_name(grade: str) -> str:
@@ -1161,13 +1179,27 @@ class RowListModel(QAbstractListModel):
         state = self.state(row.key)
         if role == Qt.ItemDataRole.CheckStateRole:
             return _CHECK_STATES.get(state)
+        chip = f"{row.chip}, {row.advisory}" if row.advisory else row.chip
         if role == Qt.ItemDataRole.AccessibleTextRole:
-            return f"{row.title}, {row.chip}, {row.size_text}, {state_text(state, self.lang)}"
+            return f"{row.title}, {chip}, {row.size_text}, {state_text(state, self.lang)}"
         if role == Qt.ItemDataRole.DisplayRole:
-            return f"{row.title}, {row.chip}, {row.size_text}"
+            return f"{row.title}, {chip}, {row.size_text}"
         if role == Qt.ItemDataRole.ToolTipRole:
             return tip(f"{row.title}\n{row.description}")
         return None
+
+    def replace_rows(self, rows: Iterable[RowView]) -> list[str]:
+        """Swap in new versions of shown rows (same keys: an advisory label arrived) and
+        repaint only those rows; rows not shown are ignored. Returns the keys repainted."""
+        done: list[str] = []
+        for row in rows:
+            n = self._index.get(row.key, -1)
+            if n < 0:
+                continue
+            self.rows[n] = row
+            done.append(row.key)
+            self.dataChanged.emit(self.index(n), self.index(n))
+        return done
 
     def changed(self, keys: Iterable[str] | None = None) -> None:
         """Repaint the rows of ``keys`` (every row when None)."""
@@ -1245,6 +1277,12 @@ class RowDelegate(QStyledItemDelegate):
         chip = QRectF(text_x, r.center().y() + 2, cw, 22)
         draw_chip(p, chip, row.chip, row.grade.value, icon=grade_icon_name(row.grade.value))
         dx = chip.right() + 10
+        if row.advisory:
+            room = size_rect.left() - 12 - dx
+            aw = min(float(chip_width(row.advisory, weight=AI_WEIGHT)), room)
+            if aw > 48:
+                draw_advisory(p, QRectF(dx, chip.top(), aw, chip.height()), row.advisory)
+                dx += aw + 10
         dw = int(size_rect.left() - 12 - dx)
         if dw > 40:
             p.setFont(font(12.5))

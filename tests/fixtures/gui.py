@@ -37,7 +37,13 @@ from whereismygb.core.models import (
     ScanStatus,
 )
 from whereismygb.doctor.checks import Check, DoctorReport, Status
+from whereismygb.gui.aiservice import ConsentRequest, ModelStatus, Prepared
 from whereismygb.gui.backend import CleanStatus, MoveReport, SpaceData, Suggestion
+from whereismygb.llm.contract import Classification, Confidence, Label
+from whereismygb.llm.models import DEFAULT_MODEL
+from whereismygb.llm.pricing import PriceTable, load_price_table
+from whereismygb.llm.runner import AIResult, RunStatus
+from whereismygb.llm.settings import AISettings
 from whereismygb.platform.drives import DriveInfo, DriveStatus
 from whereismygb.platform.recycle import StorageSense
 from whereismygb.scan.service import PhaseCallback, ScanOutcome
@@ -51,10 +57,14 @@ from whereismygb.trash.model import Item, ItemResult, Outcome
 from whereismygb.trash.service import Excluded, VolumePlan
 
 __all__ = [
+    "AI_ITEM",
     "BIG_GROUPS",
     "UID_C",
     "UID_D",
+    "FakeAIService",
     "FakeBackend",
+    "ai_result",
+    "consent_request",
     "big_space_data",
     "drive_choices",
     "scan_row",
@@ -682,3 +692,168 @@ class _FakeOutcome:
     scan: ScanRow
     stats: object
     preflight: _Preflight = field(default_factory=_Preflight)
+
+
+# --- the AI labeller -------------------------------------------------------------------------
+
+#: The one item of :func:`space_data` the AI may describe (``C:\data\old-builds``).
+AI_ITEM = f"{UID_C}:4"
+
+
+def ai_result(
+    item_id: str = AI_ITEM,
+    label: str = "regenerable_cache",
+    confidence: str = "high",
+    reason: str = "build cache",
+) -> AIResult:
+    c = Classification(Label(label), Confidence(confidence), reason)
+    return AIResult(item_id, c, reason, "model")
+
+
+def consent_request(**kw: object) -> ConsentRequest:
+    base: dict[str, object] = {
+        "provider": "anthropic",
+        "host": "api.anthropic.com",
+        "privacy": "balanced",
+        "endpoint_class": "remote",
+        "payload": "SYSTEM PROMPT\n\nItem:\nkind: folder\n"
+        "path: %USERPROFILE%\\<D:1a2b3c4d>\\<D:5e6f7a8b>",
+        "items": 1,
+        "requests": 1,
+        "estimate_usd": 0.0123,
+        "cost_cap_usd": 1.0,
+    }
+    base.update(kw)
+    return ConsentRequest(**base)  # type: ignore[arg-type]
+
+
+@dataclass
+class FakeAIService:
+    """A recording ``gui.aiservice.AIService``: nothing is downloaded, started or sent.
+
+    ``run`` reports :attr:`results` one by one (stopping when cancelled); with
+    :attr:`gate` set it waits for that event (or the cancel event) before each result.
+    It refuses to "send" (``RunStatus("no_consent")``) when the prepared run asked for
+    consent and :meth:`grant_consent` was not called, like the real runner."""
+
+    current: AISettings = field(default_factory=AISettings)
+    keys: dict[str, str] = field(default_factory=dict)
+    installed: bool = False
+    partial: int = 0
+    free: int | None = 200 * GB
+    consent: ConsentRequest | None = None
+    results: list[AIResult] = field(default_factory=lambda: [ai_result()])
+    status: RunStatus = field(default_factory=lambda: RunStatus("done"))
+    prepare_error: BaseException | None = None
+    download_error: BaseException | None = None
+    gate: threading.Event | None = None
+    calls: list[str] = field(default_factory=list)
+    granted: bool = False
+    sent: list[str] = field(default_factory=list)
+    """Item ids "sent" to the AI (only after consent where one is needed)."""
+    views: list[SpaceView] = field(default_factory=list)
+    """The views ``prepare`` got."""
+    cancels: list[threading.Event | None] = field(default_factory=list)
+
+    def settings(self) -> AISettings:
+        return self.current
+
+    def save_settings(self, settings: AISettings) -> None:
+        self.calls.append("save")
+        self.current = settings
+
+    def price_table(self) -> PriceTable:
+        return load_price_table(None)
+
+    @staticmethod
+    def _target(provider: str, origin: str | None) -> str:
+        return f"{provider}/{origin}" if origin else provider
+
+    def has_key(self, provider: str, origin: str | None = None) -> bool:
+        return self._target(provider, origin) in self.keys
+
+    def set_key(self, provider: str, key: str, origin: str | None = None) -> None:
+        if " " in key.strip() or not key.strip():
+            raise ValueError("that does not look like an API key")
+        target = self._target(provider, origin)
+        self.calls.append(f"set_key:{target}")
+        self.keys[target] = key.strip()
+
+    def delete_key(self, provider: str, origin: str | None = None) -> bool:
+        target = self._target(provider, origin)
+        self.calls.append(f"delete_key:{target}")
+        return self.keys.pop(target, None) is not None
+
+    def sdk_available(self) -> bool:
+        return True
+
+    def model_status(self, settings: AISettings | None = None) -> ModelStatus:
+        return ModelStatus(
+            spec=DEFAULT_MODEL,
+            installed=self.installed,
+            folder="C:\\Users\\me\\AppData\\Local\\WhereIsMyGB\\models",
+            on_disk=DEFAULT_MODEL.size if self.installed else self.partial,
+            partial=self.partial,
+            free_bytes=self.free,
+            engine_found=True,
+        )
+
+    def check_model_folder(self, folder: str) -> str | None:
+        return None if folder.startswith("C:\\") else "ai.model.unsafe_location"
+
+    def download_model(self, progress: Callable[[int, int], None], cancel: threading.Event) -> None:
+        self.calls.append("download")
+        size = DEFAULT_MODEL.size
+        progress(size // 2, size)
+        if self.download_error is not None:
+            raise self.download_error
+        progress(size, size)
+        self.installed = True
+
+    def remove_model(self) -> int:
+        self.calls.append("remove")
+        freed = DEFAULT_MODEL.size if self.installed else self.partial
+        self.installed, self.partial = False, 0
+        return freed
+
+    def prepare(
+        self, view: SpaceView, lang: str, cancel: threading.Event | None = None
+    ) -> Prepared:
+        self.calls.append("prepare")
+        self.views.append(view)
+        self.cancels.append(cancel)
+        if self.prepare_error is not None:
+            raise self.prepare_error
+        return Prepared(self.current, object(), self.consent, len(self.results))
+
+    def grant_consent(self, prepared: Prepared) -> None:
+        self.calls.append("grant")
+        self.granted = True
+
+    def run(
+        self,
+        prepared: Prepared,
+        view: SpaceView,
+        lang: str,
+        on_result: Callable[[AIResult], None],
+        cancel: threading.Event,
+    ) -> RunStatus:
+        self.calls.append("run")
+        if prepared.consent is not None and not self.granted:
+            return RunStatus("no_consent")
+        for r in self.results:
+            if self.gate is not None:
+                while not self.gate.wait(0.01):
+                    if cancel.is_set():
+                        break
+            if cancel.is_set():
+                return RunStatus("cancelled")
+            self.sent.append(r.item_id)
+            on_result(r)
+        return self.status
+
+    def check_idle(self) -> None:
+        self.calls.append("idle")
+
+    def shutdown(self) -> None:
+        self.calls.append("shutdown")

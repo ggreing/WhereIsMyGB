@@ -14,9 +14,18 @@ first. It
 2. streams to ``<file>.part`` with an HTTP ``Range`` resume of an existing part, a
    progress callback and cancellation (a cancelled download keeps its ``.part``);
 3. checks the size and sha256 and the GGUF magic bytes, then ``os.replace`` makes it the
-   model file. A mismatch deletes the ``.part``.
+   model file and writes a small stamp ``<file>.verified`` (size, ``mtime_ns``, sha256).
+   A mismatch deletes the ``.part``.
 
-Only ``https`` URLs are fetched (``http`` only to a loopback host, for tests).
+Only ``https`` URLs are fetched (``http`` only to a loopback host, for tests), and every
+redirect hop is checked the same way before it is followed (Hugging Face redirects to its
+CDN).
+
+**Verification on reuse** (:func:`verify_model`): a model whose stamp matches its current
+size and ``mtime_ns`` (and the manifest's sha256) is trusted without hashing; otherwise
+the file is hashed once (1.3 GB: only on a worker thread, before the engine starts) and
+the stamp is written again when it matches. The settings page's status only compares the
+size (:func:`installed_model`).
 
 **Folder**: ``<data dir>\models`` by default; an override names a parent folder only
 and the model lives in its own subfolder ``whereismygb-models`` (DESIGN §9.2: drive roots,
@@ -27,7 +36,9 @@ names (and their ``.part``) inside a marked folder, never through a link.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -66,6 +77,7 @@ __all__ = [
     "model_dir",
     "model_url",
     "remove_model",
+    "verify_model",
 ]
 
 BASE_URL = "https://huggingface.co"
@@ -199,7 +211,7 @@ def remove_model(
         raise ModelError("unsafe_location", f"not an owned model folder: {directory}")
     freed = 0
     for s in [spec] if spec is not None else list(manifest):
-        for name in (s.file, s.file + ".part"):
+        for name in (s.file, s.file + ".part", s.file + _STAMP):
             path = directory / name
             st = _regular_file(path)
             if st is None:
@@ -229,6 +241,69 @@ def _hash_file(path: Path, hasher: hashlib._Hash, cancel: threading.Event) -> No
 
 
 Progress = Callable[[int, int], None]
+_STAMP = ".verified"
+
+
+def _write_stamp(path: Path, spec: ModelSpec) -> None:
+    st = os.lstat(path)
+    doc = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "sha256": spec.sha256.casefold()}
+    stamp = path.with_name(path.name + _STAMP)
+    tmp = path.with_name(path.name + _STAMP + ".tmp")
+    tmp.write_text(json.dumps(doc) + "\n", encoding="utf-8")
+    tmp.replace(stamp)
+
+
+def verify_model(path: Path, spec: ModelSpec, cancel: threading.Event | None = None) -> bool:
+    """True when ``path`` is ``spec``'s file: by its stamp when that still matches the
+    file's size and ``mtime_ns``, else by hashing it (and stamping it again). See module
+    docstring."""
+    st = _regular_file(path)
+    if st is None or st.st_size != spec.size:
+        return False
+    stamp = path.with_name(path.name + _STAMP)
+    try:
+        doc = json.loads(stamp.read_text(encoding="utf-8")) if _regular_file(stamp) else None
+    except (OSError, ValueError):
+        doc = None
+    if (
+        isinstance(doc, dict)
+        and doc.get("size") == st.st_size
+        and doc.get("mtime_ns") == st.st_mtime_ns
+        and doc.get("sha256") == spec.sha256.casefold()
+    ):
+        return True
+    hasher = hashlib.sha256()
+    try:
+        _hash_file(path, hasher, cancel or threading.Event())
+    except OSError:
+        return False
+    if hasher.hexdigest() != spec.sha256.casefold():
+        return False
+    with contextlib.suppress(OSError):  # verified now; hashed again next time otherwise
+        _write_stamp(path, spec)
+    return True
+
+
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to an allowed URL (``_check_url``)."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        try:
+            _check_url(newurl)
+        except ModelError:
+            close = getattr(fp, "close", None)
+            if callable(close):
+                close()  # the refused redirect's response is not read any further
+            raise
+        return super().redirect_request(req, fp, code, msg, headers, newurl)  # type: ignore[arg-type]
 
 
 def download_model(
@@ -253,7 +328,9 @@ def download_model(
     final = directory / spec.file
     st = _regular_file(final)
     if st is not None and st.st_size == spec.size:
-        return final
+        if verify_model(final, spec, cancel):
+            return final
+        final.unlink()  # the right size but not the right file: download it again
     part = directory / (spec.file + ".part")
     pst = _regular_file(part)
     if pst is None and part.exists():
@@ -278,7 +355,9 @@ def download_model(
         headers["Range"] = f"bytes={have}-"
     request = urllib.request.Request(url, headers=headers)  # noqa: S310 - scheme checked
     try:
-        resp = urllib.request.urlopen(request, timeout=timeout_s)  # noqa: S310
+        resp = urllib.request.build_opener(_CheckedRedirect()).open(  # noqa: S310
+            request, timeout=timeout_s
+        )
     except urllib.error.HTTPError as exc:
         code = exc.code
         exc.close()
@@ -329,4 +408,6 @@ def download_model(
         part.unlink(missing_ok=True)
         raise ModelError("not_gguf", "the downloaded file is not a GGUF model")
     part.replace(final)
+    with contextlib.suppress(OSError):  # verified now; hashed again before first use otherwise
+        _write_stamp(final, spec)
     return final

@@ -22,6 +22,7 @@ the most expensive price in the table is assumed (:func:`resolve_price`).
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -160,24 +161,64 @@ def estimate_tokens(text: str) -> int:
 
 
 class CostGuard:
-    """See module docstring."""
+    """See module docstring. Thread-safe: one guard may be shared by every run of an app
+    session (the GUI keeps one per endpoint, so a run abandoned while its request is still
+    in flight and the run that replaces it count against the same cap).
+
+    :meth:`reserve` / :meth:`settle` are the atomic form the runner uses: a reservation of
+    the worst case is held while the request is in flight (so two runs cannot both pass
+    the check), and settling replaces it with the actual cost (or the worst case when the
+    reply carries none, e.g. a failed attempt that may have been billed)."""
 
     def __init__(self, cap_usd: float) -> None:
         if cap_usd <= 0:
             raise ValueError("the cost cap must be positive")
         self.cap_usd = cap_usd
         self.spent_usd = 0.0
+        self.reserved_usd = 0.0
+        self._lock = threading.Lock()
 
     @staticmethod
     def estimate(worst_cases: list[float]) -> float:
         return sum(worst_cases) * RETRY_FACTOR
 
+    def set_cap(self, cap_usd: float) -> None:
+        """A new cap (the user changed it); what was spent stays counted."""
+        if cap_usd <= 0:
+            raise ValueError("the cost cap must be positive")
+        with self._lock:
+            self.cap_usd = cap_usd
+
+    def _refuse(self, worst_case: float) -> CostCapError:
+        return CostCapError(
+            f"the next request could cost up to ${worst_case:.4f}; "
+            f"${self.spent_usd + self.reserved_usd:.4f} of the ${self.cap_usd:.2f} cap is "
+            "spent or reserved"
+        )
+
     def check(self, worst_case: float) -> None:
-        if self.spent_usd + worst_case > self.cap_usd:
-            raise CostCapError(
-                f"the next request could cost up to ${worst_case:.4f}; "
-                f"${self.spent_usd:.4f} of the ${self.cap_usd:.2f} cap is spent"
-            )
+        with self._lock:
+            if self.spent_usd + self.reserved_usd + worst_case > self.cap_usd:
+                raise self._refuse(worst_case)
 
     def add(self, actual: float | None, worst_case: float) -> None:
-        self.spent_usd += worst_case if actual is None else actual
+        with self._lock:
+            self.spent_usd += worst_case if actual is None else actual
+
+    def reserve(self, worst_case: float) -> None:
+        """Hold ``worst_case`` for a request about to be sent.
+
+        Raises:
+            CostCapError: the cap could be crossed (nothing is reserved).
+        """
+        with self._lock:
+            if self.spent_usd + self.reserved_usd + worst_case > self.cap_usd:
+                raise self._refuse(worst_case)
+            self.reserved_usd += worst_case
+
+    def settle(self, actual: float | None, worst_case: float) -> None:
+        """Release the reservation of :meth:`reserve` and book the actual cost (the worst
+        case when unknown). An actual cost above the worst case is booked as it is."""
+        with self._lock:
+            self.reserved_usd = max(0.0, self.reserved_usd - worst_case)
+            self.spent_usd += worst_case if actual is None else actual

@@ -46,7 +46,7 @@ __all__ = [
 ]
 
 #: Bumped whenever the prompt text changes (part of the cache key, DESIGN §8.7).
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 #: Bumped whenever the output schema or its validation changes (part of the cache key).
 SCHEMA_VERSION = 1
 #: Longest reason kept (characters, after sanitizing).

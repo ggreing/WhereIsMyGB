@@ -291,11 +291,11 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
 
-      - name: Install build dependencies and the GUI extra (locked)
+      - name: Install build dependencies, the GUI and cloud extras (locked)
         env:
           UV_PYTHON: ${{ steps.python.outputs.python-path }}
           UV_PYTHON_DOWNLOADS: never
-        run: uv sync --locked --no-dev --group build --extra gui
+        run: uv sync --locked --no-dev --group build --extra gui --extra cloud
 
       - name: Install Inno Setup (pinned, SHA-256 and Authenticode checked)
         shell: pwsh

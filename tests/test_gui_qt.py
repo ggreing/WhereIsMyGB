@@ -125,7 +125,7 @@ def results_window(backend: FakeBackend | None = None, **kw: Any) -> MainWindow:
 def test_window_basics(win: MainWindow, qapp: QApplication) -> None:
     assert win.windowTitle() == "WhereIsMyGB"
     assert win.stack.currentWidget() is win.drives
-    assert list(win.nav.buttons) == ["drives", "results", "history", "about"]
+    assert list(win.nav.buttons) == ["drives", "results", "history", "settings", "about"]
     assert win.nav.buttons["drives"].isChecked()
     assert not win.nav.buttons["results"].isEnabled()  # no results yet
     page = win.drives

@@ -53,15 +53,18 @@ def test_endpoint_class_for_urls() -> None:
     assert endpoint_class_for("http://localhost:1234") is EndpointClass.LOOPBACK
     assert endpoint_class_for("http://192.168.0.5:11434") is EndpointClass.REMOTE
     assert endpoint_class_for("https://api.openai.com") is EndpointClass.REMOTE
-    only_loop = endpoint_class_for("http://box:1", resolver=lambda h: ["127.0.0.2", "::1"])
-    assert only_loop is EndpointClass.LOOPBACK
-    mixed = endpoint_class_for("http://box:1", resolver=lambda h: ["127.0.0.1", "10.0.0.1"])
-    assert mixed is EndpointClass.REMOTE
+    assert endpoint_class_for("http://127.0.0.2:1") is EndpointClass.LOOPBACK
+    # A name that resolves to loopback could resolve elsewhere when the request connects:
+    # it is remote, and no lookup happens at all (none before the user's consent).
+    looked_up: list[str] = []
 
-    def fail(_h: str) -> list[str]:
-        raise OSError("no such host")
+    def resolver(host: str) -> list[str]:
+        looked_up.append(host)
+        return ["127.0.0.2", "::1"]
 
-    assert endpoint_class_for("http://box:1", resolver=fail) is EndpointClass.REMOTE
+    assert endpoint_class_for("http://box:1", resolver=resolver) is EndpointClass.REMOTE
+    assert endpoint_class_for("http://loopback.example:1") is EndpointClass.REMOTE
+    assert looked_up == []
 
 
 def test_profile_root_identity_keep_list_and_hmac() -> None:

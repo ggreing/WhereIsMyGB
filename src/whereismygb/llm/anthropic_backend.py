@@ -23,16 +23,37 @@ migration notes, read 2026-11-20):
 * Cost from ``usage``: per attempt from ``usage.iterations`` when present (a fallback
   attempt is priced at its own model's rate, or the table's most expensive price when that
   model has none), else the top-level counts.
-* The SDK retries network errors, 408, 409, 429 and 5xx with backoff and ``retry-after``
-  (``max_retries``). Typed exceptions are caught most-specific first. The API key is passed
-  explicitly (never read from the environment) and scrubbed from every message.
+* No SDK retries (``max_retries=0`` by default): the runner retries with backoff, checks
+  its cancel event during the waits and reserves the worst case of every attempt against
+  the cost cap (``llm.runner``), so "Stop" never leaves the SDK retrying for minutes. A
+  ``retry-after`` header is handed to the runner (``BackendError.retry_after``). With a
+  ``cancel`` event, setting it closes the HTTP client, which ends a request in flight.
+* :meth:`AnthropicBackend.estimate_cost` is the worst case of one request **including the
+  server-side fallback attempt** (the declined attempt and the fallback may both be
+  billed; the fallback model is priced at the table's most expensive rate).
+* Typed exceptions are caught most-specific first. The API key, the base URL, the timeout
+  and the retry count are passed explicitly. The SDK can still read some ``ANTHROPIC_*``
+  environment variables of the app's own process (for example extra headers); WhereIsMyGB
+  never sets them and does not read them itself (ADR-0014): a user who sets them in their
+  own environment changes their own requests only. The key is scrubbed from every message.
 """
 
 from __future__ import annotations
 
+import threading
 from typing import TYPE_CHECKING, Any
 
-from whereismygb.llm.backend import BackendError, Reply, Request, Usage, host_of, scrub
+from whereismygb.llm.backend import (
+    BackendError,
+    Reply,
+    Request,
+    Usage,
+    call_cancellable,
+    host_of,
+    origin_of,
+    parse_retry_after,
+    scrub,
+)
 from whereismygb.llm.pricing import ModelPrice, PriceTable
 from whereismygb.llm.privacy import EndpointClass
 
@@ -65,10 +86,11 @@ class AnthropicBackend:
         table: PriceTable,
         base_url: str = DEFAULT_BASE_URL,
         max_batch: int = 25,
-        max_retries: int = 4,
+        max_retries: int = 0,
         timeout_s: float = 120.0,
         reasoning_overhead: int = REASONING_OVERHEAD,
         http_client: Any = None,
+        cancel: threading.Event | None = None,
     ) -> None:
         if not api_key:
             raise BackendError("no_key", "no Anthropic API key is stored")
@@ -80,7 +102,9 @@ class AnthropicBackend:
             ) from None
         self.model = model
         self.host = host_of(base_url)
+        self.origin = origin_of(base_url)
         self.max_batch = max(1, max_batch)
+        self._cancel = cancel
         self.price = price
         self._table = table
         self._key = api_key
@@ -95,9 +119,20 @@ class AnthropicBackend:
         )
 
     def estimate_cost(self, input_tokens: int, max_output_tokens: int) -> float | None:
-        return self.price.cost(input_tokens, max_output_tokens + self._overhead)
+        output = max_output_tokens + self._overhead
+        worst = self.price.cost(input_tokens, output)
+        if self._fallback:  # the declined attempt and the fallback attempt
+            worst += self._table.most_expensive().cost(input_tokens, output)
+        return worst
 
     def classify(self, request: Request) -> Reply:
+        # A cancel returns at once and closes the client (no further request can follow);
+        # the abandoned request is booked at its worst case by the runner.
+        return call_cancellable(
+            lambda: self._classify(request), self._cancel, on_cancel=self._client.close
+        )
+
+    def _classify(self, request: Request) -> Reply:
         import anthropic
 
         output_config: Any = {
@@ -132,14 +167,20 @@ class AnthropicBackend:
         except anthropic.NotFoundError as e:
             raise BackendError("not_found", self._msg(e), status=e.status_code) from None
         except anthropic.RateLimitError as e:
-            raise BackendError("rate_limited", self._msg(e), status=e.status_code) from None
+            raise BackendError(
+                "rate_limited", self._msg(e), status=e.status_code, retry_after=self._after(e)
+            ) from None
         except anthropic.BadRequestError as e:
             raise BackendError("config", self._msg(e), status=e.status_code) from None
         except anthropic.InternalServerError as e:
-            raise BackendError("server", self._msg(e), status=e.status_code) from None
+            raise BackendError(
+                "server", self._msg(e), status=e.status_code, retry_after=self._after(e)
+            ) from None
         except anthropic.APIStatusError as e:
             code = "server" if e.status_code >= 500 else "config"
-            raise BackendError(code, self._msg(e), status=e.status_code) from None
+            raise BackendError(
+                code, self._msg(e), status=e.status_code, retry_after=self._after(e)
+            ) from None
         except anthropic.APITimeoutError:
             raise BackendError("network", "the request timed out") from None
         except anthropic.APIConnectionError as e:
@@ -160,6 +201,11 @@ class AnthropicBackend:
 
     def _msg(self, e: anthropic.APIStatusError) -> str:
         return scrub(str(e.message)[:300], self._key)
+
+    @staticmethod
+    def _after(e: anthropic.APIStatusError) -> float | None:
+        headers = getattr(getattr(e, "response", None), "headers", None)
+        return parse_retry_after(headers.get("retry-after") if headers is not None else None)
 
     def _price_of(self, model: str | None) -> ModelPrice:
         if not model or model == self.model:

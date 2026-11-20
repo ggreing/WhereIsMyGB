@@ -68,6 +68,9 @@
 ;     is never touched; the finish page
 ;     says where it is and that the new app starts without scans or history.
 ; * Licences: the wizard shows docs\license-<lang>.txt (MIT text + third-party summary).
+;   The local AI engine (engine\, upstream llama.cpp b12360, added by build_installer.py)
+;   carries its MIT and OpenMP licence files next to it. AI models are never installed:
+;   the app downloads one from huggingface.co only after the user turns AI on and agrees.
 ;   The Qt/PySide6 LGPL-3.0 notice, the LGPL and GPL texts and THIRD_PARTY_NOTICES.md are
 ;   part of the bundle (_internal\), where the app's "Diagnostics and about" page opens them.
 ; * This file is UTF-8 with a BOM (Korean and Japanese messages below).
@@ -154,9 +157,9 @@ Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"; LicenseFile: "docs\li
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"; LicenseFile: "docs\license-ja.txt"; InfoBeforeFile: "docs\info-before-ja.txt"
 
 [Messages]
-en.WelcomeLabel2=This will install [name/ver] for the current user only (no administrator rights needed).%n%nWhere is my GB? WhereIsMyGB explains what takes up space on your disk and moves only the items you confirm to the Recycle Bin. It never deletes anything permanently and sends nothing over the internet.%n%nThe next pages show the licence and what will be installed.
-ko.WelcomeLabel2=[name/ver]을(를) 현재 사용자 계정에만 설치합니다 (관리자 권한 불필요).%n%n내 GB는 어디 있지? WhereIsMyGB는 디스크 공간을 무엇이 차지하는지 설명하고, 확인한 항목만 휴지통으로 옮깁니다. 영구 삭제하지 않으며 인터넷으로 아무것도 보내지 않습니다.%n%n다음 화면에서 라이선스와 설치 내용을 확인할 수 있습니다.
-ja.WelcomeLabel2=[name/ver] を現在のユーザーだけにインストールします (管理者権限は不要)。%n%n私の GB はどこ? WhereIsMyGB はディスクの容量を何が使っているかを説明し、確認した項目だけをごみ箱へ移動します。完全に削除することはなく、インターネットへ何も送信しません。%n%n次の画面でライセンスとインストール内容を確認できます。
+en.WelcomeLabel2=This will install [name/ver] for the current user only (no administrator rights needed).%n%nWhere is my GB? WhereIsMyGB explains what takes up space on your disk and moves only the items you confirm to the Recycle Bin. It never deletes anything permanently. By default nothing is sent over the internet: only if you turn on AI does it download the AI model once from huggingface.co, and a cloud AI you choose receives masked folder information.%n%nThe next pages show the licence and what will be installed.
+ko.WelcomeLabel2=[name/ver]을(를) 현재 사용자 계정에만 설치합니다 (관리자 권한 불필요).%n%n내 GB는 어디 있지? WhereIsMyGB는 디스크 공간을 무엇이 차지하는지 설명하고, 확인한 항목만 휴지통으로 옮깁니다. 영구 삭제하지 않습니다. 기본 상태에서는 인터넷으로 아무것도 보내지 않으며, AI를 켠 경우에만 huggingface.co에서 AI 모델을 한 번 내려받고, 클라우드 AI를 고르면 가린 폴더 정보를 그 서비스로 보냅니다.%n%n다음 화면에서 라이선스와 설치 내용을 확인할 수 있습니다.
+ja.WelcomeLabel2=[name/ver] を現在のユーザーだけにインストールします (管理者権限は不要)。%n%n私の GB はどこ? WhereIsMyGB はディスクの容量を何が使っているかを説明し、確認した項目だけをごみ箱へ移動します。完全に削除することはありません。既定ではインターネットへ何も送信せず、AI をオンにした場合にだけ AI モデルを huggingface.co から一度ダウンロードします。クラウド AI を選んだ場合は、マスクしたフォルダー情報をそのサービスへ送信します。%n%n次の画面でライセンスとインストール内容を確認できます。
 
 ; AppMutex only exists while items are being moved (see the header).
 en.SetupAppRunningError=Setup has detected that %1 is moving items to the Recycle Bin.%n%nLet it finish, then click OK to continue, or Cancel to exit.
@@ -194,6 +197,7 @@ Name: "addtopath"; Description: "{cm:AddToPath}"; GroupDescription: "{cm:Command
 [InstallDelete]
 ; Upgrade only (our exe is already there): start from a clean bundle folder inside {app}.
 Type: filesandordirs; Name: "{app}\_internal"; Check: IsUpgrade
+Type: filesandordirs; Name: "{app}\engine"; Check: IsUpgrade
 ; Upgrade of an old-name install in another folder: exactly its own files (see the header).
 Type: filesandordirs; Name: "{code:LegacyAppDir}\_internal"; Check: IsLegacyUpgrade
 Type: files; Name: "{code:LegacyAppDir}\{#Legacy1Exe}"; Check: IsLegacyUpgrade

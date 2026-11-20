@@ -39,7 +39,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from whereismygb import __version__
 from whereismygb.core import paths
@@ -68,6 +68,9 @@ from whereismygb.trash.service import (
     VolumePlan,
     capacity_plan,
 )
+
+if TYPE_CHECKING:
+    from whereismygb.gui.aiservice import AIService
 
 __all__ = [
     "DOCUMENTS",
@@ -477,6 +480,13 @@ class SystemBackend:
     def diagnostics(self) -> DoctorReport:
         return run_doctor(self._probes_factory(), lang=self.lang)
 
+    def ai_service(self) -> AIService:
+        """The AI labeller of the settings and results pages (``gui.aiservice``): the data
+        folder's settings, the Credential Manager, the bundled engine."""
+        from whereismygb.gui.aiservice import SystemAIService
+
+        return SystemAIService()
+
 
 class SmokeBackend(SystemBackend):
     """The real backend for ``whereismygb-gui --smoke`` (build check of the frozen exe), minus
@@ -488,3 +498,9 @@ class SmokeBackend(SystemBackend):
 
     def suggestions(self) -> list[Suggestion]:
         return []
+
+    def ai_service(self) -> AIService:
+        """AI settings in memory only: the smoke check reads and writes nothing."""
+        from whereismygb.gui.aiservice import NullAIService
+
+        return NullAIService()

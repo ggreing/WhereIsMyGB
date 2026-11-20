@@ -119,11 +119,12 @@ def test_iss_never_touches_hklm_or_anything_outside_app() -> None:
         assert call not in code, call
 
 
-# Everything [InstallDelete] may remove: (type, check) per name. {app}\_internal on an
-# upgrade, and an old-name ("Storage Advisor" before ADR-0012, "WhereDidMyGBGo" before
-# ADR-0013) install's own files and shortcuts.
+# Everything [InstallDelete] may remove: (type, check) per name. {app}\_internal and the
+# local AI engine folder {app}\engine on an upgrade, and an old-name ("Storage Advisor"
+# before ADR-0012, "WhereDidMyGBGo" before ADR-0013) install's own files and shortcuts.
 ALLOWED_INSTALL_DELETE = {
     "{app}\\_internal": ("filesandordirs", "IsUpgrade"),
+    "{app}\\engine": ("filesandordirs", "IsUpgrade"),
     "{code:LegacyAppDir}\\_internal": ("filesandordirs", "IsLegacyUpgrade"),
     "{code:LegacyAppDir}\\{#Legacy1Exe}": ("files", "IsLegacyUpgrade"),
     "{code:LegacyAppDir}\\{#Legacy1CliExe}": ("files", "IsLegacyUpgrade"),
@@ -646,3 +647,164 @@ def test_iss_never_upgrades_or_uninstalls_during_a_move() -> None:
         for key in ("SetupAppRunningError", "UninstallAppRunningError"):
             assert "%1" in messages[f"{lang}.{key}"], (lang, key)
     assert "moving items to the Recycle Bin" in messages["en.SetupAppRunningError"]
+
+
+# --- the AI parts of the installer (ADR-0014) ------------------------------------------------
+
+
+def test_smoke_gui_requires_the_cloud_sdk_and_the_engine() -> None:
+    smoke = load("smoke_gui_exe.py")
+    qt = smoke.pinned_qt_version()
+    cloud = smoke.pinned_cloud_version()
+    assert cloud == "2.6.0"
+    info = {
+        "smoke": "ok",
+        "version": "0.0.1",
+        "frozen": True,
+        "platform": "offscreen",
+        "pyside": qt,
+        "qt": qt,
+        "window_title": "WhereIsMyGB",
+        "icon_file": True,
+        "icon_sizes": [16, 24, 32, 48, 256],
+        "documents_found": ["lgpl", "license", "notices"],
+        "cloud_sdk": cloud,
+        "engine": True,
+    }
+    assert smoke.check_info(info, "0.0.1", qt, cloud=cloud, engine=True) == []
+    broken = dict(info, cloud_sdk=None, engine=False)
+    assert len(smoke.check_info(broken, "0.0.1", qt, cloud=cloud, engine=True)) == 2
+
+
+def test_cloud_extra_is_bundled_with_the_window_only() -> None:
+    common = load("pyinstaller/spec_common.py")
+    check = load("check_exe.py")
+    app = (ROOT / "packaging" / "pyinstaller" / "whereismygb-app.spec").read_text(encoding="utf-8")
+    cli = app[app.index("cli = Analysis(") : app.index("cli_exe = EXE(")]
+    assert "*c.CLOUD_EXCLUDES" in cli and common.CLOUD_EXCLUDES == ["anthropic"]
+    assert "CLOUD_DISTS" in (ROOT / "packaging" / "pyinstaller" / "spec_common.py").read_text(
+        encoding="utf-8"
+    )
+    # the same distributions as the dependency tree of anthropic in uv.lock
+    norm = sorted(d.replace("-", "_") for d in common.CLOUD_DISTS)
+    assert norm == sorted(check.CLOUD_DIST_INFO)
+    lock = (ROOT / "uv.lock").read_text(encoding="utf-8")
+    for dist in common.CLOUD_DISTS:
+        assert f'name = "{dist.lower()}"' in lock, dist
+    for workflow in ("ci.yml", "release.yml"):
+        text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+        assert "--group build --extra gui --extra cloud" in text, workflow
+    notices = (ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+    for dist in common.CLOUD_DISTS:
+        assert dist.lower() in notices.lower(), dist
+    for needle in ("llama.cpp", "b12360", "Qwen3.5", "Apache-2.0", "LLVM"):
+        assert needle in notices
+
+
+def test_engine_is_pinned_fetched_once_and_verified(tmp_path: Path) -> None:
+    import hashlib
+    import io
+
+    build = load("build_installer.py")
+    assert build.LLAMA_URL.startswith("https://github.com/ggml-org/llama.cpp/releases/download/")
+    assert build.LLAMA_URL.endswith("/b12360/llama-b12360-bin-win-cpu-x64.zip")
+    assert build.LLAMA_SIZE == 25_097_627
+    payload = b"zipdata"
+    digest = hashlib.sha256(payload).hexdigest()
+    calls: list[str] = []
+
+    def opener(url: str) -> io.BytesIO:
+        calls.append(url)
+        return io.BytesIO(payload)
+
+    url = "https://example.invalid/x/engine.zip"
+    got = build.fetch_engine_zip(tmp_path, url=url, size=7, digest=digest, opener=opener)
+    assert got == tmp_path / "engine.zip" and got.read_bytes() == payload and calls == [url]
+    again = build.fetch_engine_zip(tmp_path, url=url, size=7, digest=digest, opener=opener)
+    assert again == got and calls == [url]  # reused, not downloaded again
+    got.write_bytes(b"tampered")
+    with pytest.raises(SystemExit, match="does not match"):
+        build.fetch_engine_zip(tmp_path, url=url, size=7, digest=digest, opener=opener)
+    got.unlink()
+    with pytest.raises(SystemExit, match="does not match the pin"):
+        build.fetch_engine_zip(tmp_path, url=url, size=8, digest=digest, opener=opener)
+    assert not list(tmp_path.iterdir())  # a bad download leaves nothing behind
+    with pytest.raises(SystemExit, match="non-https"):
+        build.fetch_engine_zip(tmp_path, url="http://x/e.zip", size=7, digest=digest)
+
+
+def test_engine_install_takes_only_what_llama_server_needs(tmp_path: Path) -> None:
+    import zipfile
+
+    build = load("build_installer.py")
+    src = tmp_path / "engine.zip"
+    extra = ("llama-cli.exe", "ggml-rpc.dll", "ggml-rpc-server.exe", "llama-bench.exe")
+    with zipfile.ZipFile(src, "w") as z:
+        for name in (*build.engine_members(), *extra):
+            z.writestr(name, name)
+    bundle = tmp_path / "bundle"
+    (bundle / "_internal" / "PySide6").mkdir(parents=True)
+    for dll in ("MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll"):
+        (bundle / "_internal" / "PySide6" / dll).write_bytes(b"vc")
+    (bundle / "engine").mkdir()
+    (bundle / "engine" / "stale.dll").write_bytes(b"old build")
+    engine = build.install_engine(src, bundle)
+    names = {p.name for p in engine.iterdir()}
+    assert names == {
+        *build.engine_members(),
+        build.ENGINE_MIT_NAME,
+        "MSVCP140.dll",
+        "VCRUNTIME140.dll",
+        "VCRUNTIME140_1.dll",
+    }
+    assert not names & set(extra) and "stale.dll" not in names
+    assert "MIT License" in (engine / build.ENGINE_MIT_NAME).read_text(encoding="utf-8")
+    assert len(build.ENGINE_CPU_BACKENDS) == 14 and "llama-server.exe" in build.ENGINE_FILES
+    with zipfile.ZipFile(src, "w") as z:
+        z.writestr("llama-server.exe", "x")
+    with pytest.raises(SystemExit, match="lacks"):
+        build.install_engine(src, bundle)
+
+
+def test_pe_imports_reads_a_real_pe() -> None:
+    build = load("build_installer.py")
+    imports = [d.lower() for d in build.pe_imports(Path(sys.executable))]
+    assert any(d.startswith("python3") or d == "kernel32.dll" for d in imports)
+
+
+@pytest.mark.parametrize("lang", ["en", "ko", "ja"])
+def test_installer_texts_say_what_goes_over_the_internet(lang: str) -> None:
+    text = ISS_PATH.read_text(encoding="utf-8-sig")
+    welcome = next(ln for ln in text.splitlines() if ln.startswith(f"{lang}.WelcomeLabel2="))
+    info = (INSTALLER_DOCS / f"info-before-{lang}.txt").read_text(encoding="utf-8-sig")
+    lic = (INSTALLER_DOCS / f"license-{lang}.txt").read_text(encoding="utf-8-sig")
+    for page in (welcome, info):
+        assert "huggingface.co" in page
+    for needle in (
+        "sends nothing over the internet",
+        "인터넷으로 아무것도 보내지 않습니다.",
+        "インターネットへ何も送信しません。",
+    ):
+        assert needle not in welcome
+    for needle in ("llama.cpp", "anthropic 2.6.0", "Qwen3.5", "huggingface.co"):
+        assert needle in lic
+
+
+def test_engine_requires_the_vc_runtime(tmp_path: Path) -> None:
+    import zipfile
+
+    build = load("build_installer.py")
+    check = load("check_exe.py")
+    for dll in ("MSVCP140.dll", "VCRUNTIME140.dll", "VCRUNTIME140_1.dll"):
+        assert f"engine/{dll}" in check.ENGINE_REQUIRED
+    src = tmp_path / "engine.zip"
+    with zipfile.ZipFile(src, "w") as z:
+        for name in build.engine_members():
+            z.writestr(name, name)
+    bundle = tmp_path / "bundle"
+    (bundle / "_internal").mkdir(parents=True)
+    (bundle / "_internal" / "VCRUNTIME140.dll").write_bytes(b"vc")
+    with pytest.raises(SystemExit, match="MSVCP140.dll is not in the bundle"):
+        build.install_engine(src, bundle)
+    problems = check.check_engine_files(bundle)
+    assert "missing engine file: engine/MSVCP140.dll" in problems

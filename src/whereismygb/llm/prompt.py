@@ -66,18 +66,21 @@ class Rendered:
     text: str
     path_text: str
     children_text: tuple[str, ...]
+    ext_text: tuple[str, ...] = ()
 
     def payload(self, f: Features) -> dict[str, Any]:
-        return f.bucketed(self.path_text, self.children_text)
+        return f.bucketed(self.path_text, self.children_text, self.ext_text)
 
 
 def render_item(f: Features, masker: Masker, request_id: str | None = None) -> Rendered:
     """The feature block of ``f`` (DESIGN §8.2 layout) with names through ``masker``."""
     path_text = masker.path(f.path, is_dir=f.kind == "folder")
     children = tuple(masker.name(n, is_dir=d) for n, d in f.children)
+    exts = tuple(masker.ext(e) if e else "" for e, _ in f.ext_top)
     ext = (
         ", ".join(
-            f".{e} {round(s * 100)}%" if e else f"(none) {round(s * 100)}%" for e, s in f.ext_top
+            f".{e} {round(s * 100)}%" if e else f"(none) {round(s * 100)}%"
+            for e, (_raw, s) in zip(exts, f.ext_top, strict=True)
         )
         or "none"
     )
@@ -103,7 +106,7 @@ def render_item(f: Features, masker: Masker, request_id: str | None = None) -> R
     ]
     if f.kind == "folder":
         lines.append("children(sample): " + (", ".join(children) or "none"))
-    return Rendered("\n".join(lines), path_text, children)
+    return Rendered("\n".join(lines), path_text, children, exts)
 
 
 def user_text(blocks: Sequence[Rendered], *, batch: bool) -> str:

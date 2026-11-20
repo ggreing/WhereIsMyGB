@@ -19,7 +19,12 @@ Safety (this tool must never touch the user's drives, profile or Recycle Bin):
   suite's fakes; the OneDrive variables are removed;
 * the only real move is of the sample tree under ``build/demo/work``, through the test
   ``MovingRecycler`` (a rename into ``build/demo/fake-bin``); the Recycle Bin capacity of
-  the fabricated drives is a fake.
+  the fabricated drives is a fake;
+* the AI screens (``ai-*``) use the real ``SystemAIService`` over the demo data folder with
+  fake API keys (never the Credential Manager), no engine, no downloader and a remote
+  backend that is never called: the cloud consent dialog shows the real masked first
+  request of the demo scan, and the AI labels on the results page are made-up results.
+  Nothing is downloaded, started or sent.
 """
 
 from __future__ import annotations
@@ -222,7 +227,78 @@ from whereismygb.trash.service import VolumePlan  # noqa: E402
 rec = MovingRecycler(DEMO / "fake-bin")
 
 
+class DemoKeys:
+    """API keys in memory (the capture never touches the Credential Manager)."""
+
+    def __init__(self) -> None:
+        self.store: dict[str, str] = {}
+
+    @staticmethod
+    def _target(provider: str, origin: str | None) -> str:
+        return f"{provider}/{origin}" if origin else provider
+
+    def get_key(self, provider: str, origin: str | None = None) -> str | None:
+        return self.store.get(self._target(provider, origin))
+
+    def has_key(self, provider: str, origin: str | None = None) -> bool:
+        return self._target(provider, origin) in self.store
+
+    def set_key(self, provider: str, key: str, origin: str | None = None) -> None:
+        self.store[self._target(provider, origin)] = key
+
+    def delete_key(self, provider: str, origin: str | None = None) -> bool:
+        return self.store.pop(self._target(provider, origin), None) is not None
+
+
+class DemoRemote:
+    """A remote backend that is never called (only the consent preview is built)."""
+
+    name = "anthropic"
+    model = "claude-opus-5-5"
+    host = "api.anthropic.com"
+    origin = "https://api.anthropic.com:443"
+    _key = "demo-key"
+    max_batch = 25
+    strict_schema = True
+
+    def __init__(self) -> None:
+        from whereismygb.llm.privacy import EndpointClass
+
+        self.endpoint_class = EndpointClass.REMOTE
+
+    def classify(self, request):  # type: ignore[no-untyped-def]
+        raise AssertionError("capture_gui never sends anything")
+
+    def estimate_cost(self, input_tokens: int, max_output_tokens: int) -> float:
+        return (input_tokens * 4.0 + max_output_tokens * 20.0) / 1_000_000
+
+
+def _never(*_a: object, **_k: object) -> object:
+    raise AssertionError("capture_gui never downloads or starts the AI")
+
+
+DEMO_KEYS = DemoKeys()
+
+
+def demo_ai_service():  # type: ignore[no-untyped-def]
+    from whereismygb.gui.aiservice import SystemAIService
+
+    return SystemAIService(
+        keys=DEMO_KEYS,
+        backend_factory=lambda settings, **kw: DemoRemote(),
+        engine_factory=_never,  # type: ignore[arg-type]
+        engine_exe=lambda: Path("C:/Program Files/WhereIsMyGB/engine/llama-server.exe"),
+        ram=lambda: 16 * GB,
+        downloader=_never,  # type: ignore[arg-type]
+        sdk=lambda: True,
+        env={"USERNAME": "minjun", "USERPROFILE": PROFILE, "COMPUTERNAME": "MINJUN-PC"},
+    )
+
+
 class DemoBackend(SystemBackend):
+    def ai_service(self):  # type: ignore[no-untyped-def]
+        return demo_ai_service()
+
     def suggestions(self) -> list[Suggestion]:
         return [Suggestion("downloads", rf"{PROFILE}\Downloads"), Suggestion("dev", str(ROOT))]
 
@@ -242,7 +318,9 @@ backend = DemoBackend(
     drive_api=DRIVE_API,
 )
 qapp = gui_app.create_app([])
-w = MainWindow(backend, runner=InlineRunner(), opener=lambda p: None, theme=THEME)
+w = MainWindow(
+    backend, runner=InlineRunner(), opener=lambda p: None, theme=THEME, ai_runner=InlineRunner()
+)
 w.notify = lambda level, text: print("notify", level, text)  # type: ignore[method-assign]
 w.resize(1280, 820)
 w.show()
@@ -320,6 +398,109 @@ dlg = ConfirmDialog(content, w)
 dlg.adjustSize()
 shot(dlg, "05-confirm")
 dlg.deleteLater()
+
+# -- AI screens (ai-*): settings, both consent dialogs, the results page's AI states ------
+from whereismygb.gui.aiview import cloud_consent, model_consent, progress_strip  # noqa: E402
+from whereismygb.gui.aiwidgets import CloudConsentDialog, ModelConsentDialog  # noqa: E402
+from whereismygb.llm.contract import Classification, Confidence, Label  # noqa: E402
+from whereismygb.llm.features import is_candidate  # noqa: E402
+from whereismygb.llm.runner import AIResult  # noqa: E402
+from whereismygb.llm.settings import AISettings  # noqa: E402
+
+ai = w.ai_service
+ai.save_settings(AISettings())
+w.resize(1280, 820)
+
+# 9. settings: AI off, the built-in AI chosen, the model not installed
+w.show_settings()
+shot(w, "ai-settings")
+
+# 10. the model download consent
+dlg = ModelConsentDialog(model_consent(ai.model_status(), LANG), lambda url: None, w)
+shot(dlg, "ai-model-consent")
+dlg.deleteLater()
+
+# 11. the cloud consent with the real masked first request of the demo scans
+data = backend.load_space([c_scan.scan_uid, d_scan.scan_uid])
+ai.save_settings(AISettings(enabled=True, provider="anthropic"))
+DEMO_KEYS.set_key("anthropic", "demo-key")
+prepared = ai.prepare(data.view, LANG)
+if prepared.consent is None:
+    raise SystemExit("expected a consent request")
+dlg = CloudConsentDialog(cloud_consent(prepared.consent, LANG), w)
+shot(dlg, "ai-cloud-consent")
+dlg.deleteLater()
+ai.save_settings(AISettings())
+
+# 12. results with AI off: the notice above the list
+w.show_results(data)
+shot(w, "ai-results-notice")
+
+# 13. results with AI labels (made-up results) and the progress line
+model = w.results_model
+if model is None:
+    raise SystemExit("no results")
+REASONS = {
+    "ko": {
+        "build_or_dependency_artifact": "빌드 산출물로 보이는 큰 파일",
+        "user_content_keep": "녹화한 영상 파일",
+        "old_backup_or_archive": "오래된 압축 백업",
+        "regenerable_cache": "앱이 다시 만드는 캐시",
+        "unknown": "",
+    },
+    "en": {
+        "build_or_dependency_artifact": "large build output files",
+        "user_content_keep": "a recorded video",
+        "old_backup_or_archive": "an old zipped backup",
+        "regenerable_cache": "a cache the app rebuilds",
+        "unknown": "",
+    },
+}[LANG]
+
+
+def guess(path: str) -> tuple[str, str]:
+    low = path.casefold()
+    if "build" in low:
+        return "build_or_dependency_artifact", "high"
+    if low.endswith((".mkv", ".mp4")):
+        return "user_content_keep", "low"
+    if low.endswith(".zip") or "backup" in low:
+        return "old_backup_or_archive", "med"
+    if "cache" in low:
+        return "regenerable_cache", "med"
+    return "unknown", "low"
+
+
+found = [i for i in model.view.items if is_candidate(i)]
+fake = []
+for it in found:
+    label, conf = guess(it.path)
+    reason = REASONS[label]
+    fake.append(
+        AIResult(it.id, Classification(Label(label), Confidence(conf), reason), reason, "model")
+    )
+shown = fake[: max(1, len(fake) - 1)]
+w.results.ai_rows_changed(model.apply_advisory(shown))
+w.ai._show(progress_strip(len(shown), len(fake), LANG))
+first = model._row_of_item[shown[0].item_id]
+w.results.list.scrollTo(w.results.list_model.index(w.results.list_model.row_of(first)))
+w.results.select_key(first)
+shot(w, "ai-results-labels")
+
+# 14. the detail pane of a described item, after the run
+from whereismygb.gui.aiview import status_strip  # noqa: E402
+from whereismygb.llm.runner import RunStatus  # noqa: E402
+
+w.results.ai_rows_changed(model.apply_advisory(fake))
+w.ai._show(status_strip(RunStatus("done"), len(fake), LANG))
+w.results.select_key(first)
+for _ in range(8):
+    QCoreApplication.processEvents()
+# scrolled so the whole "AI guess" box shows (the pane scrolls; nothing is clipped)
+w.results.detail.top_pending = False
+if w.results.detail.ai_section is not None:
+    w.results.detail_scroll.ensureWidgetVisible(w.results.detail.ai_section, 0, 24)
+shot(w, "ai-detail")
 
 # 6. a real move of the sample tree (folder flow, fake Recycle Bin)
 w.scan_folder(str(ROOT))

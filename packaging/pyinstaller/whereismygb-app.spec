@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for the Windows installer bundle (ADR-0010, DESIGN §10.5, §12).
 #
-#   uv sync --locked --group build --extra gui
+#   uv sync --locked --no-dev --group build --extra gui --extra cloud
 #   uv run --no-sync pyinstaller packaging/pyinstaller/whereismygb-app.spec ^
 #       --noconfirm --clean --distpath dist/pyinstaller --workpath build/pyinstaller-gui
 #   uv run --no-sync python packaging/check_gui_bundle.py dist/pyinstaller/WhereIsMyGB
@@ -21,6 +21,9 @@
 # * onedir only: the Qt DLLs and the PySide6/shiboken6 modules stay separate, replaceable
 #   files (LGPL-3.0, ADR-0010). Never onefile, no UPX.
 # * Qt is trimmed to QtCore/QtGui/QtWidgets and three plugins (spec_common.trim_qt).
+# * The window carries the cloud extra (the Claude SDK, spec_common.CLOUD_DISTS licences);
+#   whereismygb.exe excludes it (CLOUD_EXCLUDES). The local AI engine (engine\) is not
+#   built here: build_installer.py adds the pinned upstream llama-server after this spec.
 # * PyInstaller's default manifest (longPathAware, asInvoker) for both exes.
 # * Licence texts where the About page looks for them (gui.backend.DOCUMENTS):
 #   _internal/LICENSE, _internal/THIRD_PARTY_NOTICES.md, _internal/licenses/*.txt.
@@ -85,7 +88,7 @@ cli = Analysis(  # noqa: F821
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "_tkinter", *c.GUI_EXCLUDES],
+    excludes=["tkinter", "_tkinter", *c.GUI_EXCLUDES, *c.CLOUD_EXCLUDES],
     noarchive=False,
     optimize=0,
 )

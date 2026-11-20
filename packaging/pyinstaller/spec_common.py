@@ -45,6 +45,29 @@ RUNTIME_DISTS = [
     "shellingham",
 ]
 GUI_DISTS = ["PySide6-Essentials", "shiboken6"]
+# The ``cloud`` extra (ADR-0014): the Claude SDK and every runtime dependency it pulls in
+# (uv.lock), bundled with the window only. Their .dist-info carry the licence texts.
+CLOUD_DISTS = [
+    "anthropic",
+    "anyio",
+    "idna",
+    "typing-extensions",
+    "docstring-parser",
+    "httpx2",
+    "httpcore2",
+    "h11",
+    "truststore",
+    "jiter",
+    "opentelemetry-api",
+    "pydantic",
+    "pydantic-core",
+    "annotated-types",
+    "typing-inspection",
+    "sniffio",
+]
+# The console exe never needs the Claude SDK (``llm.anthropic_backend`` imports it lazily
+# and the command-line tool has no AI command): it stays out of whereismygb.exe's archive.
+CLOUD_EXCLUDES = ["anthropic"]
 
 # pywin32 is imported lazily by trash/shellop.py: keep the recycle executor in the bundle.
 PYWIN32_HIDDEN = [
@@ -192,14 +215,14 @@ def console_datas() -> list[tuple[str, str]]:
 
 
 def gui_datas() -> list[tuple[str, str]]:
-    """Console datas + Qt/PySide6 metadata, the window icon and the documents the About
-    page opens (``whereismygb.gui.backend.DOCUMENTS``): ``LICENSE`` and
+    """Console datas + Qt/PySide6 and Claude SDK metadata, the window icon and the documents
+    the About page opens (``whereismygb.gui.backend.DOCUMENTS``): ``LICENSE`` and
     ``THIRD_PARTY_NOTICES.md`` at the top of ``_internal``, ``licenses/LGPL-3.0.txt`` and
     ``licenses/GPL-3.0.txt`` (LGPL-3.0 section 4 needs both texts)."""
     from PyInstaller.utils.hooks import copy_metadata
 
     datas = console_datas()
-    for dist in GUI_DISTS:
+    for dist in (*GUI_DISTS, *CLOUD_DISTS):
         datas += copy_metadata(dist)
     datas.append((str(ICON), "whereismygb/gui"))
     datas.append((str(ROOT / "LICENSE"), "."))

@@ -21,8 +21,10 @@ destroyed.
 
 ``--smoke [--smoke-out FILE]`` builds the main window offscreen over
 :class:`~whereismygb.gui.backend.SmokeBackend` (no folder suggestions, no scan
-database: nothing is listed, scanned or written), prints one JSON line (versions, frozen,
-Qt platform, icon sizes, bundled licence files) to ``FILE`` or stdout and exits 0. The
+database, AI settings in memory: nothing is listed, scanned or written), prints one JSON
+line (versions, frozen, Qt platform, icon sizes, bundled licence files, the Claude SDK
+version after building a client offline, whether the local AI engine is found) to
+``FILE`` or stdout and exits 0. The
 release build runs it on the frozen ``WhereIsMyGB-App.exe`` (``packaging/smoke_gui_exe.py``).
 """
 
@@ -237,6 +239,7 @@ def smoke_info(window: MainWindow) -> dict[str, Any]:
     from PySide6.QtGui import QGuiApplication
 
     from whereismygb.gui.backend import DOCUMENTS, document_location
+    from whereismygb.llm.engine import locate_engine
 
     documents = {name: document_location(name) for name in sorted(DOCUMENTS)}
     return {
@@ -251,7 +254,21 @@ def smoke_info(window: MainWindow) -> dict[str, Any]:
         "icon_sizes": sorted({s.width() for s in window.windowIcon().availableSizes()}),
         "documents": documents,
         "documents_found": sorted(n for n, where in documents.items() if Path(where).is_file()),
+        "cloud_sdk": _cloud_sdk(),
+        "engine": locate_engine() is not None,
     }
+
+
+def _cloud_sdk() -> str | None:
+    """The bundled Claude SDK's version after building a client offline (no request is
+    made), or None when it is missing or broken."""
+    try:
+        import anthropic
+
+        anthropic.Anthropic(api_key="smoke-test", max_retries=0).close()
+        return str(anthropic.__version__)
+    except Exception:
+        return None
 
 
 def smoke(lang: str, out: str | None = None) -> int:

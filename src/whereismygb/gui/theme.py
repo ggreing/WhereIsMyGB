@@ -378,4 +378,30 @@ QMenu::item {{ padding: 8px 16px; border-radius: 4px; color: {t.ink}; }}
 QMenu::item:selected {{ background: {t.accent_soft}; color: {t.ink}; }}
 QMenu::separator {{ height: 1px; background: {t.line}; margin: 4px 8px; }}
 QMessageBox QLabel {{ color: {t.ink}; }}
+QFrame#aistrip {{
+    background: {t.panel}; border: 1px solid {t.line}; border-radius: 10px;
+}}
+QLabel[role="ai"] {{ color: {t.info_text}; font-size: {_pt(13)}; font-weight: 600; }}
+QLineEdit, QComboBox, QDoubleSpinBox {{
+    color: {t.ink}; background: {t.panel}; border: 1px solid {t.box}; border-radius: 8px;
+    padding: 7px 10px; selection-background-color: {t.accent_soft}; selection-color: {t.ink};
+    min-height: 20px;
+}}
+QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {{
+    border: 2px solid {t.accent}; padding: 6px 9px;
+}}
+QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled {{
+    color: {t.ink3}; background: {t.panel2}; border-color: {t.line};
+}}
+QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox QAbstractItemView {{
+    background: {t.panel}; color: {t.ink}; border: 1px solid {t.line};
+    selection-background-color: {t.accent_soft}; selection-color: {t.ink}; outline: none;
+}}
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 18px; border: none; }}
+QPlainTextEdit#payload {{
+    color: {t.ink}; background: {t.panel2}; border: 1px solid {t.line}; border-radius: 8px;
+    font-family: {mono}; font-size: {_pt(12)};
+}}
+QDialog#aidialog {{ background: {t.panel}; }}
 """

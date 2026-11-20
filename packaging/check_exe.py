@@ -32,7 +32,13 @@ When the folder also holds ``WhereIsMyGB-App.exe`` (the installer bundle built f
   plugin or translation, no ``opengl32sw.dll``, no Qt tools (``*.exe`` under PySide6);
 * the documents the About page opens (``_internal/LICENSE``,
   ``_internal/THIRD_PARTY_NOTICES.md``, ``_internal/licenses/LGPL-3.0.txt`` and
-  ``GPL-3.0.txt``), the PySide6/shiboken6 ``.dist-info`` and the window icon are present.
+  ``GPL-3.0.txt``), the PySide6/shiboken6 ``.dist-info`` and the window icon are present;
+* the Claude SDK (extra ``cloud``): ``anthropic`` and ``pydantic`` are in the window's
+  archive and not in ``whereismygb.exe``'s, and the ``.dist-info`` (licence texts) of the
+  SDK and every dependency it pulls in are bundled;
+* the local AI engine (ADR-0014): ``engine\llama-server.exe``, the DLLs it loads, the CPU
+  backends and the llama.cpp / OpenMP licences are next to the window, and nothing else
+  from the upstream zip (no other tool, no ``ggml-rpc.dll``).
 
 Needs ``pefile`` (installed with PyInstaller, i.e. the ``build`` dependency group) for the
 bundle checks; :func:`check_manifest` is pure and covered by ``tests/test_packaging.py``.
@@ -81,6 +87,44 @@ GUI_DOCUMENTS = (
     "pyside6_essentials-*.dist-info",
     "shiboken6-*.dist-info",
     "whereismygb/gui/whereismygb.ico",
+)
+# The Claude SDK and its dependencies (spec_common.CLOUD_DISTS, as .dist-info folder names).
+CLOUD_DIST_INFO = (
+    "anthropic",
+    "anyio",
+    "idna",
+    "typing_extensions",
+    "docstring_parser",
+    "httpx2",
+    "httpcore2",
+    "h11",
+    "truststore",
+    "jiter",
+    "opentelemetry_api",
+    "pydantic",
+    "pydantic_core",
+    "annotated_types",
+    "typing_inspection",
+    "sniffio",
+)
+# The local AI engine next to the window (relative to the bundle; build_installer.py).
+ENGINE_REQUIRED = (
+    "engine/llama-server.exe",
+    "engine/llama-server-impl.dll",
+    "engine/llama-common.dll",
+    "engine/llama.dll",
+    "engine/mtmd.dll",
+    "engine/ggml.dll",
+    "engine/ggml-base.dll",
+    "engine/libomp.dll",
+    "engine/ggml-cpu-x64.dll",
+    "engine/ggml-cpu-haswell.dll",
+    "engine/LICENSE-llama.cpp.txt",
+    "engine/LICENSE-LLVM-OpenMP",
+    # the Visual C++ runtime llama-server imports (copies of the bundle's own)
+    "engine/MSVCP140.dll",
+    "engine/VCRUNTIME140.dll",
+    "engine/VCRUNTIME140_1.dll",
 )
 NS_WINDOWS_SETTINGS_2016 = "http://schemas.microsoft.com/SMI/2016/WindowsSettings"
 NS_ASM_V3 = "urn:schemas-microsoft-com:asm.v3"
@@ -323,6 +367,37 @@ def check_gui_bundle(bundle: Path, version: str) -> list[str]:
         if not list(internal.glob(pattern)):
             problems.append(f"missing from bundle: _internal/{pattern}")
     print(f"Qt files: {len(QT_REQUIRED)} required present, {len(extras)} extra")
+    problems += check_cloud(window, archive_modules(bundle / "whereismygb.exe"), internal)
+    problems += check_engine_files(bundle)
+    return problems
+
+
+def check_cloud(window: set[str], console: set[str], internal: Path) -> list[str]:
+    """The Claude SDK is in the window and not in the console exe; licences bundled."""
+    problems: list[str] = []
+    for module in ("anthropic", "pydantic", "pydantic_core", "httpx2"):
+        if module not in window:
+            problems.append(f"{GUI_EXE} lacks the module {module} (extra cloud)")
+    if "anthropic" in console:
+        problems.append("whereismygb.exe contains the Claude SDK")
+    for dist in CLOUD_DIST_INFO:
+        if not list(internal.glob(f"{dist}-*.dist-info")):
+            problems.append(f"missing from bundle: _internal/{dist}-*.dist-info")
+    return problems
+
+
+def check_engine_files(bundle: Path) -> list[str]:
+    """The engine folder holds what llama-server needs and nothing else from the zip."""
+    problems = [
+        f"missing engine file: {rel}" for rel in ENGINE_REQUIRED if not (bundle / rel).is_file()
+    ]
+    engine = bundle / "engine"
+    if engine.is_dir():
+        for p in engine.iterdir():
+            name = p.name.lower()
+            if (name.endswith(".exe") and name != "llama-server.exe") or name == "ggml-rpc.dll":
+                problems.append(f"engine folder holds {p.name}, which the app does not use")
+        print(f"engine files: {len(list(engine.iterdir()))}")
     return problems
 
 

@@ -7,6 +7,9 @@
 · pywin32 - PSF-2.0 / Typer, Rich, platformdirs, PyYAML - MIT / Click, Pygments, colorama - BSD
 · Microsoft Visual C++ 런타임 - Microsoft 재배포 가능 코드
 · PyInstaller 부트로더 - GPL-2.0-or-later (부트로더 예외 조항)
+· 로컬 AI 엔진: llama.cpp / ggml b12360 (engine 폴더) - MIT, 함께 들어 있는 OpenMP 런타임(libomp.dll) - Apache-2.0 (LLVM 예외 조항). 원문: engine\LICENSE-llama.cpp.txt, engine\LICENSE-LLVM-OpenMP
+· Claude 추가 기능: anthropic 2.6.0 - Apache-2.0 / pydantic, pydantic-core, anyio, h11, jiter, truststore, docstring-parser, annotated-types, typing-inspection - MIT / httpx2, httpcore2, idna - BSD-3-Clause / opentelemetry-api - Apache-2.0 / typing-extensions - PSF-2.0 / sniffio - MIT 또는 Apache-2.0
+· AI 모델(Qwen3.5, Apache-2.0)은 들어 있지 않습니다. 로컬 AI를 켜고 동의한 경우에만 huggingface.co에서 내려받습니다.
 · 설치 프로그램: Inno Setup 6.7.4 (Jordan Russell, Martijn Laan)
 전체 목록과 원문: 설치 폴더의 _internal\THIRD_PARTY_NOTICES.md, _internal\licenses\LGPL-3.0.txt, _internal\licenses\GPL-3.0.txt (앱의 '진단 및 정보' 화면에서도 열 수 있습니다)
 
