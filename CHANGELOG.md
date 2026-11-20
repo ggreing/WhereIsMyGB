@@ -8,6 +8,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- AI sub-category labelling, engine side (ADR-0014; no window for it yet, and it is
+  **off by default**). For space-view items no rule explains that are at least 100 MiB
+  (never protected or system items; at most 20 per run locally, 200 in the cloud, the rest
+  counted as skipped), an AI may add a display label such as "AI guess · Rebuildable
+  cache" with a ko/en description and an optional short reason. The grade, what can be
+  moved and what is pre-selected never change: the labeller writes only its own
+  `state.db` (results cached for 30 days, consent records) and the session merges the
+  labels for display (`session.advisory`); a property test checks it.
+  - Backends: the bundled local engine (upstream llama.cpp b12360 `llama-server`, placed
+    in `engine\` by the installer build, started on 127.0.0.1 with a random port and key,
+    below-normal priority, tied to the app by a Job Object), any OpenAI-compatible
+    endpoint (OpenAI, Ollama, LM Studio, Gemini; standard library only, with a
+    json_schema -> json_object -> prompt fallback and retries) and Claude through the
+    official `anthropic` SDK (new optional extra `whereismygb[cloud]`; default model
+    `claude-opus-5-5`, low effort, server-side refusal fallback).
+  - Privacy: paths sent anywhere but the bundled engine are masked by default (your
+    user, domain and computer names, `%USERPROFILE%`, and per-install HMAC tokens for
+    other names); nothing is sent without a consent record for that service, and the
+    exact text can be previewed first. Folder names that look like instructions are never
+    sent.
+  - Cost guard for cloud services: estimate first, actual cost from the replies, a $1.00
+    default cap that is never crossed; price table with a `last_verified` date that you
+    can override.
+  - API keys live only in the Windows Credential Manager (`WhereIsMyGB/<provider>`).
+  - Local model manager: Qwen3.5-2B (0.8B below 8 GB RAM), downloaded only when asked,
+    with a free-space check, resume, sha256 / size / GGUF checks.
+
 ### Changed
 
 - **New name: WhereIsMyGB** (ADR-0012, ADR-0013), the question the app answers: "where

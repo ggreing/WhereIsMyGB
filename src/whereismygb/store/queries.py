@@ -32,6 +32,7 @@ __all__ = [
     "TargetRow",
     "aggregate",
     "child_dirs",
+    "child_names",
     "completed_scans",
     "count_flagged_dirs",
     "current_scan",
@@ -39,6 +40,7 @@ __all__ = [
     "dir_flag_counts",
     "dirs_at_least",
     "direct_files",
+    "file_by_name",
     "find_dir",
     "finding_count",
     "finding_targets",
@@ -55,6 +57,8 @@ __all__ = [
     "scan_by_uid_prefix",
     "scan_totals",
     "subtree_dirs",
+    "subtree_ext_alloc",
+    "subtree_has_ext",
     "top_files",
 ]
 
@@ -671,6 +675,77 @@ def dirs_at_least(conn: sqlite3.Connection, scan_id: int, min_alloc: int) -> lis
         (scan_id, min_alloc),
     ).fetchall()
     return [_dir_summary(r) for r in rows]
+
+
+def subtree_ext_alloc(
+    conn: sqlite3.Connection, dir_id: int, *, limit: int = 5
+) -> tuple[list[tuple[str, int]], int]:
+    """``([(ext, alloc_est sum)...], total alloc_est)`` of the files anywhere below
+    ``dir_id``: the ``limit`` extensions with the most allocated bytes (``""`` for files
+    without one), largest first, and the total over every file. One recursive pass over
+    the subtree's dir rows (index ``dir_parent``) and their file rows (``file_dir``)."""
+    rows = conn.execute(
+        """
+        WITH RECURSIVE sub(id) AS (
+          SELECT ? UNION ALL SELECT d.id FROM dir d JOIN sub ON d.parent_id = sub.id
+        )
+        SELECT COALESCE(f.ext, ''), SUM(f.alloc_est)
+        FROM file f JOIN sub ON f.dir_id = sub.id
+        GROUP BY COALESCE(f.ext, '')
+        ORDER BY SUM(f.alloc_est) DESC, COALESCE(f.ext, '')
+        """,
+        (dir_id,),
+    ).fetchall()
+    total = sum(int(r[1] or 0) for r in rows)
+    return [(str(r[0]), int(r[1] or 0)) for r in rows[:limit]], total
+
+
+def subtree_has_ext(conn: sqlite3.Connection, dir_id: int, ext: str) -> bool:
+    """Whether any file anywhere below ``dir_id`` has the (casefolded) extension ``ext``."""
+    row = conn.execute(
+        """
+        WITH RECURSIVE sub(id) AS (
+          SELECT ? UNION ALL SELECT d.id FROM dir d JOIN sub ON d.parent_id = sub.id
+        )
+        SELECT 1 FROM file f JOIN sub ON f.dir_id = sub.id WHERE f.ext = ? LIMIT 1
+        """,
+        (dir_id, ext),
+    ).fetchone()
+    return row is not None
+
+
+def child_names(
+    conn: sqlite3.Connection, dir_id: int, *, limit: int = 64
+) -> list[tuple[str, bool, int]]:
+    """``(name, is_dir, exclusive alloc)`` of the direct children of ``dir_id``: folders
+    first by size, then files by size (at most ``limit`` of each). Names are the last
+    segment of the stored path (folders) or ``file.name``."""
+    dirs = conn.execute(
+        "SELECT path, COALESCE(agg_alloc, 0) - COALESCE(agg_shared_alloc, 0) FROM dir "
+        "WHERE parent_id = ? ORDER BY COALESCE(agg_alloc, 0) DESC, path LIMIT ?",
+        (dir_id, limit),
+    ).fetchall()
+    files = conn.execute(
+        "SELECT name, alloc_est FROM file WHERE dir_id = ? ORDER BY alloc_est DESC, name LIMIT ?",
+        (dir_id, limit),
+    ).fetchall()
+    out: list[tuple[str, bool, int]] = []
+    for r in dirs:
+        path = str(r[0])
+        name = path.rstrip("\\/").replace("/", "\\").rsplit("\\", 1)[-1]
+        out.append((name, True, max(0, int(r[1] or 0))))
+    out.extend((str(r[0]), False, int(r[1] or 0)) for r in files)
+    return out
+
+
+def file_by_name(conn: sqlite3.Connection, dir_id: int, name: str) -> LargeFile | None:
+    """The file ``name`` (exact stored name) directly in ``dir_id``, or None."""
+    row = conn.execute(
+        f"SELECT {_FILE_ROW} FROM file f JOIN dir d ON d.id = f.dir_id "  # noqa: S608
+        "WHERE f.dir_id = ? AND f.name = ? LIMIT 1",
+        (dir_id, name),
+    ).fetchone()
+    return None if row is None else _large_file(row)
 
 
 def dir_flag_counts(conn: sqlite3.Connection, scan_id: int) -> tuple[int, int]:

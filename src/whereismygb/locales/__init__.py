@@ -1526,6 +1526,165 @@ MESSAGES["ko"].update(
 )
 
 
+# --- advisory AI labelling (ADR-0014) ---------------------------------------------------------
+
+MESSAGES["en"].update(
+    {
+        "ai.badge": "AI guess · {label}",
+        "ai.label.regenerable_cache": "Rebuildable cache",
+        "ai.label.build_or_dependency_artifact": "Build output or packages",
+        "ai.label.installer_or_download_leftover": "Installers or downloads",
+        "ai.label.old_backup_or_archive": "Old backup or archive",
+        "ai.label.ml_model_or_dataset": "AI model or dataset",
+        "ai.label.installed_software_or_sdk": "Installed software",
+        "ai.label.media_or_game_library": "Media or game library",
+        "ai.label.app_data_keep": "App data (keep)",
+        "ai.label.user_content_keep": "Your files (keep)",
+        "ai.label.unknown": "Check it yourself",
+        "ai.desc.regenerable_cache": "Looks like a cache: the app that made it usually "
+        "rebuilds it. Check which app it belongs to before you remove it.",
+        "ai.desc.build_or_dependency_artifact": "Looks like build output or downloaded "
+        "packages of a project. The project's tools can usually make them again.",
+        "ai.desc.installer_or_download_leftover": "Looks like installers or finished "
+        "downloads. Keep the ones you still need.",
+        "ai.desc.old_backup_or_archive": "Looks like an old backup or archive. Make sure you "
+        "have another copy before you remove it.",
+        "ai.desc.ml_model_or_dataset": "Looks like AI models or datasets. They can often be "
+        "downloaded again, but they are large.",
+        "ai.desc.installed_software_or_sdk": "Looks like installed software or a developer "
+        "kit. Remove it with its uninstaller or Settings > Apps, not by deleting the folder.",
+        "ai.desc.media_or_game_library": "Looks like a media or game library. Keep it, or "
+        "manage it in the app that uses it.",
+        "ai.desc.app_data_keep": "Looks like data an app needs to keep working. Keep it.",
+        "ai.desc.user_content_keep": "Looks like your own files. Keep it.",
+        "ai.desc.unknown": "The AI could not tell what this is. Check it yourself.",
+        "ai.confidence": "This is an AI guess (confidence: {level}); the grade comes from "
+        "WhereIsMyGB's rules.",
+        "ai.confidence.low": "low",
+        "ai.confidence.med": "medium",
+        "ai.confidence.high": "high",
+        "ai.reason": "AI note: {reason}",
+        "ai.token.folder": "(folder)",
+        "ai.token.file": "(file)",
+        "ai.status.done": "AI descriptions are ready.",
+        "ai.status.cancelled": "AI descriptions were stopped.",
+        "ai.status.no_candidates": "Nothing needs an AI description.",
+        "ai.status.no_consent": "Allow sending folder information to this AI service first.",
+        "ai.status.unknown_price": "The price of this AI model is unknown. Set a spending "
+        "limit to use it.",
+        "ai.status.cost_cap": "Stopped before going over your AI spending limit.",
+        "ai.status.error": "The AI service did not answer: {detail}",
+        "ai.status.internal": "Something went wrong while asking the AI.",
+        "ai.status.skipped_by_cap": "{n:,} more items were not described (limit per run).",
+        "ai.error.auth": "the API key was not accepted",
+        "ai.error.forbidden": "this API key may not use the model",
+        "ai.error.not_found": "the model or address was not found",
+        "ai.error.config": "the AI settings are not right",
+        "ai.error.rate_limited": "too many requests, try again later",
+        "ai.error.server": "the service is busy or failing, try again later",
+        "ai.error.network": "no connection to the service",
+        "ai.error.bad_response": "the reply could not be read",
+        "ai.error.sdk_missing": "the Claude add-on is not installed",
+        "ai.error.no_key": "no API key is saved",
+        "ai.error.insecure": "an API key is only sent over a secure (https) connection",
+        "ai.error.cancelled": "stopped",
+        "ai.engine.missing_engine": "The local AI engine is not installed. Reinstall "
+        "WhereIsMyGB, or use Ollama or LM Studio instead.",
+        "ai.engine.missing_model": "The local AI model is not downloaded yet.",
+        "ai.engine.blocked": "Windows did not allow the local AI engine to run (for example "
+        "Smart App Control). You can use Ollama or LM Studio instead.",
+        "ai.engine.start_failed": "The local AI engine stopped right after starting. This "
+        "PC may not support it; you can use Ollama or LM Studio instead.",
+        "ai.engine.health_timeout": "The local AI engine took too long to get ready.",
+        "ai.model.no_space": "Not enough free space for the AI model.",
+        "ai.model.network": "The AI model could not be downloaded: no connection.",
+        "ai.model.http": "The AI model could not be downloaded: the server refused.",
+        "ai.model.checksum": "The downloaded AI model was damaged and was deleted.",
+        "ai.model.not_gguf": "The downloaded file is not an AI model and was deleted.",
+        "ai.model.cancelled": "The download was stopped. It can continue later.",
+        "ai.model.unsafe_location": "This folder cannot hold the AI model.",
+        "ai.model.io": "The AI model could not be saved.",
+    }
+)
+MESSAGES["ko"].update(
+    {
+        "ai.badge": "AI 추정 · {label}",
+        "ai.label.regenerable_cache": "다시 만들어지는 캐시",
+        "ai.label.build_or_dependency_artifact": "빌드 결과물·패키지",
+        "ai.label.installer_or_download_leftover": "설치 파일·다운로드",
+        "ai.label.old_backup_or_archive": "오래된 백업·압축 파일",
+        "ai.label.ml_model_or_dataset": "AI 모델·데이터셋",
+        "ai.label.installed_software_or_sdk": "설치된 프로그램",
+        "ai.label.media_or_game_library": "미디어·게임 라이브러리",
+        "ai.label.app_data_keep": "앱 데이터 (보존 권장)",
+        "ai.label.user_content_keep": "내 파일 (보존 권장)",
+        "ai.label.unknown": "직접 확인 필요",
+        "ai.desc.regenerable_cache": "캐시로 보여요. 만든 앱이 보통 다시 만들어요. 지우기 "
+        "전에 어떤 앱의 것인지 확인하세요.",
+        "ai.desc.build_or_dependency_artifact": "프로젝트의 빌드 결과물이나 내려받은 "
+        "패키지로 보여요. 보통 프로젝트 도구로 다시 만들 수 있어요.",
+        "ai.desc.installer_or_download_leftover": "설치 파일이나 다 받은 다운로드로 보여요. "
+        "아직 필요한 것은 남겨 두세요.",
+        "ai.desc.old_backup_or_archive": "오래된 백업이나 압축 파일로 보여요. 다른 사본이 "
+        "있는지 확인한 뒤 정리하세요.",
+        "ai.desc.ml_model_or_dataset": "AI 모델이나 데이터셋으로 보여요. 대개 다시 받을 수 "
+        "있지만 용량이 커요.",
+        "ai.desc.installed_software_or_sdk": "설치된 프로그램이나 개발 도구로 보여요. 폴더를 "
+        "지우지 말고 제거 프로그램이나 설정 > 앱에서 제거하세요.",
+        "ai.desc.media_or_game_library": "미디어나 게임 라이브러리로 보여요. 그대로 두거나, "
+        "사용하는 앱에서 정리하세요.",
+        "ai.desc.app_data_keep": "앱이 계속 쓰는 데이터로 보여요. 그대로 두세요.",
+        "ai.desc.user_content_keep": "직접 만든 파일로 보여요. 그대로 두세요.",
+        "ai.desc.unknown": "AI도 무엇인지 알 수 없었어요. 직접 확인하세요.",
+        "ai.confidence": "AI의 추정이에요(확신: {level}). 등급은 WhereIsMyGB 규칙이 정해요.",
+        "ai.confidence.low": "낮음",
+        "ai.confidence.med": "보통",
+        "ai.confidence.high": "높음",
+        "ai.reason": "AI 메모: {reason}",
+        "ai.token.folder": "(폴더)",
+        "ai.token.file": "(파일)",
+        "ai.status.done": "AI 설명을 다 붙였어요.",
+        "ai.status.cancelled": "AI 설명을 멈췄어요.",
+        "ai.status.no_candidates": "AI가 설명할 항목이 없어요.",
+        "ai.status.no_consent": "먼저 이 AI 서비스로 폴더 정보를 보내도 된다고 허용해 주세요.",
+        "ai.status.unknown_price": "이 AI 모델의 가격을 몰라요. 사용하려면 비용 한도를 "
+        "정해 주세요.",
+        "ai.status.cost_cap": "AI 비용 한도를 넘기 전에 멈췄어요.",
+        "ai.status.error": "AI 서비스가 응답하지 않았어요: {detail}",
+        "ai.status.internal": "AI에 묻는 중에 문제가 생겼어요.",
+        "ai.status.skipped_by_cap": "한 번에 설명하는 개수를 넘어 {n:,}개는 설명하지 않았어요.",
+        "ai.error.auth": "API 키가 맞지 않아요",
+        "ai.error.forbidden": "이 API 키로는 이 모델을 쓸 수 없어요",
+        "ai.error.not_found": "모델이나 주소를 찾을 수 없어요",
+        "ai.error.config": "AI 설정이 올바르지 않아요",
+        "ai.error.rate_limited": "요청이 너무 많아요. 나중에 다시 해 보세요",
+        "ai.error.server": "서비스가 바쁘거나 문제가 있어요. 나중에 다시 해 보세요",
+        "ai.error.network": "서비스에 연결할 수 없어요",
+        "ai.error.bad_response": "응답을 읽을 수 없어요",
+        "ai.error.sdk_missing": "Claude 추가 기능이 설치되어 있지 않아요",
+        "ai.error.no_key": "저장된 API 키가 없어요",
+        "ai.error.insecure": "API 키는 보안 연결(https)로만 보내요",
+        "ai.error.cancelled": "멈췄어요",
+        "ai.engine.missing_engine": "로컬 AI 엔진이 설치되어 있지 않아요. WhereIsMyGB를 "
+        "다시 설치하거나 Ollama, LM Studio를 쓸 수 있어요.",
+        "ai.engine.missing_model": "로컬 AI 모델을 아직 받지 않았어요.",
+        "ai.engine.blocked": "Windows가 로컬 AI 엔진 실행을 막았어요(예: 스마트 앱 컨트롤). "
+        "대신 Ollama나 LM Studio를 쓸 수 있어요.",
+        "ai.engine.start_failed": "로컬 AI 엔진이 시작하자마자 멈췄어요. 이 PC에서 지원되지 "
+        "않을 수 있어요. 대신 Ollama나 LM Studio를 쓸 수 있어요.",
+        "ai.engine.health_timeout": "로컬 AI 엔진이 준비되는 데 너무 오래 걸렸어요.",
+        "ai.model.no_space": "AI 모델을 받을 여유 공간이 부족해요.",
+        "ai.model.network": "AI 모델을 받지 못했어요: 연결할 수 없어요.",
+        "ai.model.http": "AI 모델을 받지 못했어요: 서버가 거절했어요.",
+        "ai.model.checksum": "받은 AI 모델이 손상되어 지웠어요.",
+        "ai.model.not_gguf": "받은 파일이 AI 모델이 아니어서 지웠어요.",
+        "ai.model.cancelled": "다운로드를 멈췄어요. 나중에 이어서 받을 수 있어요.",
+        "ai.model.unsafe_location": "이 폴더에는 AI 모델을 둘 수 없어요.",
+        "ai.model.io": "AI 모델을 저장하지 못했어요.",
+    }
+)
+
+
 def normalize_lang(value: str | None) -> str | None:
     """``"ko"``, ``"ko-KR"``, ``"ko_KR.UTF-8"`` -> ``"ko"``; ``"en..."`` -> ``"en"``; else None."""
     if not value:

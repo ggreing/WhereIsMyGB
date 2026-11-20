@@ -64,8 +64,9 @@ partial index ``file_big``).
 Sub-category: every item carries ``subcategory`` (``session.explain.KINDS``, label
 ``space.kind.*`` with the launcher for games: ``게임 (Steam)``) and its
 ``subcategory_source``: rule first (``rule``), else the structural / protected category
-(``protected``), else ``unknown`` (``none``; ``advisory_label`` is the empty seam for a
-later labeller). Display only, like the grade.
+(``protected``), else ``unknown`` (``none``). ``none`` items of at least
+``LIST_MIN_BYTES`` may get an AI display label through ``session.advisory`` (ADR-0014).
+Display only, like the grade.
 
 Display exception (owner decision): an item whose primary rule is an explain-only
 launcher game rule (``game.steam``...) is graded CHECK wherever it is, also inside
@@ -196,8 +197,14 @@ class SpaceItem:
     subcategory_source: str = "none"
     """``rule``, ``protected`` or ``none`` (``session.explain.SUBCATEGORY_SOURCES``)."""
     advisory_label: str | None = None
-    """Seam for a later advisory labeller of ``none`` items (nothing sets it yet). Display
-    only: it never changes the grade, ``movable`` or ``preselected``."""
+    """The advisory labeller's display label of a ``none`` item (``AI 추정 · <label>``,
+    template text only; set by ``session.advisory.apply_advisory``). Display only: it
+    never changes the grade, ``movable``, ``preselected`` or ``bulk_ok``."""
+    advisory_description: str | None = None
+    """The labeller's description: the label's ko/en template, plus the model's short
+    reason when it gave one. Never shown in the confirm / move dialog."""
+    advisory_code: str | None = None
+    """The machine-readable label (``llm.contract.Label``) behind ``advisory_label``."""
     bulk_ok: bool = False
     """The plan lets a bulk selection add it (``Choice.bulk_ok``: SAFE / LIKELY SAFE pool
     items). Always False when not movable; a REVIEW item is only ever checked by hand."""

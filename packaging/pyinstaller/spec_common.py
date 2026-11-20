@@ -176,10 +176,11 @@ def version_info(description: str, internal_name: str, filename: str) -> Any:
 
 
 def console_datas() -> list[tuple[str, str]]:
-    """Rule catalog + licence texts of the console exe (same as whereismygb.spec)."""
+    """Rule catalog, the AI price table + licence texts of the console exe (same as
+    whereismygb.spec)."""
     from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
-    datas = collect_data_files("whereismygb", includes=["rules/catalog/*.yaml"])
+    datas = collect_data_files("whereismygb", includes=["rules/catalog/*.yaml", "llm/data/*.json"])
     for dist in RUNTIME_DISTS:
         datas += copy_metadata(dist)
     datas += collect_data_files("typer", includes=["_click/LICENSE.txt"])

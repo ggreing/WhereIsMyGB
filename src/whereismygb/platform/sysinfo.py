@@ -4,6 +4,9 @@ r"""Read-only facts about the running system for ``whereismygb doctor`` (DESIGN 
 * :func:`is_frozen`: whether whereismygb runs from a frozen executable (PyInstaller).
 * :func:`cpu_features`: AVX / AVX2 / AVX-512F via ``IsProcessorFeaturePresent`` (for the
   local engine of v0.2; nothing in v0.1 depends on it).
+* :func:`total_ram_bytes`: installed physical memory (``GlobalMemoryStatusEx``), and
+  :func:`physical_core_count`: physical cores (``GetLogicalProcessorInformationEx``,
+  ``RelationProcessorCore``), both for the local AI engine (model choice, threads).
 * :func:`vc_runtime_version`: the Visual C++ 2015-2022 redistributable recorded under
   ``HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\<arch>`` (64-bit and
   WOW6432Node views), read through ``platform.recycle.registry_reader`` (``KEY_READ``
@@ -15,6 +18,7 @@ return None.
 
 from __future__ import annotations
 
+import os
 import platform
 import sys
 from dataclasses import dataclass
@@ -27,6 +31,8 @@ __all__ = [
     "cpu_features",
     "is_frozen",
     "os_info",
+    "physical_core_count",
+    "total_ram_bytes",
     "vc_runtime_version",
 ]
 
@@ -86,10 +92,73 @@ if sys.platform == "win32":
     def _feature(feature_id: int) -> bool:
         return bool(_IsProcessorFeaturePresent(feature_id))
 
+    class _MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", wintypes.DWORD),
+            ("dwMemoryLoad", wintypes.DWORD),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    _GlobalMemoryStatusEx = _kernel32.GlobalMemoryStatusEx
+    _GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(_MEMORYSTATUSEX)]
+    _GlobalMemoryStatusEx.restype = wintypes.BOOL
+    _GetLogicalProcessorInformationEx = _kernel32.GetLogicalProcessorInformationEx
+    _GetLogicalProcessorInformationEx.argtypes = [
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    _GetLogicalProcessorInformationEx.restype = wintypes.BOOL
+    _RELATION_PROCESSOR_CORE = 0
+
+    def _total_ram() -> int | None:
+        status = _MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if not _GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+        return int(status.ullTotalPhys)
+
+    def _physical_cores() -> int | None:
+        size = wintypes.DWORD(0)
+        _GetLogicalProcessorInformationEx(_RELATION_PROCESSOR_CORE, None, ctypes.byref(size))
+        if size.value == 0 or size.value > 1 << 20:
+            return None
+        buf = ctypes.create_string_buffer(size.value)
+        if not _GetLogicalProcessorInformationEx(
+            _RELATION_PROCESSOR_CORE, ctypes.cast(buf, ctypes.c_void_p), ctypes.byref(size)
+        ):
+            return None
+        # SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX records: DWORD Relationship, DWORD Size.
+        count = offset = 0
+        raw = buf.raw[: size.value]
+        while offset + 8 <= len(raw):
+            rec_size = int.from_bytes(raw[offset + 4 : offset + 8], "little")
+            if rec_size <= 0:
+                break
+            if int.from_bytes(raw[offset : offset + 4], "little") == _RELATION_PROCESSOR_CORE:
+                count += 1
+            offset += rec_size
+        return count or None
+
 else:
 
     def _feature(feature_id: int) -> bool:
         return False
+
+    def _total_ram() -> int | None:
+        try:
+            return int(os.sysconf("SC_PAGE_SIZE")) * int(os.sysconf("SC_PHYS_PAGES"))
+        except (AttributeError, OSError, ValueError):
+            return None
+
+    def _physical_cores() -> int | None:
+        return None
 
 
 def cpu_features() -> dict[str, bool] | None:
@@ -98,6 +167,25 @@ def cpu_features() -> dict[str, bool] | None:
         return {name: _feature(fid) for name, fid in _PF_FEATURES.items()}
     else:
         return None
+
+
+def total_ram_bytes() -> int | None:
+    """Installed physical memory in bytes, or None when it cannot be read."""
+    try:
+        return _total_ram()
+    except OSError:
+        return None
+
+
+def physical_core_count() -> int:
+    """Physical CPU cores (logical processors / 2 when the count cannot be read; >= 1)."""
+    try:
+        cores = _physical_cores()
+    except OSError:
+        cores = None
+    if cores:
+        return cores
+    return max(1, (os.cpu_count() or 2) // 2)
 
 
 def vc_runtime_version(machine: str | None = None) -> str | None:

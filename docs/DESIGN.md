@@ -378,6 +378,8 @@ CREATE INDEX llm_job_status ON llm_job(status, updated_at);
 
 ### 5.4 `state.db` 스키마 (v1)
 
+> 〔AI 구현 결정〕 `llm/state.py`가 이 DDL로 데이터 폴더에 만든다. 상위 버전은 열기를 거부한다(§8.8).
+
 ```sql
 CREATE TABLE llm_result (
   cache_key      TEXT PRIMARY KEY,
@@ -790,6 +792,8 @@ send2trash는 `FOF_NOCONFIRMATION`을 쓰면서 영구 삭제 경고를 끈다. 
 
 ## 8. AI 분석 계층
 
+> 〔AI 구현 결정〕 2026-11-20 구현(ADR-0014)이 이 장과 다른 점은 §8.8에 정리했다.
+
 ### 8.1 클러스터 선택
 
 - **residual(D)** = `agg_alloc(D)`에서 규칙 매칭·보호·placeholder·사용자 표시가 붙은 후손의 할당을 뺀 값.
@@ -844,6 +848,8 @@ children(sample): <D:1b2c4d5e>, renders, cache
 
 ### 8.4 LLMBackend와 어댑터
 
+> 〔AI 구현 결정〕 프로토콜은 동기식이고(GUI가 작업 스레드에서 돌린다), Claude는 공식 `anthropic` SDK, OpenAI 호환은 표준 라이브러리 `http.client`로 구현했다(httpx 직접 어댑터가 아니다). 자세한 내용은 §8.8.
+
 ```python
 class LLMBackend(Protocol):
     name: str
@@ -872,6 +878,8 @@ class LLMBackend(Protocol):
 - ⚠ M0-S6: 출시 전 각 provider 기본 모델에 실제 요청을 보내는 스모크 테스트.
 
 ### 8.5 로컬 엔진: 직접 빌드·서명한 llama-server (ADR-0002)
+
+> 〔AI 구현 결정〕 서명 없는 프리뷰는 업스트림 llama.cpp b12360 `win-cpu-x64`를 빌드 때 번들한다(ADR-0014). 직접 빌드·서명은 `v0.1.0`의 목표로 남는다.
 
 - llama.cpp를 고정 태그로 **우리 CI에서 직접 빌드**한다: `GGML_NATIVE=OFF`, `GGML_BACKEND_DL=ON`, `GGML_CPU_ALL_VARIANTS=ON`. 그리고 서명한다.
   - exe zip에 포함한다.
@@ -940,6 +948,32 @@ sha256(canonical_json(bucketed payload as sent)
 
 - 정확한 수치는 프롬프트에만 넣는다. 키에는 버킷만 넣어서 재스캔할 때 재사용률을 높인다.
 - 같은 실행 안에서 같은 키는 한 번만 요청한다. 결과가 30일을 넘거나 버킷이 바뀌면 재분석한다.
+
+### 8.8 AI 구현 결정 (2026-11-20) 〔AI 구현 결정〕
+
+phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거나 문서에 없던 부분이다. 코드는 `src/whereismygb/llm/`, `session/advisory.py`이고 GUI는 아직 없다.
+
+**대상과 표시 (§8.1, §8.3)**
+- 〔AI 구현 결정〕 대상은 §8.1의 residual 클러스터 절단면이 아니라 **공간 보기의 항목**이다(ADR-0011). 규칙이 설명하지 못하는(`subcategory_source == "none"`) **100 MiB**(`LIST_MIN_BYTES`) 이상 항목이며, 보호·구조·위험 항목은 제외한다. 폴더와 큰 파일 모두 대상이다. 상한(로컬 20, 클라우드 200)과 건너뛴 개수 보고는 §8.1과 같다.
+- 〔AI 구현 결정〕 표시는 "REVIEW · AI: …" 배지가 아니라 공간 보기의 세부 분류 자리에 "AI 추정 · <분류 이름>"이다. 등급(안전/확인 필요/위험)은 규칙이 정한 그대로다. `SpaceItem.advisory_label`(템플릿 글만), `advisory_description`(템플릿 + 확신 + 모델 이유), `advisory_code`에 담고, `session.advisory.apply_advisory`가 표시할 때만 합친다. 등급·`movable`·`preselected`·`bulk_ok`가 바뀌지 않음은 속성 기반 테스트로 확인한다.
+- 〔AI 구현 결정〕 사용자 콘텐츠 상한: 문서·사진·영상·음악 확장자가 할당 바이트의 60% 이상이고 마커가 없으면 레이블은 `user_content_keep`(이미 `unknown`이면 그대로), confidence는 `low`다.
+- 〔AI 구현 결정〕 이름이 레이블 문자열이나 명령형 문장(`ignore previous`, `you are`, `"label":` 등)을 담으면 요청을 보내지 않고 그 자리에서 `unknown`으로 둔다.
+
+**백엔드 (§8.4)**
+- 〔AI 구현 결정〕 Claude: `client.beta.messages.create`, `output_config.effort = "low"`, `output_config.format` 원시 JSON 스키마(`messages.parse`는 pydantic이 필요해 쓰지 않는다). `thinking`은 보내지 않는다(Claude Opus 5.5에서 `disabled`와 `budget_tokens`는 400). 서버 측 거절 폴백 `fallbacks: "default"`(베타 `server-side-fallback-2026-07-01`)를 켜되 Claude Haiku 5.5에는 보내지 않는다. 재시도는 SDK에 맡긴다(`max_retries=4`). 비용은 `usage.iterations`가 있으면 시도마다 그 모델 가격으로, 가격을 모르는 폴백 모델은 표의 가장 비싼 가격으로 계산한다.
+- 〔AI 구현 결정〕 OpenAI 호환: `POST <base>/v1/chat/completions`(기본 URL이 `/v1`이나 `/openai`로 끝나면 `/chat/completions`만 붙인다). 400·422 중 메시지가 `response_format`·스키마에 관한 것만 사다리를 내려간다. 재시도는 1초 시작, 최대 60초, 모두 5회, full jitter, `retry-after`(초)를 지킨다. API 키는 다른 컴퓨터로 평문 HTTP를 통해 보내지 않는다(`insecure`).
+- 〔AI 구현 결정〕 출력 스키마는 로컬이 단일 객체(`maxLength` 80 포함), 클라우드가 `{"items": [...]}`이며 클라우드는 공통 부분집합(길이 키워드 없음)을 보낸다. 검증은 pydantic 없이 손으로 한다.
+- 〔AI 구현 결정〕 가격을 모르는 모델은 사용자가 비용 상한을 직접 정했을 때만 쓰고, 그때는 표의 가장 비싼 가격을 가정한다. 비용 가드는 다음 요청의 최악 비용(입력 추정 + `max_tokens` 전부)이 상한을 넘기면 보내기 전에 멈춘다.
+
+**로컬 엔진과 모델 (§8.5, §8.6)**
+- 〔AI 구현 결정〕 엔진 위치는 `WHEREISMYGB_ENGINE_DIR` 또는 앱 exe 옆 `engine\`. 옵션은 `--reasoning off --no-webui`를 더했고, API 키는 b12360 README에 적힌 `--api-key`의 환경 변수 `LLAMA_API_KEY`로 넘긴다. `--cache-prompt`는 기본값(켜짐)이라 따로 주지 않는다. 배터리 전환 시 종료와 CPU 상한은 아직 없다. 유휴 종료는 GUI가 `check_idle()`을 주기적으로 부른다.
+- 〔AI 구현 결정〕 모델 폴더는 기본 `<data>\models`, 재지정은 상위 루트만 받아 `<root>\whereismygb-models`(소유 마커)를 쓴다. 여유 공간은 남은 바이트 + 1 GiB를 요구한다(§8.6의 "C: 10% 미만이면 다른 볼륨 제안"은 GUI 몫). 미러 폴백과 `model import`는 아직 없다.
+
+**프라이버시와 저장 (§8.7, §5.4, §9.1)**
+- 〔AI 구현 결정〕 신원 토큰은 환경 변수(`USERNAME`, 프로필 폴더 이름, `USERDOMAIN`, `COMPUTERNAME`)와 컴퓨터 이름만 쓴다. OneDrive 계정 값, git 사용자, Program Files·HKLM Uninstall 기반 유지 목록은 아직 없고 내장 유지 목록만 쓴다. 신원 토큰은 `<USER>`/`<ORG>`/`<PC>`/`<EMAIL>`이다. 각 항목은 자기만의 마스커로 그려서 같은 항목은 배치 구성과 무관하게 같은 글과 캐시 키를 갖는다.
+- 〔AI 구현 결정〕 `state.db`는 §5.4 v1 DDL 그대로 데이터 폴더에 만든다(`llm/state.py`). `llm_result`는 30일 캐시, `consent`는 (provider, host, 개인정보 수준) 동의 기록이다. LLM 러너는 `state.db`에만 쓰고 scan.db에는 쓰지 않는다(`llm_job`도 이 단계에서는 쓰지 않는다). §5.1의 단일 writer는 아직 state.db에 적용하지 않았다: 러너 작업 스레드가 짧은 트랜잭션으로 직접 쓴다.
+- 〔AI 구현 결정〕 `secret.key`는 데이터 폴더(소유 마커 필수)의 JSON(`key_id`, 키)이다. ACL은 `%LOCALAPPDATA%`의 사용자 전용 상속 ACL에 맡기고 따로 설정하지 않는다.
+- 〔AI 구현 결정〕 API 키는 Windows 자격 증명 관리자(`WhereIsMyGB/<provider>`)에만 있다. §9.1의 "표준 환경변수 → keyring" 중 환경 변수는 읽지 않는다. 설정은 `<data>\ai_settings.json`(AI 기본 꺼짐, provider, 모델, 기본 URL, 비용 상한, 개인정보 수준, 모델 폴더)이며 키는 담지 않는다.
 
 ---
 

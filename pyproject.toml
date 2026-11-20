@@ -47,6 +47,12 @@ dependencies = [
 gui = [
     "PySide6-Essentials==6.12.0",
 ]
+# Cloud AI labelling with Claude (ADR-0014): the official SDK, imported lazily by
+# whereismygb.llm.anthropic_backend only. Core and the OpenAI-compatible backend use the
+# standard library and work without it.
+cloud = [
+    "anthropic==2.6.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/ggreing/WhereIsMyGB"
@@ -63,8 +69,9 @@ whereismygb-gui = "whereismygb.gui.app:main"
 [dependency-groups]
 dev = [
     # The dev environment always has the GUI extra, so mypy checks gui/ and the Qt smoke
-    # tests run (they skip cleanly where PySide6 cannot be imported).
-    "whereismygb[gui]",
+    # tests run (they skip cleanly where PySide6 cannot be imported). The cloud extra is
+    # here too so mypy and the tests see the anthropic SDK (tests never reach the network).
+    "whereismygb[gui,cloud]",
     "pytest>=9.2",
     "pytest-cov>=7.1",
     "pyfakefs>=6.2",
@@ -145,8 +152,9 @@ warn_unreachable = true
 pretty = true
 
 [[tool.mypy.overrides]]
-# pywin32 ships no type information; only trash/shellop.py imports it (lazily).
-module = ["pythoncom", "pywintypes", "win32com.*"]
+# pywin32 ships no type information; trash/shellop.py and llm/keystore.py import it
+# (lazily).
+module = ["pythoncom", "pywintypes", "win32com.*", "win32cred"]
 ignore_missing_imports = true
 
 # --- pytest -----------------------------------------------------------------------------------

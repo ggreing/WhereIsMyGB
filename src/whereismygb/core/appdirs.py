@@ -38,6 +38,7 @@ __all__ = [
     "AppDirs",
     "app_dirs",
     "cache_dir",
+    "claim_dir",
     "data_dir",
     "ensure_dirs",
     "is_owned",
@@ -345,6 +346,19 @@ def _claim(directory: Path, install_id: str) -> None:
     # "x" mode: never overwrite something that appeared concurrently.
     with (directory / MARKER_NAME).open("x", encoding="utf-8") as fh:
         fh.write(payload + "\n")
+
+
+def claim_dir(directory: Path, install_id: str) -> Path:
+    """Create ``directory`` if needed and mark it as owned (same rules as
+    :func:`ensure_dirs`; used for further owned folders such as the model folder).
+
+    Raises:
+        UnsafeLocationError: the directory is foreign, a link/reparse point or not a
+            directory.
+        OSError: if creation fails.
+    """
+    _claim(directory, install_id)
+    return directory
 
 
 def ensure_dirs(dirs: AppDirs) -> AppDirs:
