@@ -190,7 +190,7 @@ def test_failed_drive_keeps_the_scan_page_with_the_reason(qapp: QApplication) ->
     w.start_drive_scan()
     assert w.stack.currentWidget() is w.scanning
     page = w.scanning
-    assert page.title.text() == "Some places could not be scanned"
+    assert page.title.text() == "Some scans failed"
     assert "Another WhereIsMyGB" in page.cards[1].error.text()
     assert page.results_button.isVisibleTo(page) and page.back_button.isVisibleTo(page)
     assert not page.cancel.isVisibleTo(page)
@@ -297,7 +297,7 @@ def test_folder_scan_keeps_the_location_checks(win: MainWindow) -> None:
     assert actions[-1].text() == "Choose a folder..."
     actions[1].trigger()  # C:\dev
     assert backend.scans == ["C:\\dev"]
-    assert win.scan_view is not None and win.scan_view.title() == "Scanning the folder"
+    assert win.scan_view is not None and win.scan_view.title() == "Scanning folder"
     assert win.stack.currentWidget() is win.results
 
 
@@ -327,7 +327,7 @@ def test_last_results_open_the_drives_current_scans(qapp: QApplication) -> None:
 def test_results_page_defaults(qapp: QApplication) -> None:
     w = results_window()
     page = w.results
-    assert page.title.text() == "Found 10 items that use a lot of space"
+    assert page.title.text() == "10 items · 129.8 GB"
     assert page.list_model.rowCount() == 10
     assert page.selection.text() == "3 selected" and page.freed.text() == "about 1.6 GB to free"
     assert page.move_button.isEnabled()
@@ -597,7 +597,7 @@ def test_move_flow(qapp: QApplication) -> None:
     assert page.outcomes.rowCount() == 4
     assert page.outcomes.rows[0].label == "Moved" and page.outcomes.rows[0].title == "Chrome cache"
     assert page.outcomes.rows[3].reason == "the app that uses it is running"
-    assert page.title.text() == "Some items were not moved"
+    assert page.title.text() == "Some not moved"
     assert page.home_button.isEnabled() and w.busy is None
     assert w.last_report is not None and w.last_report.summary.recycled == 3
     model = w.results_model
@@ -815,10 +815,10 @@ def test_every_page_paints_in_both_themes(qapp: QApplication) -> None:
 def test_korean_window(qapp: QApplication) -> None:
     w = results_window(FakeBackend(lang="ko"))
     assert w.results.move_button.text() == "휴지통으로 옮기기"
-    assert w.results.title.text() == "공간을 많이 쓰는 항목 10개를 찾았어요"
-    assert w.nav.buttons["drives"].text() == "드라이브 검사"
+    assert w.results.title.text() == "10개 · 129.8 GB"
+    assert w.nav.buttons["drives"].text() == "드라이브"
     assert w.nav.trust_label.text().startswith("확인한 항목만 휴지통으로")
-    assert w.drives.start_button.text() == "드라이브 1개 검사 시작"
+    assert w.drives.start_button.text() == "드라이브 1개 검사"
     w.close()
 
 
@@ -1487,7 +1487,7 @@ def test_a_failed_drive_stays_visible_after_a_cancel(qapp: QApplication) -> None
     assert w.stack.currentWidget() is w.scanning
     assert w.scanning.cards[0].error.text() == "Access is denied"
     assert w.scanning.cards[1].state.text() == "Cancelled"
-    assert w.scanning.title.text() == "Some places could not be scanned"
+    assert w.scanning.title.text() == "Some scans failed"
     assert not w.scanning.results_button.isVisibleTo(w.scanning)  # nothing finished
     assert w.messages[-1][0] == "info"  # type: ignore[attr-defined]
     # C: finished, D: failed, then a cancel before E: would start: results still offered
@@ -1660,9 +1660,16 @@ def test_unsupported_drive_cards_are_compact(win: MainWindow) -> None:
     QCoreApplication.processEvents()
     c, e = win.drives.cards["C:\\"], win.drives.cards["E:\\"]
     assert e.height() == wd.DriveCardWidget.COMPACT < c.height() == wd.DriveCardWidget.HEIGHT
-    grid = win.drives.grid
-    assert grid.heightForWidth(700) == 206 + 16 + 150  # rows sized by their tallest card
-    assert grid.heightForWidth(320) == 206 * 2 + 150 * 2 + 16 * 3
+    grid = win.drives.grid  # strips stacked full width, each keeps its own height
+    tall, low, gap = wd.DriveCardWidget.HEIGHT, wd.DriveCardWidget.COMPACT, grid.gap
+    n = len(grid.items)
+    assert (
+        grid.heightForWidth(700)
+        == grid.heightForWidth(320)
+        == sum(w.height() for w in grid.items) + gap * (n - 1)
+    )
+    assert sorted({w.height() for w in grid.items}) == [low, tall]
+    assert all(abs(w.width() - grid.width()) <= 1 for w in grid.items)
     hint = win.drives.hint.parentWidget()
     assert hint is not None and abs(hint.width() - grid.width()) <= 1  # aligned
 

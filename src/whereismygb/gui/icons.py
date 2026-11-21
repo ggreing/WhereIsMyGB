@@ -8,7 +8,7 @@ icons: it is the filled ghost of the app icon (``gui.mark``).
 
 :func:`polylines` turns the SVG path subset the shapes use (``M L H V A Z`` and their
 relative forms) into point lists; arcs are flattened into short segments, which is
-indistinguishable at icon sizes. A zero-length segment (``h.01``) is a dot: the round pen
+indistinguishable at icon sizes. A zero-length segment (``h.01``) is a dot: the square pen
 cap draws it.
 """
 
@@ -53,7 +53,7 @@ def _circle(cx: float, cy: float, r: float) -> Shape:
 
 
 ICONS: dict[str, tuple[Shape, ...]] = {
-    "drive": (_rect(3, 5, 18, 14, 2), _p("M7 15h.01M11 15h6")),
+    "drive": (_rect(3, 5, 18, 14), _p("M7 15h.01M11 15h6")),
     "list": (_p("M4 6h16M4 12h10M4 18h6"),),
     "history": (_circle(12, 12, 8), _p("M12 8v4l3 2")),
     "about": (_circle(12, 12, 8), _p("M12 11v5M12 8h.01")),
@@ -62,7 +62,7 @@ ICONS: dict[str, tuple[Shape, ...]] = {
     "safe": (_circle(12, 12, 9), _p("M8 12l3 3 5-6")),
     "check": (_circle(12, 12, 9), _p("M12 7v6M12 16.5h.01")),
     "danger": (_p("M12 3l9 16H3z"), _p("M12 10v4M12 17h.01")),
-    "lock": (_rect(5, 11, 14, 9, 2), _p("M8 11V8a4 4 0 0 1 8 0v3")),
+    "lock": (_rect(5, 11, 14, 9), _p("M8 11V8a4 4 0 0 1 8 0v3")),
     "folder": (_p("M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"),),
     "file": (_p("M7 3h7l5 5v13H7zM14 3v5h5"),),
     "game": (
@@ -77,18 +77,18 @@ ICONS: dict[str, tuple[Shape, ...]] = {
     "code": (_p("M8 8l-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"),),
     "download": (_p("M12 4v11M7 10l5 5 5-5M5 20h14"),),
     "apps": (
-        _rect(4, 4, 7, 7, 1.5),
-        _rect(13, 4, 7, 7, 1.5),
-        _rect(4, 13, 7, 7, 1.5),
-        _rect(13, 13, 7, 7, 1.5),
+        _rect(4, 4, 7, 7),
+        _rect(13, 4, 7, 7),
+        _rect(4, 13, 7, 7),
+        _rect(13, 13, 7, 7),
     ),
     "user": (_circle(12, 8, 4), _p("M4 20a8 8 0 0 1 16 0")),
     "chip": (
-        _rect(6, 6, 12, 12, 2),
+        _rect(6, 6, 12, 12),
         _p("M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"),
     ),
     "layers": (_p("M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"),),
-    "copy": (_rect(9, 9, 11, 11, 2), _p("M5 15V6a2 2 0 0 1 2-2h8")),
+    "copy": (_rect(9, 9, 11, 11), _p("M5 15V6a2 2 0 0 1 2-2h8")),
     "search": (_circle(11, 11, 6), _p("M20 20l-4.5-4.5")),
     "back": (_p("M15 6l-6 6 6 6"),),
     "chevron": (_p("M9 6l6 6-6 6"),),
@@ -100,11 +100,6 @@ ICONS: dict[str, tuple[Shape, ...]] = {
         _p("M4 7h8M17 7h3M4 17h2M11 17h9"),
         _circle(14.5, 7, 2.5),
         _circle(8.5, 17, 2.5),
-    ),
-    # an AI guess: a four-point sparkle and a small one (drawn like the grade icons)
-    "ai": (
-        _p("M10 3.5l1.6 4.4 4.4 1.6-4.4 1.6L10 15.5l-1.6-4.4L4 9.5l4.4-1.6z"),
-        _p("M18 14v6M15 17h6"),
     ),
 }
 

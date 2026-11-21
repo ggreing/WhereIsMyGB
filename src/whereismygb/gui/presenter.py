@@ -948,10 +948,14 @@ class ResultsModel:
     # -- text ----------------------------------------------------------------------------
 
     def title(self) -> str:
+        """A measurement, not a sentence: ``23개 · 295.5 GB`` (items and their total size
+        by grade)."""
         if not self.rows:
             return tr(self.lang, "gui.results.title_none")
         n = len(self.rows)
-        return tr(self.lang, "gui.results.title_one" if n == 1 else "gui.results.title", n=n)
+        size = format_size(sum(self.grade_bytes()))
+        key = "gui.results.title_one" if n == 1 else "gui.results.title"
+        return tr(self.lang, key, n=n, size=size)
 
     def subtitle(self) -> str:
         lang = self.lang
@@ -973,7 +977,7 @@ class ResultsModel:
             picked = tr(lang, "gui.results.preselected_none")
         finished = [d.scan.finished_at or d.scan.started_at for d in self.view.drives]
         when = tr(lang, "gui.results.scanned_at", when=when_text(min(finished))) if finished else ""
-        return " ".join(p for p in (where, picked, when) if p)
+        return " · ".join(p for p in (where, picked, when) if p)
 
     def chips(self, free: Mapping[str, str] | None = None) -> list[ChipView]:
         """The drive filter (two drives or more); ``free``: ``{"C:": "14.6 GB"}`` from
@@ -992,19 +996,27 @@ class ResultsModel:
             out.append(ChipView(d.drive, label))
         return out
 
-    def bins(self) -> list[BinView]:
+    def grade_bytes(self) -> list[int]:
+        """Bytes per grade (in :class:`Grade` order) for the drive filter, without what
+        was moved in this session: the memory map and the legend."""
         drives = [
             d for d in self.view.drives if not self.drive_filter or d.drive == self.drive_filter
         ]
-        out: list[BinView] = []
         moved = [
             i
             for i in self.view.items
             if i.id in self._moved and (not self.drive_filter or i.drive == self.drive_filter)
         ]
+        out: list[int] = []
         for g in Grade:
             size = sum(d.by_grade.get(g, 0) for d in drives)
             size -= sum(i.own_size for i in moved if i.grade is g)
+            out.append(max(0, size))
+        return out
+
+    def bins(self) -> list[BinView]:
+        out: list[BinView] = []
+        for g, size in zip(Grade, self.grade_bytes(), strict=True):
             n = sum(
                 1
                 for r in self.rows

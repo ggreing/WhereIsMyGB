@@ -1,7 +1,11 @@
-"""Painted Qt components of the GUI (docs/UI-DESIGN.md): thin, no decisions.
+"""Painted Qt components of the GUI (DESIGN.md, docs/UI-DESIGN.md): thin, no decisions.
 
 Everything here draws what :mod:`.presenter` computed, in the colours of the current
 :class:`~.theme.Theme` (read at paint time, so a light/dark switch only needs a repaint).
+The look is a motherboard's silkscreen (ADR-0015): hairline footprints with a pin-1 mark,
+square LEDs that always sit next to their word, DIN lettering for labels and figures, gold
+only on pressable things. Nothing is rounded beyond a 2-px pad, nothing casts a shadow.
+
 Icons are the stroke shapes of :mod:`.icons`, drawn with ``QPainterPath`` (no SVG module,
 no image files) once per name, size, colour, stroke and device pixel ratio into a cached
 pixmap that later paints only blit. Text from the file system is drawn with ``drawText``
@@ -17,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import html
 import math
+import re
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Sequence
 from functools import cache, lru_cache
@@ -38,6 +43,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QEnterEvent,
     QFocusEvent,
     QFont,
     QFontMetrics,
@@ -51,11 +57,13 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QPixmap,
+    QPolygonF,
     QTransform,
 )
 from PySide6.QtWidgets import (
     QAbstractButton,
     QApplication,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -86,25 +94,30 @@ from .presenter import (
 
 __all__ = [
     "BannerFrame",
+    "CheckBox",
     "ConfirmRowDelegate",
     "ConfirmRowModel",
     "DriveCardWidget",
-    "FlowGrid",
+    "Footprint",
     "GradeBin",
     "GradeChip",
     "IconLabel",
-    "IconTile",
+    "Led",
     "MemberList",
     "MemberListModel",
+    "MemoryMap",
     "NavButton",
     "NavRail",
     "OutcomeDelegate",
     "RowDelegate",
     "RowList",
     "RowListModel",
+    "RuledTag",
     "RunBar",
     "SkeletonCard",
     "Steps",
+    "StripStack",
+    "TableHeader",
     "UsageBar",
     "amp",
     "apply_theme",
@@ -114,18 +127,24 @@ __all__ = [
     "icon_pixmap",
     "plain",
     "qcolor",
+    "section",
     "tip",
 ]
 
 _THEME: list[th.Theme] = [th.LIGHT]
-#: Corner radius of bars and step markers: square-ish, never a capsule or a circle.
-BAR_RADIUS = 2.0
+#: Corner radius of bars, segments and step markers: square (never a capsule or a circle).
+BAR_RADIUS = 0.0
+#: Corner radius of solder pads (buttons, check boxes).
+PAD_RADIUS = 2.0
+#: Side of a grade / status LED.
+LED = 8.0
 #: Focus reasons that show a focus ring (keyboard navigation, not mouse clicks).
 KEYBOARD_REASONS = (
     Qt.FocusReason.TabFocusReason,
     Qt.FocusReason.BacktabFocusReason,
     Qt.FocusReason.ShortcutFocusReason,
 )
+_HANGUL = re.compile("[ᄀ-ᇿ㄰-㆏가-힯]")
 
 
 def current() -> th.Theme:
@@ -154,12 +173,12 @@ def palette_for(t: th.Theme) -> QPalette:
         (roles.Text, t.ink),
         (roles.Button, t.panel),
         (roles.ButtonText, t.ink),
-        (roles.Highlight, t.accent),
-        (roles.HighlightedText, t.accent_ink),
+        (roles.Highlight, t.accent_soft),
+        (roles.HighlightedText, t.ink),
         (roles.ToolTipBase, t.panel),
         (roles.ToolTipText, t.ink),
         (roles.PlaceholderText, t.ink3),
-        (roles.Link, t.accent),
+        (roles.Link, t.link),
         (roles.Mid, t.line),
         (roles.Midlight, t.panel2),
         (roles.Dark, t.box),
@@ -186,28 +205,73 @@ def apply_theme(app: QApplication, name: str) -> th.Theme:
     return t
 
 
-def font(px: float = 14, weight: int = 400, *, mono: bool = False, tabular: bool = False) -> QFont:
-    """A font of the UI stack at ``px`` device-independent pixels (a copy of a cached
-    font: building one per paint call showed up in every row's paint)."""
-    return QFont(_font(px, weight, mono, tabular))
+_FACES = {
+    "body": th.FONT_FAMILIES,
+    "label": th.LABEL_FAMILIES,
+    "figure": th.FIGURE_FAMILIES,
+    "mono": th.MONO_FAMILIES,
+}
 
 
-@lru_cache(maxsize=128)
-def _font(px: float, weight: int, mono: bool, tabular: bool) -> QFont:
+def latin(text: str) -> bool:
+    """True when ``text`` has no Hangul (silkscreen labels are upper-cased and spaced
+    only then; Korean is set at the same size without spacing)."""
+    return _HANGUL.search(text) is None
+
+
+def font(
+    px: float = 14,
+    weight: int = 400,
+    *,
+    mono: bool = False,
+    tabular: bool = False,
+    face: str = "body",
+    caps: bool = False,
+) -> QFont:
+    """A font at ``px`` device-independent pixels (a copy of a cached font: building one
+    per paint call showed up in every row's paint). ``face``: ``body`` (Segoe UI),
+    ``label`` (Bahnschrift semi-condensed), ``figure`` (Bahnschrift, tabular) or ``mono``;
+    ``caps``: upper case with silkscreen letter spacing."""
+    return QFont(_font(px, weight, "mono" if mono else face, tabular, caps))
+
+
+@lru_cache(maxsize=256)
+def _font(px: float, weight: int, face: str, tabular: bool, caps: bool) -> QFont:
     f = QFont()
-    f.setFamilies(list(th.MONO_FAMILIES if mono else th.FONT_FAMILIES))
+    f.setFamilies(list(_FACES.get(face, th.FONT_FAMILIES)))
     f.setPointSizeF(th.points(px))
     f.setWeight(QFont.Weight(weight))
-    if tabular:
+    if face == "label":
+        f.setStretch(QFont.Stretch.SemiCondensed)
+    if caps:
+        f.setCapitalization(QFont.Capitalization.AllUppercase)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, round(px * 0.06, 2))
+    if tabular or face == "figure":
         with contextlib.suppress(AttributeError, TypeError):  # Qt < 6.7: no features
             f.setFeature(QFont.Tag("tnum"), 1)
     return f
 
 
-@lru_cache(maxsize=128)
-def metrics(px: float = 14, weight: int = 400, *, tabular: bool = False) -> QFontMetrics:
+@lru_cache(maxsize=256)
+def metrics(
+    px: float = 14,
+    weight: int = 400,
+    *,
+    tabular: bool = False,
+    face: str = "body",
+    caps: bool = False,
+) -> QFontMetrics:
     """Cached ``QFontMetrics`` of :func:`font` (elision and widths in paint code)."""
-    return QFontMetrics(_font(px, weight, False, tabular))
+    return QFontMetrics(_font(px, weight, face, tabular, caps))
+
+
+def label_font(px: float, text: str, weight: int = 600) -> QFont:
+    """A silkscreen label font for ``text`` (caps and spacing only for Latin text)."""
+    return font(px, weight, face="label", caps=latin(text))
+
+
+def label_metrics(px: float, text: str, weight: int = 600) -> QFontMetrics:
+    return metrics(px, weight, face="label", caps=latin(text))
 
 
 def tip(text: str) -> str:
@@ -231,6 +295,19 @@ def plain(text: str = "", role: str = "", *, wrap: bool = True) -> QLabel:
     label.setWordWrap(wrap)
     if role:
         label.setProperty("role", role)
+    return label
+
+
+def section(text: str) -> QLabel:
+    """A silkscreen section label (``role="section"``): upper case and letter-spaced for
+    Latin text. The style sheet sets family, size and colour; the label's own font adds
+    capitals and spacing (the style sheet cannot)."""
+    label = plain(text, "section", wrap=False)
+    if latin(text):
+        f = QFont(label.font())
+        f.setCapitalization(QFont.Capitalization.AllUppercase)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.7)
+        label.setFont(f)
     return label
 
 
@@ -258,15 +335,16 @@ def _icon_path(name: str) -> QPainterPath:
 
 
 def _stroke_icon(p: QPainter, name: str, rect: QRectF, color: QColor, stroke: float) -> None:
-    """Stroke the 24-grid icon ``name`` into ``rect`` (no cache)."""
+    """Stroke the 24-grid icon ``name`` into ``rect`` (no cache). Square caps and mitred
+    joins: drawn like a silkscreen, not a rounded UI kit."""
     scale = min(rect.width(), rect.height()) / 24
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.translate(rect.center().x() - 12 * scale, rect.center().y() - 12 * scale)
     p.scale(scale, scale)
     pen = QPen(color, stroke)
-    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    pen.setCapStyle(Qt.PenCapStyle.SquareCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
     p.setPen(pen)
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawPath(_icon_path(name))
@@ -277,7 +355,7 @@ _IconKey = tuple[str, int, int, float, float, float, float]
 #: Rendered icons: ``(name, size, colour, stroke, dpr, sub-pixel x, y) -> pixmap``.
 _ICON_CACHE: OrderedDict[_IconKey, QPixmap] = OrderedDict()
 _ICON_CACHE_MAX = 512
-#: Device pixels of transparent margin around a cached icon (round caps may overhang).
+#: Device pixels of transparent margin around a cached icon (square caps may overhang).
 _ICON_PAD = 2
 #: Sub-pixel positions are kept to a quarter pixel (the same look as stroking in place).
 _SUBPIXEL = 4
@@ -285,7 +363,7 @@ _PLAIN = (QTransform.TransformationType.TxNone, QTransform.TransformationType.Tx
 
 
 def draw_icon(
-    p: QPainter, name: str, rect: QRectF, color: QColor | str, stroke: float = 2.0
+    p: QPainter, name: str, rect: QRectF, color: QColor | str, stroke: float = 1.8
 ) -> None:
     """Draw the 24-grid icon ``name`` into ``rect``: a pixmap per name, size, colour,
     stroke, device pixel ratio and quarter-pixel offset, stroked once and then only
@@ -330,7 +408,7 @@ def icon_pixmap(name: str, size: int, color: str, dpr: float = 1.0) -> QPixmap:
     pix.setDevicePixelRatio(dpr)
     pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
-    _stroke_icon(p, name, QRectF(0, 0, size, size), qcolor(color), 2.0)
+    _stroke_icon(p, name, QRectF(0, 0, size, size), qcolor(color), 1.8)
     p.end()
     return pix
 
@@ -346,44 +424,72 @@ def _button_icon(name: str, color: str, size: int, dpr: float) -> QIcon:
     return QIcon(icon_pixmap(name, size, color, dpr))
 
 
+# --- primitives ---------------------------------------------------------------------------------
+
+
 def _rounded(
     p: QPainter, rect: QRectF, radius: float, fill: str, border: str = "", width: float = 1
 ) -> None:
+    """A filled rectangle (``radius`` 0 for footprints, :data:`PAD_RADIUS` for pads),
+    optionally outlined inside its bounds."""
     p.save()
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, radius > 0)
     p.setBrush(qcolor(fill))
     if border:
         p.setPen(QPen(qcolor(border), width))
         rect = rect.adjusted(width / 2, width / 2, -width / 2, -width / 2)
     else:
         p.setPen(Qt.PenStyle.NoPen)
-    p.drawRoundedRect(rect, radius, radius)
+    if radius > 0:
+        p.drawRoundedRect(rect, radius, radius)
+    else:
+        p.drawRect(rect)
     p.restore()
 
 
+def _outline(p: QPainter, rect: QRectF, color: str, width: float = 1.0) -> None:
+    """A square outline drawn inside ``rect``."""
+    _rounded(p, rect, 0, "rgba(0, 0, 0, 0)", color, width)
+
+
+def draw_pin1(p: QPainter, rect: QRectF, color: str, size: float = 7.0) -> None:
+    """The pin-1 mark of a footprint: a small filled triangle in the top-left corner."""
+    x, y = rect.left() + 4, rect.top() + 4
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(qcolor(color))
+    p.drawPolygon(QPolygonF([QPointF(x, y), QPointF(x + size, y), QPointF(x, y + size)]))
+    p.restore()
+
+
+def draw_led(p: QPainter, rect: QRectF, color: str, *, on: bool = True) -> None:
+    """A flat square debug LED (``on``) or an empty pad outline (off)."""
+    if on:
+        p.fillRect(rect, qcolor(color))
+    else:
+        _outline(p, rect, color)
+
+
 def draw_checkbox(p: QPainter, rect: QRectF, state: str, t: th.Theme) -> None:
-    """``all`` (ticked), ``some`` (dash), ``none`` (empty), ``locked`` (a lock) or
-    ``pick`` (an arrow: open the row and pick its items one by one; no check box)."""
+    """A 16-px solder-pad check box: ``all`` (gold, ticked), ``some`` (gold, dash),
+    ``none`` (outline), ``locked`` (a lock: cannot be moved) or ``pick`` (an arrow:
+    open the row and pick its items one by one; no check box)."""
+    rect = QRectF(rect.center().x() - 8, rect.center().y() - 8, 16, 16)
     if state == "locked":
-        draw_icon(p, "lock", rect.adjusted(2, 2, -2, -2), t.ink3)
+        draw_icon(p, "lock", rect, t.ink3, 1.6)
         return
     if state == "pick":
-        draw_icon(p, "chevron", rect.adjusted(1, 1, -1, -1), t.accent, 2.4)
+        draw_icon(p, "chevron", rect, t.link, 2.2)
         return
     if state in ("all", "some"):
-        _rounded(p, rect, 5, t.accent)
+        _rounded(p, rect, PAD_RADIUS, t.accent)
         if state == "all":
-            draw_icon(p, "tick", rect.adjusted(3, 3, -3, -3), t.accent_ink, 3.2)
+            draw_icon(p, "tick", rect.adjusted(2, 2, -2, -2), t.accent_ink, 2.8)
         else:
-            p.save()
-            pen = QPen(qcolor(t.accent_ink), 2.2)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            p.setPen(pen)
-            y = rect.center().y()
-            p.drawLine(QPointF(rect.left() + 5, y), QPointF(rect.right() - 5, y))
-            p.restore()
+            p.fillRect(QRectF(rect.left() + 4, rect.center().y() - 1, 8, 2), qcolor(t.accent_ink))
     else:
-        _rounded(p, rect, 5, t.panel, t.box, 1.5)
+        _rounded(p, rect, PAD_RADIUS, "rgba(0, 0, 0, 0)", t.box, 1.2)
 
 
 def draw_status(
@@ -391,21 +497,23 @@ def draw_status(
     rect: QRectF,
     text: str,
     color: str,
-    icon: str | None,
+    led: str | None = None,
     *,
-    weight: int = 700,
-    stroke: float = 2.4,
+    weight: int = 600,
+    size: float = 12.5,
 ) -> None:
-    """A status as icon + coloured text, no background or outline (the text always names
-    the status: colour is never the only cue)."""
+    """A status as LED + word in ``color``, no background or outline (the word always
+    names the status: colour is never the only cue). ``led``: the LED fill (``""`` for
+    none; default ``color``)."""
     x = rect.left()
-    if icon:
-        draw_icon(p, icon, QRectF(x, rect.center().y() - 7, 14, 14), color, stroke)
-        x += 20
+    if led != "":
+        draw_led(p, QRectF(x, rect.center().y() - LED / 2, LED, LED), led or color)
+        x += LED + 7
     p.save()
-    p.setFont(font(12.5, weight))
+    f = label_font(size, text, weight)
+    p.setFont(f)
     p.setPen(qcolor(color))
-    fm = metrics(12.5, weight)
+    fm = label_metrics(size, text, weight)
     avail = int(rect.right() - x)
     p.drawText(
         QRectF(x, rect.top(), avail + 1, rect.height()),
@@ -416,26 +524,50 @@ def draw_status(
 
 
 def draw_chip(p: QPainter, rect: QRectF, text: str, grade: str, *, icon: str | None = None) -> None:
-    """``[icon] 확인 필요 · 게임 (Steam)`` in the grade's text colour."""
-    draw_status(p, rect, text, th.grade_colors(current(), grade)[0], icon)
+    """``■ 확인 필요 · 게임 (Steam)``: the grade's LED and its text colour (``icon`` is
+    accepted for compatibility; every grade has an LED)."""
+    t = current()
+    draw_status(p, rect, text, th.grade_colors(t, grade)[0], th.led_color(t, grade))
 
 
 @lru_cache(maxsize=4096)
-def chip_width(text: str, *, icon: bool = True, weight: int = 700) -> int:
-    return metrics(12.5, weight).horizontalAdvance(text) + (20 if icon else 0) + 2
+def chip_width(text: str, *, icon: bool = True, weight: int = 600) -> int:
+    return (
+        label_metrics(12.5, text, weight).horizontalAdvance(text)
+        + (int(LED) + 7 if icon else 0)
+        + 2
+    )
 
 
-#: The advisory AI label next to the grade: secondary (info colour, semi-bold, thin icon).
+#: The advisory AI label after the grade: secondary (neutral colour, semi-bold).
 AI_WEIGHT = 600
 
 
 def draw_advisory(p: QPainter, rect: QRectF, text: str) -> None:
-    """``[sparkle] AI 추정 · 다시 만들어지는 캐시`` in the info colour, no background."""
-    draw_status(p, rect, text, current().info_text, "ai", weight=AI_WEIGHT, stroke=1.8)
+    """``AI 추정 · 다시 만들어지는 캐시`` in the neutral status colour (no LED: it is not a
+    grade), body face."""
+    p.save()
+    p.setFont(font(12.5, AI_WEIGHT))
+    p.setPen(qcolor(current().info_text))
+    avail = int(rect.width())
+    p.drawText(
+        rect,
+        int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+        metrics(12.5, AI_WEIGHT).elidedText(text, Qt.TextElideMode.ElideRight, avail),
+    )
+    p.restore()
+
+
+def advisory_width(text: str) -> int:
+    return metrics(12.5, AI_WEIGHT).horizontalAdvance(text) + 2
 
 
 def grade_icon_name(grade: str) -> str:
     return {"safe": "safe", "check": "check"}.get(grade, "danger")
+
+
+def _focus_ring(p: QPainter, rect: QRectF) -> None:
+    _outline(p, rect, current().link, 2)
 
 
 class IconLabel(QWidget):
@@ -460,36 +592,140 @@ class IconLabel(QWidget):
         p.end()
 
 
-class IconTile(QWidget):
-    """A rounded tile with an icon (rows, detail pane, drive cards)."""
+class Led(QWidget):
+    """A square LED in a colour token (``safe``, ``check``, ``risk``, ``ink3``...);
+    ``on=False`` draws an empty pad. Always placed next to a word."""
 
-    def __init__(self, name: str, size: int = 36, parent: QWidget | None = None) -> None:
+    def __init__(self, tone: str = "ink3", size: int = 8, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.name = name
+        self.token, self.on = tone, True
         self.setFixedSize(size, size)
 
-    def set_icon(self, name: str) -> None:
-        self.name = name
-        self.update()
+    def set_led(self, token: str, on: bool = True) -> None:
+        if (token, on) != (self.token, self.on):
+            self.token, self.on = token, on
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        p = QPainter(self)
+        draw_led(p, QRectF(self.rect()), getattr(current(), self.token), on=self.on)
+        p.end()
+
+
+class RuledTag(QWidget):
+    """A silkscreen tag: short text in a 1-px rule box (``AI``). No sparkle, no fill."""
+
+    def __init__(self, text: str, tone: str = "ink2", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.text, self.tone = text, tone
+        fm = label_metrics(11, text)
+        self.setFixedSize(fm.horizontalAdvance(text) + 12, 18)
+
+    def set_tone(self, tone: str) -> None:
+        if tone != self.tone:
+            self.tone = tone
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        t = current()
+        color = getattr(t, self.tone)
+        p = QPainter(self)
+        _outline(p, QRectF(self.rect()), color)
+        p.setFont(label_font(11, self.text))
+        p.setPen(qcolor(color))
+        p.drawText(QRectF(self.rect()), int(Qt.AlignmentFlag.AlignCenter), self.text)
+        p.end()
+
+
+class Footprint(QFrame):
+    """A ``QFrame#card`` (1-px rule outline from the style sheet) with the pin-1 mark."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("card")
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        super().paintEvent(event)
+        p = QPainter(self)
+        draw_pin1(p, QRectF(self.rect()), current().rule)
+        p.end()
+
+
+class CheckBox(QCheckBox):
+    """A check box drawn as a 16-px solder pad (gold when checked, with a tick) and its
+    label. Keyboard focus outlines the box; the mouse does not."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.ring = False
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def _text_width(self) -> int:
+        return metrics(14).horizontalAdvance(self.text().replace("&&", "&"))
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(26 + self._text_width() + 6, max(24, metrics(14).height() + 6))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        return QSize(26 + min(self._text_width(), 120), 24)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt override
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt override
+        fm = metrics(14)
+        r = fm.boundingRect(
+            QRect(0, 0, max(1, width - 26), 10000),
+            int(Qt.TextFlag.TextWordWrap),
+            self.text().replace("&&", "&"),
+        )
+        return max(24, r.height() + 6)
+
+    def hitButton(self, pos: Any) -> bool:  # noqa: N802 - Qt override
+        return bool(self.rect().contains(pos))
+
+    def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802 - Qt override
+        self.ring = event.reason() in KEYBOARD_REASONS
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:  # noqa: N802 - Qt override
+        self.ring = False
+        super().focusOutEvent(event)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         t = current()
         p = QPainter(self)
-        r = QRectF(self.rect())
-        _rounded(p, r, r.width() / 4, t.panel2)
-        inset = r.width() * 0.25
-        draw_icon(p, self.name, r.adjusted(inset, inset, -inset, -inset), t.ink2)
+        box = QRectF(1, 3, 18, 18)
+        enabled = self.isEnabled()
+        state = {
+            Qt.CheckState.Checked: "all",
+            Qt.CheckState.PartiallyChecked: "some",
+        }.get(self.checkState(), "none")
+        draw_checkbox(p, box, state, t)
+        if state == "none" and self.underMouse() and enabled:
+            _rounded(p, QRectF(2, 4, 16, 16), PAD_RADIUS, "rgba(0, 0, 0, 0)", t.ink2, 1.2)
+        if self.ring and self.hasFocus():
+            _focus_ring(p, box.adjusted(-2, -2, 2, 2))
+        p.setFont(font(14))
+        p.setPen(qcolor(t.ink if enabled else t.ink3))
+        p.drawText(
+            QRectF(26, 0, self.width() - 26, self.height()),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
+            self.text().replace("&&", "&"),
+        )
         p.end()
 
 
 class GradeChip(QWidget):
-    """``[icon] 확인 필요 · 게임 (Steam)`` in the grade's text colour, no background (text
-    plus icon: a grade is never shown by colour alone)."""
+    """``■ 확인 필요 · 게임 (Steam)`` in the grade's text colour, no background (LED plus
+    word: a grade is never shown by colour alone)."""
 
     def __init__(self, text: str = "", grade: str = "check", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.text, self.grade = text, grade
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName(text)
 
     def set(self, text: str, grade: str) -> None:
         self.text, self.grade = text, grade
@@ -505,18 +741,36 @@ class GradeChip(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         p = QPainter(self)
-        draw_chip(p, QRectF(self.rect()), self.text, self.grade, icon=grade_icon_name(self.grade))
+        draw_chip(p, QRectF(self.rect()), self.text, self.grade)
         p.end()
 
 
+def _segments(width: float, pitch: float = 7.0) -> int:
+    return max(1, int((width + 2) // pitch))
+
+
+def draw_segments(
+    p: QPainter, r: QRectF, lit: Callable[[int, int], str | None], pitch: float = 7.0
+) -> None:
+    """A segmented bar: ``pitch``-px cells with 2-px gaps; ``lit(i, n)`` gives the fill of
+    cell ``i`` of ``n`` (None: the empty track)."""
+    t = current()
+    n = _segments(r.width(), pitch)
+    cell = (r.width() + 2) / n - 2
+    for i in range(n):
+        color = lit(i, n)
+        x = r.left() + i * (cell + 2)
+        p.fillRect(QRectF(x, r.top(), cell, r.height()), qcolor(color or t.bar))
+
+
 class UsageBar(QWidget):
-    """A drive's used share (red when low on space)."""
+    """A drive's used share as a segmented capacity bar (the risk LED colour when low)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.ratio: float | None = None
         self.low = False
-        self.setFixedHeight(10)
+        self.setFixedHeight(12)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         p = QPainter(self)
@@ -526,30 +780,29 @@ class UsageBar(QWidget):
 
 def draw_usage(p: QPainter, r: QRectF, ratio: float | None, low: bool) -> None:
     t = current()
-    _rounded(p, r, BAR_RADIUS, t.bar)
-    if ratio:
-        w = max(r.height(), r.width() * min(1.0, ratio))
-        p.save()
-        clip = QPainterPath()
-        clip.addRoundedRect(r, BAR_RADIUS, BAR_RADIUS)
-        p.setClipPath(clip)
-        p.fillRect(
-            QRectF(r.left(), r.top(), w, r.height()), qcolor(t.usage_low if low else t.accent)
-        )
-        p.restore()
+    used = t.usage_low if low else t.stripe
+
+    def lit(i: int, n: int) -> str | None:
+        if not ratio:
+            return None
+        return used if i < max(1, round(n * min(1.0, ratio))) else None
+
+    draw_segments(p, r, lit)
 
 
 class RunBar(QWidget):
-    """The scan track: empty (waiting), animated stripes (running), full (done) or a
-    short red bar (failed)."""
+    """The scan track, segmented: empty (waiting), a lit block sweeping across (running),
+    every segment lit in the safe LED colour (done) or a few in the risk colour (failed)."""
+
+    BLOCK = 7
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.state = "waiting"
-        self.offset = 0.0
+        self.offset = 2 * self.BLOCK  # a lit block shows from the first frame
         self.setFixedHeight(8)
         self._timer = QTimer(self)
-        self._timer.setInterval(40)
+        self._timer.setInterval(60)
         self._timer.timeout.connect(self._tick)
 
     def set_state(self, state: str) -> None:
@@ -561,41 +814,32 @@ class RunBar(QWidget):
         self.update()
 
     def _tick(self) -> None:
-        self.offset = (self.offset + 1.2) % 28
+        self.offset += 1
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         t = current()
         p = QPainter(self)
         r = QRectF(self.rect())
-        _rounded(p, r, BAR_RADIUS, t.bar)
-        clip = QPainterPath()
-        clip.addRoundedRect(r, BAR_RADIUS, BAR_RADIUS)
-        p.setClipPath(clip)
-        if self.state == "running":
-            p.fillRect(r, qcolor(t.accent))
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(qcolor(t.stripe))
-            x = -28 + self.offset
-            while x < r.width() + 28:
-                stripe = QPainterPath()
-                stripe.moveTo(x, r.bottom())
-                stripe.lineTo(x + 14, r.bottom())
-                stripe.lineTo(x + 14 + r.height(), r.top())
-                stripe.lineTo(x + r.height(), r.top())
-                stripe.closeSubpath()
-                p.drawPath(stripe)
-                x += 28
-        elif self.state == "done":
-            p.fillRect(r, qcolor(t.safe))
-        elif self.state == "failed":
-            p.fillRect(QRectF(r.left(), r.top(), r.width() * 0.08, r.height()), qcolor(t.risk))
+        state, offset = self.state, self.offset
+
+        def lit(i: int, n: int) -> str | None:
+            if state == "running":
+                head = offset % (n + self.BLOCK)
+                return t.stripe if head - self.BLOCK <= i < head else None
+            if state == "done":
+                return t.safe
+            if state == "failed":
+                return t.risk if i < 3 else None
+            return None
+
+        draw_segments(p, r, lit)
         p.end()
 
 
 class Steps(QWidget):
-    """``(1) 파일 목록 읽기  (2) 규칙으로 등급 매기기`` with done / current / todo dots."""
+    """``■ 01 파일 목록 읽기   □ 02 규칙으로 등급 매기기``: LED per step (done = safe,
+    current = check, to do = an empty pad) and a number."""
 
     def __init__(self, labels: Sequence[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -609,39 +853,42 @@ class Steps(QWidget):
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         fm = metrics(13)
-        return QSize(sum(fm.horizontalAdvance(s) + 46 for s in self.labels), 22)
+        return QSize(sum(fm.horizontalAdvance(s) + 64 for s in self.labels), 22)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         t = current()
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         x = 0.0
         fm = metrics(13)
+        num = metrics(12, 600, face="figure")
         for n, (label, state) in enumerate(zip(self.labels, self.states, strict=False), 1):
-            dot = QRectF(x, 2, 18, 18)
+            led = QRectF(x, 7, LED, LED)
             if state == "done":
-                _rounded(p, dot, 4, t.safe)
-                draw_icon(p, "tick", dot.adjusted(4, 4, -4, -4), t.panel, 3.4)
+                draw_led(p, led, t.safe)
+            elif state == "cur":
+                draw_led(p, led, t.check)
             else:
-                if state == "cur":
-                    _rounded(p, dot, 4, t.accent)
-                    color = t.accent_ink
-                else:
-                    _rounded(p, dot, 4, t.panel, t.box, 1.5)
-                    color = t.ink3
-                p.setFont(font(11, 700))
-                p.setPen(qcolor(color))
-                p.drawText(dot, int(Qt.AlignmentFlag.AlignCenter), str(n))
+                draw_led(p, led, t.rule, on=False)
+            x += LED + 8
+            digits = f"{n:02d}"
+            p.setFont(font(12, 600, face="figure"))
+            p.setPen(qcolor(t.ink3))
+            p.drawText(QRectF(x, 0, 24, 22), int(Qt.AlignmentFlag.AlignVCenter), digits)
+            x += num.horizontalAdvance(digits) + 6
             p.setFont(font(13, 600 if state == "cur" else 400))
             p.setPen(qcolor(t.ink if state == "cur" else t.ink2))
             w = fm.horizontalAdvance(label) + 4
-            p.drawText(QRectF(x + 24, 0, w + 8, 22), int(Qt.AlignmentFlag.AlignVCenter), label)
-            x += 24 + w + 20
+            p.drawText(QRectF(x, 0, w + 8, 22), int(Qt.AlignmentFlag.AlignVCenter), label)
+            x += w + 24
         p.end()
 
 
+_LEVEL_LED = {"error": "risk", "warning": "check"}
+
+
 class BannerFrame(QFrame):
-    """An error / warning / info banner (plain text)."""
+    """An error / warning / info banner (plain text): a square frame tinted with the
+    level's LED colour, an LED and the text."""
 
     def __init__(self, banner: Banner, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -649,11 +896,13 @@ class BannerFrame(QFrame):
         self.setObjectName("banner")
         self.setProperty("level", banner.level)
         row = QHBoxLayout(self)
-        row.setContentsMargins(14, 10, 14, 10)
-        row.setSpacing(10)
-        tone = {"error": "risk", "warning": "check"}.get(banner.level, "accent")
-        icon = IconLabel("alert" if banner.level != "info" else "info", 18, tone)
-        row.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
+        row.setContentsMargins(14, 11, 14, 11)
+        row.setSpacing(12)
+        holder = QWidget()  # the LED sits on the first line of the text
+        holder.setFixedSize(8, 20)
+        self.led = Led(_LEVEL_LED.get(banner.level, "ink3"), 8, holder)
+        self.led.move(0, 6)
+        row.addWidget(holder, 0, Qt.AlignmentFlag.AlignTop)
         self.label = plain(banner.text)
         row.addWidget(self.label, 1)
 
@@ -662,7 +911,8 @@ class BannerFrame(QFrame):
 
 
 class NavButton(QAbstractButton):
-    """A nav rail item: icon and label; checked = the current page."""
+    """A nav rail item: a pad square and the label (the current page fills the pad with
+    gold; no pill). Compact rails show the icon only, with the gold pad at the edge."""
 
     def __init__(self, icon: str, text: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -675,7 +925,7 @@ class NavButton(QAbstractButton):
         self.setAccessibleName(text)
         self.compact = False
         self.ring = False
-        self.setFixedHeight(40)
+        self.setFixedHeight(38)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
 
     def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802 - Qt override
@@ -692,31 +942,37 @@ class NavButton(QAbstractButton):
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(48 if self.compact else 220, 40)
+        return QSize(48 if self.compact else 196, 38)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         t = current()
         p = QPainter(self)
         r = QRectF(self.rect())
         on = self.isChecked()
-        if on:
-            _rounded(p, r, 8, t.accent_soft)
-        elif self.underMouse() and self.isEnabled():
-            _rounded(p, r, 8, t.panel2)
+        enabled = self.isEnabled()
+        hover = self.underMouse() and enabled and not on
+        if hover:
+            p.fillRect(r, qcolor(t.panel2))
         if self.ring and self.hasFocus():
-            _rounded(p, r.adjusted(1, 1, -1, -1), 8, "rgba(0, 0, 0, 0)", t.accent, 2)
-        color = t.accent if on else (t.ink2 if self.isEnabled() else t.ink3)
-        if not self.isEnabled():
+            _focus_ring(p, r)
+        color = t.ink if on else (t.ink2 if enabled else t.ink3)
+        if not enabled:
             p.setOpacity(0.7)
+        pad = QRectF(14, r.center().y() - LED / 2, LED, LED)
         if self.compact:
+            if on:
+                draw_led(p, QRectF(4, r.center().y() - LED / 2, LED, LED), t.accent)
             draw_icon(
                 p, self.icon_name, QRectF(r.center().x() - 9, r.center().y() - 9, 18, 18), color
             )
         else:
-            draw_icon(p, self.icon_name, QRectF(12, r.center().y() - 9, 18, 18), color)
-            p.setFont(font(14, 600 if on else 400))
+            if on:
+                draw_led(p, pad, t.accent)
+            else:
+                draw_led(p, pad, t.ink3 if hover else t.rule, on=False)
+            p.setFont(font(14.5, 600 if on else 400, face="label"))
             p.setPen(qcolor(color))
-            p.drawText(r.adjusted(40, 0, -8, 0), int(Qt.AlignmentFlag.AlignVCenter), self.text())
+            p.drawText(r.adjusted(34, 0, -8, 0), int(Qt.AlignmentFlag.AlignVCenter), self.text())
         p.end()
 
 
@@ -724,7 +980,7 @@ class _BrandMark(QWidget):
     """The app mark (the fleeing ghost of the app icon, ``gui.mark``) in the rail header.
     Its own brand colours, the same in both themes."""
 
-    SIZE = 32
+    SIZE = 28
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -737,10 +993,10 @@ class _BrandMark(QWidget):
 
 
 class NavRail(QFrame):
-    """The left rail: brand, the four pages and the trust note."""
+    """The left rail: brand, the pages and the trust note (plain small text, no box)."""
 
-    WIDE = 248
-    NARROW = 72
+    WIDE = 220
+    NARROW = 64
 
     def __init__(
         self, items: Sequence[tuple[str, str, str]], trust: str, parent: QWidget | None = None
@@ -749,10 +1005,10 @@ class NavRail(QFrame):
         self.setObjectName("nav")
         self.setFixedWidth(self.WIDE)
         col = QVBoxLayout(self)
-        col.setContentsMargins(12, 20, 12, 20)
-        col.setSpacing(4)
+        col.setContentsMargins(8, 20, 8, 20)
+        col.setSpacing(2)
         brand = QHBoxLayout()
-        brand.setContentsMargins(10, 4, 10, 18)
+        brand.setContentsMargins(10, 0, 8, 22)
         brand.setSpacing(10)
         self.mark = _BrandMark()
         self.brand_label = plain("WhereIsMyGB", "brand", wrap=False)
@@ -765,10 +1021,9 @@ class NavRail(QFrame):
             self.buttons[key] = b
             col.addWidget(b)
         col.addStretch(1)
-        self.trust = QFrame()
-        self.trust.setObjectName("trust")
+        self.trust = QWidget()
         tl = QVBoxLayout(self.trust)
-        tl.setContentsMargins(12, 12, 12, 12)
+        tl.setContentsMargins(14, 12, 10, 0)
         self.trust_label = plain(trust, "trust")
         tl.addWidget(self.trust_label)
         col.addWidget(self.trust)
@@ -794,13 +1049,17 @@ class NavRail(QFrame):
 
 
 class DriveCardWidget(QAbstractButton):
-    """A drive card (painted). A scannable card is a checkable button: a click, Space or
-    Enter toggles it and assistive technology reads its checked state. A card that cannot
-    be scanned is compact, not checkable and says why."""
+    """A drive strip (painted, like an M.2 label): rule outline with the pin-1 mark; the
+    letter in figures, name and type; a segmented capacity bar; free space in figures; the
+    check box. A scannable strip is a checkable button: a click, Space or Enter toggles it
+    and assistive technology reads its checked state. A strip that cannot be scanned is
+    lower, not checkable and says why."""
 
     picked = Signal(str, bool)
-    HEIGHT = 206
-    COMPACT = 150
+    HEIGHT = 100
+    COMPACT = 76
+    #: Width of the keyboard-focus margin around the outline.
+    RING = 3
 
     def __init__(
         self, card: DriveCard, lang: str, texts: dict[str, str], parent: QWidget | None = None
@@ -812,7 +1071,7 @@ class DriveCardWidget(QAbstractButton):
         self.ring = False
         self.setCheckable(card.scannable)
         self.setFixedHeight(self.HEIGHT if card.scannable else self.COMPACT)
-        self.setMinimumWidth(280)
+        self.setMinimumWidth(520)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         if card.scannable:
             self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -857,115 +1116,123 @@ class DriveCardWidget(QAbstractButton):
         self.ring = False
         super().focusOutEvent(event)
 
+    def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802 - Qt override
+        super().enterEvent(event)
+        self.update()
+
+    def _text(
+        self,
+        p: QPainter,
+        rect: QRectF,
+        text: str,
+        f: QFont,
+        color: str,
+        align: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft,
+    ) -> None:
+        p.setFont(f)
+        p.setPen(qcolor(color))
+        fm = QFontMetrics(f)
+        p.drawText(
+            rect,
+            int(align | Qt.AlignmentFlag.AlignVCenter),
+            fm.elidedText(text, Qt.TextElideMode.ElideRight, int(rect.width())),
+        )
+
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
         t = current()
         c = self.card
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         outer = QRectF(self.rect())
-        r = outer.adjusted(3, 3, -3, -3)
+        r = outer.adjusted(self.RING, self.RING, -self.RING, -self.RING)
         on = self.isChecked()
-        if on or (self.ring and self.hasFocus()):
-            _rounded(p, outer, 15, t.accent_soft)
-        border = t.accent if on else (t.box if self.underMouse() and c.scannable else t.line)
-        _rounded(p, r, 12, t.panel if c.scannable else t.panel2, border, 2 if on else 1.5)
-        x0, y = r.left() + 20, r.top() + 20
+        hover = self.underMouse() and c.scannable
+        if self.ring and self.hasFocus():
+            _focus_ring(p, outer)
+        if hover and not on:
+            p.fillRect(r, qcolor(t.panel))
+        border = t.line if not c.scannable else (t.accent if on else t.ink3 if hover else t.rule)
+        _outline(p, r, border, 1.5 if on else 1.0)
+        draw_pin1(p, r, t.accent if on else (t.rule if c.scannable else t.line))
+        muted = not c.scannable
+        cy = r.center().y()
+        x0 = r.left() + 24
         right = r.right() - 20
-        tile = QRectF(x0, y, 40, 40)
-        _rounded(p, tile, 10, t.panel2 if c.scannable else t.bar)
-        draw_icon(p, "drive", tile.adjusted(9, 9, -9, -9), t.ink2)
-        if c.scannable:
-            box = QRectF(right - 22, y + 9, 22, 22)
-            if on:
-                _rounded(p, box, 6, t.accent)
-                draw_icon(p, "tick", box.adjusted(4, 4, -4, -4), t.accent_ink, 3)
-            else:
-                _rounded(p, box, 6, t.panel, t.box, 1.5)
-        text_x = x0 + 52
-        text_w = int(right - 30 - text_x)
-        p.setFont(font(16, 600))
-        p.setPen(qcolor(t.ink if c.scannable else t.ink2))
-        fm = metrics(16, 600)
-        p.drawText(
-            QRectF(text_x, y, text_w, 22),
-            int(Qt.AlignmentFlag.AlignVCenter),
-            fm.elidedText(c.name, Qt.TextElideMode.ElideRight, text_w),
+        # the letter, in figures
+        letter = f"{c.letter}:" if c.letter else ""
+        self._text(
+            p,
+            QRectF(x0, cy - 20, 56, 40),
+            letter,
+            font(30, 600, face="figure"),
+            t.ink3 if muted else t.ink,
         )
-        p.setFont(font(12.5))
-        p.setPen(qcolor(t.ink3))
-        fm = metrics(12.5)
-        p.drawText(
-            QRectF(text_x, y + 22, text_w, 18),
-            int(Qt.AlignmentFlag.AlignVCenter),
-            fm.elidedText(c.meta, Qt.TextElideMode.ElideRight, text_w),
-        )
-        y += 40 + 16
-        width = right - x0
+        # name, type, last scan
+        x1 = x0 + 64
+        name_w = 240.0
+        lines = [(c.name, font(15, 600), t.ink2 if muted else t.ink, 22)]
+        if c.meta:
+            lines.append((c.meta, label_font(11.5, c.meta), t.ink3, 18))
+        if c.scannable and c.last_scan:
+            lines.append((c.last_scan, font(12), t.ink3, 18))
+        total = sum(h for *_, h in lines)
+        y = cy - total / 2
+        for text, f, color, h in lines:
+            self._text(p, QRectF(x1, y, name_w, h), text, f, color)
+            y += h
+        x2 = x1 + name_w + 24
         if not c.scannable:
-            draw_icon(p, "lock", QRectF(x0, y + 2, 16, 16), t.ink3)
+            draw_icon(p, "lock", QRectF(x2, cy - 8, 16, 16), t.ink3, 1.6)
             p.setFont(font(13))
             p.setPen(qcolor(t.ink2))
             p.drawText(
-                QRectF(x0 + 24, y, width - 24, r.bottom() - 16 - y),
+                QRectF(x2 + 26, r.top() + 10, max(10.0, right - x2 - 26), r.height() - 20),
                 int(
                     Qt.AlignmentFlag.AlignLeft
-                    | Qt.AlignmentFlag.AlignTop
+                    | Qt.AlignmentFlag.AlignVCenter
                     | Qt.TextFlag.TextWordWrap
                 ),
                 c.reason,
             )
             p.end()
             return
-        big = font(24, 700, tabular=True)
-        p.setFont(big)
-        p.setPen(qcolor(t.ink))
-        fm = metrics(24, 700, tabular=True)
+        # the check box at the far right, free space in figures before it
+        box = QRectF(right - 16, cy - 8, 16, 16)
+        draw_checkbox(p, box, "all" if on else "none", t)
+        free_right = box.left() - 24
+        free_w = 132.0
         free = c.free or "-"
-        p.drawText(
-            QRectF(x0, y, width, 32),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+        self._text(
+            p,
+            QRectF(free_right - free_w, cy - 22, free_w, 30),
             free,
+            font(24, 600, face="figure"),
+            t.ink,
+            Qt.AlignmentFlag.AlignRight,
         )
-        x = x0 + fm.horizontalAdvance(free) + 8
-        p.setFont(font(14))
-        p.setPen(qcolor(t.ink2))
         label = self.texts["free"]
-        p.drawText(QRectF(x, y + 4, width, 28), int(Qt.AlignmentFlag.AlignVCenter), label)
-        x += metrics(14).horizontalAdvance(label) + 6
+        self._text(
+            p,
+            QRectF(free_right - free_w, cy + 9, free_w, 16),
+            label,
+            label_font(11.5, label),
+            t.ink3,
+            Qt.AlignmentFlag.AlignRight,
+        )
+        # the capacity map between them
+        bar_right = free_right - free_w - 28
+        bar = QRectF(x2, cy - 12, max(40.0, bar_right - x2), 12)
+        draw_usage(p, bar, c.ratio, c.low)
+        info = " · ".join(s for s in (c.usage, c.percent) if s)
+        self._text(p, QRectF(bar.left(), cy + 6, bar.width(), 18), info, font(12), t.ink3)
         if c.low:
-            p.setFont(font(14, 600))
-            p.setPen(qcolor(t.risk))
-            p.drawText(
-                QRectF(x, y + 4, width, 28),
-                int(Qt.AlignmentFlag.AlignVCenter),
-                "· " + self.texts["low"],
-            )
-        y += 32 + 12
-        draw_usage(p, QRectF(x0, y, width, 10), c.ratio, c.low)
-        y += 10 + 10
-        p.setFont(font(12.5, tabular=True))
-        p.setPen(qcolor(t.ink3))
-        p.drawText(
-            QRectF(x0, y, width, 18),
-            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
-            c.usage,
-        )
-        p.drawText(
-            QRectF(x0, y, width, 18),
-            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight),
-            c.percent,
-        )
-        if c.last_scan:
-            y += 22
-            draw_icon(p, "history", QRectF(x0, y + 2, 14, 14), t.ink3)
-            p.drawText(
-                QRectF(x0 + 20, y, width - 20, 18), int(Qt.AlignmentFlag.AlignVCenter), c.last_scan
-            )
+            low = self.texts["low"]
+            w = chip_width(low)
+            draw_status(p, QRectF(bar.right() - w, cy + 6, w, 18), low, t.risk_text, t.usage_low)
         p.end()
 
 
 class SkeletonCard(QWidget):
-    """A placeholder card while the drives are being read."""
+    """A placeholder strip while the drives are being read."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -976,23 +1243,28 @@ class SkeletonCard(QWidget):
         t = current()
         p = QPainter(self)
         r = QRectF(self.rect()).adjusted(3, 3, -3, -3)
-        _rounded(p, r, 12, t.panel, t.line, 1.5)
-        x0, y = r.left() + 20, r.top() + 20
-        _rounded(p, QRectF(x0, y, 40, 40), 10, t.panel2)
-        _rounded(p, QRectF(x0 + 52, y + 4, 140, 14), 3, t.bar)
-        _rounded(p, QRectF(x0 + 52, y + 26, 90, 10), 2, t.panel2)
-        _rounded(p, QRectF(x0, y + 60, 110, 22), 4, t.bar)
-        _rounded(p, QRectF(x0, y + 100, r.width() - 40, 10), BAR_RADIUS, t.bar)
-        _rounded(p, QRectF(x0, y + 122, 160, 10), 2, t.panel2)
+        _outline(p, r, t.line)
+        draw_pin1(p, r, t.line)
+        cy = r.center().y()
+        x0 = r.left() + 24
+        p.fillRect(QRectF(x0, cy - 14, 40, 28), qcolor(t.panel2))
+        p.fillRect(QRectF(x0 + 64, cy - 14, 150, 12), qcolor(t.panel2))
+        p.fillRect(QRectF(x0 + 64, cy + 4, 100, 9), qcolor(t.bar))
+        draw_segments(
+            p,
+            QRectF(x0 + 328, cy - 12, max(40.0, r.right() - 220 - x0 - 328), 12),
+            lambda i, n: None,
+        )
+        p.fillRect(QRectF(r.right() - 160, cy - 14, 100, 22), qcolor(t.panel2))
         p.end()
 
 
-class FlowGrid(QWidget):
-    """Cards in as many columns as fit (CSS ``repeat(auto-fill, minmax(320px, 1fr))``)."""
+class StripStack(QWidget):
+    """Drive strips stacked full width, ``gap`` px apart (each keeps its own height)."""
 
-    def __init__(self, min_width: int = 320, gap: int = 16, parent: QWidget | None = None) -> None:
+    def __init__(self, gap: int = 12, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.min_width, self.gap = min_width, gap
+        self.gap = gap
         self.items: list[QWidget] = []
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
@@ -1007,53 +1279,88 @@ class FlowGrid(QWidget):
         self._relayout()
         self.updateGeometry()
 
-    def _columns(self, width: int) -> int:
-        return max(1, (width + self.gap) // (self.min_width + self.gap))
-
-    def _row_heights(self, cols: int) -> list[int]:
-        """Each row is as tall as its tallest card (cards keep their own height)."""
-        heights: list[int] = []
-        for start in range(0, len(self.items), cols):
-            heights.append(max(w.height() for w in self.items[start : start + cols]))
-        return heights
-
     def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt override
         return True
 
     def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt override
         if not self.items:
             return 0
-        heights = self._row_heights(self._columns(width))
-        return sum(heights) + (len(heights) - 1) * self.gap
+        return sum(w.height() for w in self.items) + (len(self.items) - 1) * self.gap
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
-        return QSize(
-            self.min_width * 2 + self.gap, self.heightForWidth(self.min_width * 2 + self.gap)
-        )
+        return QSize(640, self.heightForWidth(640))
 
     def resizeEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         self._relayout()
 
     def _relayout(self) -> None:
-        width = max(self.width(), self.min_width)
-        cols = self._columns(width)
-        w = (width - (cols - 1) * self.gap) // cols
-        heights = self._row_heights(cols)
-        tops = [sum(heights[:r]) + r * self.gap for r in range(len(heights))]
-        for n, item in enumerate(self.items):
-            row, col = divmod(n, cols)
-            item.setGeometry(col * (w + self.gap), tops[row], w, item.height())
-        self.setMinimumHeight(self.heightForWidth(width))
+        y = 0
+        for item in self.items:
+            item.setGeometry(0, y, self.width(), item.height())
+            y += item.height() + self.gap
+        self.setMinimumHeight(self.heightForWidth(self.width()))
 
 
 # --- results ----------------------------------------------------------------------------------
 
 
-class GradeBin(QAbstractButton):
-    """A grade summary that filters the list: icon and grade name, size, count, meaning."""
+class MemoryMap(QWidget):
+    """One full-width bar split by grade (safe / check / risk) in proportion to their
+    sizes, 2-px board gaps between segments, inside a rule outline, with a scale below.
+    A grade filtered out is drawn as an empty outline. The legend (:class:`GradeBin`)
+    under it carries the words, sizes and counts: the bar never stands alone."""
 
-    HEIGHT = 126
+    BAR = 18
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.parts: list[tuple[str, int, bool]] = []
+        self.setFixedHeight(self.BAR + 6 + 6)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_parts(self, parts: Sequence[tuple[str, int, bool]], accessible: str = "") -> None:
+        """``(grade, bytes, shown)`` per grade, in order."""
+        self.parts = list(parts)
+        self.setAccessibleName(accessible)
+        self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        t = current()
+        p = QPainter(self)
+        frame = QRectF(0, 0, self.width(), self.BAR + 6)
+        _outline(p, frame, t.rule)
+        inner = frame.adjusted(3, 3, -3, -3)
+        total = sum(size for _, size, _ in self.parts)
+        if total > 0:
+            sized = [(g, s, shown) for g, s, shown in self.parts if s > 0]
+            gaps = 2 * (len(sized) - 1)
+            avail = inner.width() - gaps
+            x = inner.left()
+            for n, (grade, size, shown) in enumerate(sized):
+                w = max(2.0, avail * size / total)
+                if n == len(sized) - 1:
+                    w = inner.right() - x
+                seg = QRectF(x, inner.top(), w, inner.height())
+                color = th.led_color(t, grade)
+                if shown:
+                    p.fillRect(seg, qcolor(color))
+                else:
+                    _outline(p, seg, color)
+                x += w + 2
+        # the scale: ticks at 0, 25, 50, 75 and 100 %
+        y = frame.bottom() + 2
+        for k in range(5):
+            tx = min(frame.left() + frame.width() * k / 4, frame.right() - 1)
+            p.fillRect(QRectF(tx, y, 1, 4 if k % 2 == 0 else 3), qcolor(t.rule))
+        p.end()
+
+
+class GradeBin(QAbstractButton):
+    """A legend entry of the memory map that filters the list: LED + grade word, size in
+    figures, count, and the grade's meaning in one short line."""
+
+    HEIGHT = 54
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1066,6 +1373,7 @@ class GradeBin(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
 
     def set_view(self, view: BinView, *, checked: bool, dimmed: bool) -> None:
         self.view = view
@@ -1073,6 +1381,7 @@ class GradeBin(QAbstractButton):
         self.setChecked(checked)
         self.setText(view.label)
         self.setAccessibleName(f"{view.label}: {view.size}, {view.count}. {view.meaning}")
+        self.setToolTip(tip(view.meaning))
         self.update()
 
     def focusInEvent(self, event: QFocusEvent) -> None:  # noqa: N802 - Qt override
@@ -1088,38 +1397,48 @@ class GradeBin(QAbstractButton):
         if v is None:
             return
         t = current()
-        fg, bg = th.grade_colors(t, v.grade.value)
+        grade = v.grade.value
+        fg, tint = th.grade_colors(t, grade)
         p = QPainter(self)
         r = QRectF(self.rect())
+        if self.underMouse():
+            p.fillRect(r, qcolor(tint))
+        if self.isChecked():
+            p.fillRect(QRectF(r.left(), r.bottom() - 2, r.width(), 2), qcolor(t.accent))
         if self.ring and self.hasFocus():
-            _rounded(p, r, 14, t.accent_soft)
-        inner = r.adjusted(2, 2, -2, -2)
-        if self.dimmed:
-            _rounded(p, inner, 12, t.panel, t.line, 1.5)
-        else:
-            _rounded(p, inner, 12, bg, fg, 2.5 if self.isChecked() else 1.5)
-        x, y = inner.left() + 16, inner.top() + 13
-        w = inner.width() - 32
-        draw_icon(p, v.icon, QRectF(x, y + 1, 18, 18), fg, 2.4)
-        p.setFont(font(14, 700))
-        p.setPen(qcolor(fg))
-        p.drawText(QRectF(x + 26, y, w - 26, 20), int(Qt.AlignmentFlag.AlignVCenter), v.label)
-        y += 24
-        big = font(24, 700, tabular=True)
-        p.setFont(big)
-        p.setPen(qcolor(t.ink))
-        p.drawText(QRectF(x, y, w, 32), int(Qt.AlignmentFlag.AlignVCenter), v.size)
-        bx = x + metrics(24, 700, tabular=True).horizontalAdvance(v.size) + 8
-        p.setFont(font(13, 500))
-        p.setPen(qcolor(t.ink3))
-        p.drawText(QRectF(bx, y + 5, w, 28), int(Qt.AlignmentFlag.AlignVCenter), v.count)
-        y += 34
-        p.setFont(font(12.5))
-        p.setPen(qcolor(t.ink2))
+            _focus_ring(p, r)
+        dim = self.dimmed
+        x, w = r.left() + 10, r.width() - 20
+        top = r.top() + 8
+        draw_led(p, QRectF(x, top + 7, 10, 10), th.led_color(t, grade), on=not dim)
+        p.setFont(label_font(13.5, v.label))
+        p.setPen(qcolor(t.ink3 if dim else fg))
+        word_w = label_metrics(13.5, v.label).horizontalAdvance(v.label)
+        p.drawText(QRectF(x + 18, top, word_w + 4, 24), int(Qt.AlignmentFlag.AlignVCenter), v.label)
+        size_f = font(18, 600, face="figure")
+        size_w = QFontMetrics(size_f).horizontalAdvance(v.size)
+        p.setFont(size_f)
+        p.setPen(qcolor(t.ink3 if dim else t.ink))
         p.drawText(
-            QRectF(x, y, w, inner.bottom() - 8 - y),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
-            v.meaning,
+            QRectF(x + w - size_w - 2, top, size_w + 2, 24),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight),
+            v.size,
+        )
+        y2 = top + 24
+        count_w = metrics(12.5, 400, face="figure").horizontalAdvance(v.count) + 2
+        p.setFont(font(12.5, 400, face="figure"))
+        p.setPen(qcolor(t.ink3))
+        p.drawText(
+            QRectF(x + w - count_w, y2, count_w, 18),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight),
+            v.count,
+        )
+        mw = int(w - count_w - 30)
+        p.setFont(font(12))
+        p.drawText(
+            QRectF(x + 18, y2, mw, 18),
+            int(Qt.AlignmentFlag.AlignVCenter),
+            metrics(12).elidedText(v.meaning, Qt.TextElideMode.ElideRight, mw),
         )
         p.end()
 
@@ -1214,11 +1533,73 @@ class RowListModel(QAbstractListModel):
                 self.dataChanged.emit(self.index(n), self.index(n))
 
 
-class RowDelegate(QStyledItemDelegate):
-    """Paints a results row: check box or lock, sub-category icon, title and description,
-    the "grade · sub-category" chip, the size with a proportional bar."""
+class _Columns:
+    """Where the columns of a results row sit for a row ``width`` (shared by the rows and
+    the header, so they line up): check box, grade, name, size bar, size."""
 
-    HEIGHT = 70
+    BOX_X = 16
+    SIZE_W = 84
+    PAD = 16
+
+    def __init__(self, width: float) -> None:
+        self.grade_x = 46.0
+        self.grade_w = 126.0 if width >= 560 else 104.0
+        self.name_x = self.grade_x + self.grade_w + 12
+        self.size_right = width - self.PAD
+        self.bar_w = (72.0 if width >= 720 else 56.0) if width >= 520 else 0.0
+        self.bar_x = self.size_right - self.SIZE_W - 12 - self.bar_w
+        self.name_w = (
+            (self.bar_x if self.bar_w else self.size_right - self.SIZE_W) - 16 - self.name_x
+        )
+
+
+class TableHeader(QWidget):
+    """The column labels over the results rows (silkscreen labels, same columns)."""
+
+    HEIGHT = 30
+
+    def __init__(self, labels: Sequence[str], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.labels = list(labels)  # grade, name, size
+        self.setFixedHeight(self.HEIGHT)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.inset = 0
+        """Width of the list's vertical scroll bar when shown (the size column moves left)."""
+
+    def set_inset(self, inset: int) -> None:
+        if inset != self.inset:
+            self.inset = inset
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override
+        t = current()
+        p = QPainter(self)
+        r = QRectF(self.rect())
+        p.fillRect(QRectF(r.left(), r.bottom() - 1, r.width(), 1), qcolor(t.rule))
+        cols = _Columns(r.width() - self.inset)
+        grade, name, size = (self.labels + ["", "", ""])[:3]
+        for text, x, w, align in (
+            (grade, cols.grade_x, cols.grade_w, Qt.AlignmentFlag.AlignLeft),
+            (name, cols.name_x, cols.name_w, Qt.AlignmentFlag.AlignLeft),
+            (size, cols.size_right - cols.SIZE_W, cols.SIZE_W, Qt.AlignmentFlag.AlignRight),
+        ):
+            p.setFont(label_font(11.5, text))
+            p.setPen(qcolor(t.ink3))
+            p.drawText(
+                QRectF(x, r.top(), w, r.height() - 1),
+                int(align | Qt.AlignmentFlag.AlignVCenter),
+                text,
+            )
+        p.end()
+
+
+class RowDelegate(QStyledItemDelegate):
+    """Paints a results row like a table row: check box (or lock), LED + grade word with
+    the sub-category under it, title with the description (and the AI guess) under it, a
+    thin proportional size bar, and the size in figures. Hover = pad fill, current row =
+    gold-soft fill; a trace line below."""
+
+    HEIGHT = 56
 
     def sizeHint(
         self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
@@ -1227,7 +1608,7 @@ class RowDelegate(QStyledItemDelegate):
 
     @staticmethod
     def box_rect(rect: QRect) -> QRectF:
-        return QRectF(rect.left() + 16, rect.center().y() - 10 + 0.5, 20, 20)
+        return QRectF(rect.left() + _Columns.BOX_X, rect.center().y() - 8 + 0.5, 16, 16)
 
     def paint(
         self, p: QPainter, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
@@ -1243,56 +1624,72 @@ class RowDelegate(QStyledItemDelegate):
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         p.save()
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.fillRect(r, qcolor(t.accent_soft if selected else (t.panel2 if hover else t.panel)))
-        p.fillRect(QRectF(r.left(), r.bottom() - 0.5, r.width(), 1), qcolor(t.line))
-        ratio = row.size / max_size
-        p.fillRect(
-            QRectF(r.left(), r.bottom() - 3, max(2.0, r.width() * ratio), 3), qcolor(t.barfill)
-        )
+        p.fillRect(QRectF(r.left(), r.bottom(), r.width(), 1), qcolor(t.line))
         draw_checkbox(p, self.box_rect(option.rect), state, t)
-        tile = QRectF(r.left() + 56, r.center().y() - 18, 36, 36)
-        _rounded(p, tile, 9, t.panel2)
-        draw_icon(p, row.icon, tile.adjusted(9, 9, -9, -9), t.ink2)
-        size_w = 96
-        size_rect = QRectF(r.right() - 16 - size_w, r.top(), size_w, r.height())
-        p.setFont(font(15, 700, tabular=True))
+        cols = _Columns(r.width())
+        x0 = r.left()
+        top, mid = r.top() + 9, r.top() + r.height() / 2
+        grade = row.grade.value
+        # grade: LED + word, the sub-category under it
+        gx = x0 + cols.grade_x
+        draw_status(
+            p,
+            QRectF(gx, top, cols.grade_w, 20),
+            row.grade_label,
+            th.grade_colors(t, grade)[0],
+            th.led_color(t, grade),
+        )
+        prefix = f"{row.grade_label} · "
+        sub = row.chip[len(prefix) :] if row.chip.startswith(prefix) else ""
+        if sub:
+            w = int(cols.grade_w - 15)
+            p.setFont(font(12))
+            p.setPen(qcolor(t.ink3))
+            p.drawText(
+                QRectF(gx + 15, mid + 1, w, 18),
+                int(Qt.AlignmentFlag.AlignVCenter),
+                metrics(12).elidedText(sub, Qt.TextElideMode.ElideRight, w),
+            )
+        # name: title, the AI guess and the description under it
+        nx, nw = x0 + cols.name_x, int(cols.name_w)
+        p.setFont(font(14, 600))
         p.setPen(qcolor(t.ink))
         p.drawText(
-            size_rect,
+            QRectF(nx, top, nw, 20),
+            int(Qt.AlignmentFlag.AlignVCenter),
+            metrics(14, 600).elidedText(row.title, Qt.TextElideMode.ElideRight, nw),
+        )
+        dx = nx
+        if row.advisory:
+            aw = min(float(advisory_width(row.advisory)), float(nw))
+            if aw > 48:
+                draw_advisory(p, QRectF(dx, mid + 1, aw, 18), row.advisory)
+                dx += aw + 10
+        dw = int(nx + nw - dx)
+        if dw > 40:
+            p.setFont(font(12.5))
+            p.setPen(qcolor(t.ink3))
+            p.drawText(
+                QRectF(dx, mid + 1, dw, 18),
+                int(Qt.AlignmentFlag.AlignVCenter),
+                metrics(12.5).elidedText(row.description, Qt.TextElideMode.ElideRight, dw),
+            )
+        # size: a thin bar, then the figure
+        if cols.bar_w:
+            bar = QRectF(x0 + cols.bar_x, mid - 2, cols.bar_w, 4)
+            p.fillRect(bar, qcolor(t.bar))
+            p.fillRect(
+                QRectF(bar.left(), bar.top(), max(2.0, bar.width() * row.size / max_size), 4),
+                qcolor(t.barfill),
+            )
+        p.setFont(font(15, 600, face="figure"))
+        p.setPen(qcolor(t.ink))
+        p.drawText(
+            QRectF(x0 + cols.size_right - cols.SIZE_W, r.top(), cols.SIZE_W, r.height()),
             int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
             row.size_text,
         )
-        text_x = tile.right() + 14
-        tw = int(size_rect.left() - 12 - text_x)
-        p.setFont(font(14.5, 600))
-        p.setPen(qcolor(t.ink))
-        fm = metrics(14.5, 600)
-        p.drawText(
-            QRectF(text_x, r.center().y() - 25, tw, 24),
-            int(Qt.AlignmentFlag.AlignVCenter),
-            fm.elidedText(row.title, Qt.TextElideMode.ElideRight, tw),
-        )
-        cw = min(float(chip_width(row.chip)), tw * 0.72)
-        chip = QRectF(text_x, r.center().y() + 2, cw, 22)
-        draw_chip(p, chip, row.chip, row.grade.value, icon=grade_icon_name(row.grade.value))
-        dx = chip.right() + 10
-        if row.advisory:
-            room = size_rect.left() - 12 - dx
-            aw = min(float(chip_width(row.advisory, weight=AI_WEIGHT)), room)
-            if aw > 48:
-                draw_advisory(p, QRectF(dx, chip.top(), aw, chip.height()), row.advisory)
-                dx += aw + 10
-        dw = int(size_rect.left() - 12 - dx)
-        if dw > 40:
-            p.setFont(font(12.5))
-            p.setPen(qcolor(t.ink2))
-            fm = metrics(12.5)
-            p.drawText(
-                QRectF(dx, chip.top(), dw, chip.height()),
-                int(Qt.AlignmentFlag.AlignVCenter),
-                fm.elidedText(row.description, Qt.TextElideMode.ElideRight, dw),
-            )
         p.restore()
 
 
@@ -1559,7 +1956,8 @@ class ConfirmRowModel(QAbstractListModel):
 
 
 class ConfirmRowDelegate(QStyledItemDelegate):
-    """A confirmation row: grade chip, title (elided), size; a divider below."""
+    """A confirmation row: LED + grade word, title (elided), size in figures; a trace
+    line below."""
 
     def __init__(self, height: int, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -1586,16 +1984,10 @@ class ConfirmRowDelegate(QStyledItemDelegate):
             p.fillRect(QRectF(r.left(), r.bottom() - 0.5, r.width(), 1), qcolor(t.line))
         cw = float(chip_width(row.grade_label))
         x = r.left() + 14
-        draw_chip(
-            p,
-            QRectF(x, r.center().y() - 11, cw, 22),
-            row.grade_label,
-            row.grade.value,
-            icon=grade_icon_name(row.grade.value),
-        )
-        size_w = metrics(14, 600).horizontalAdvance(row.size) + 2
+        draw_chip(p, QRectF(x, r.center().y() - 11, cw, 22), row.grade_label, row.grade.value)
+        size_w = metrics(14.5, 600, face="figure").horizontalAdvance(row.size) + 2
         size_rect = QRectF(r.right() - 14 - size_w, r.top(), size_w, r.height())
-        p.setFont(font(14, 600))
+        p.setFont(font(14.5, 600, face="figure"))
         p.setPen(qcolor(t.ink))
         p.drawText(
             size_rect, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), row.size
@@ -1611,12 +2003,15 @@ class ConfirmRowDelegate(QStyledItemDelegate):
         p.restore()
 
 
-_TONE_ICONS = {"ok": "safe", "warn": "check", "bad": "danger"}
+_TONE_LEDS = {"ok": "safe", "warn": "check", "bad": "risk"}
 
 
 def draw_tone_chip(p: QPainter, rect: QRectF, text: str, tone: str) -> None:
-    """A status (moved, not moved, OK, warning...) as icon + coloured text."""
-    draw_status(p, rect, text, th.tone_color(current(), tone), _TONE_ICONS.get(tone, "info"))
+    """A status (moved, not moved, OK, warning...) as LED + word in the tone's colour
+    (info: a neutral LED)."""
+    t = current()
+    led = getattr(t, _TONE_LEDS.get(tone, "ink3"))
+    draw_status(p, rect, text, th.tone_color(t, tone), led)
 
 
 def tone_chip_width(text: str) -> int:
@@ -1627,7 +2022,7 @@ OUTCOME_ROLE = Qt.ItemDataRole.UserRole + 2
 
 
 class OutcomeDelegate(QStyledItemDelegate):
-    """A move result row: outcome chip, item name, reason, path."""
+    """A move result row: LED + outcome word, item name, reason or path."""
 
     HEIGHT = 58
 
@@ -1667,7 +2062,7 @@ class OutcomeDelegate(QStyledItemDelegate):
             fm.elidedText(row.title, Qt.TextElideMode.ElideRight, w),
         )
         p.setFont(font(12.5))
-        p.setPen(qcolor(t.risk if row.tone == "bad" else t.ink2))
+        p.setPen(qcolor(t.risk_text if row.tone == "bad" else t.ink3))
         sub = row.reason or row.path
         fm = metrics(12.5)
         p.drawText(
@@ -1716,12 +2111,15 @@ class OutcomeListModel(QAbstractListModel):
 
 
 class ToneChip(QWidget):
-    """A status chip (``ok`` / ``warn`` / ``bad`` / ``info``) with an icon and text."""
+    """A status (``ok`` / ``warn`` / ``bad`` / ``info``): LED and word, in a column at
+    least :attr:`MIN_WIDTH` wide so the names after it line up."""
+
+    MIN_WIDTH = 64
 
     def __init__(self, text: str, tone: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.text, self.tone = text, tone
-        self.setFixedSize(tone_chip_width(text), 24)
+        self.setFixedSize(max(tone_chip_width(text), self.MIN_WIDTH), 24)
         self.setAccessibleName(text)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override

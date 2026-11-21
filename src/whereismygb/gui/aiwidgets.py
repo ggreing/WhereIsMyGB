@@ -6,9 +6,10 @@
 * :class:`ModelConsentDialog` / :class:`CloudConsentDialog`: the consent before the model
   download and before the first request to a non-bundled endpoint. Cancel is the default
   button of both.
-* :class:`AIStrip`: the one-line AI notice / progress / error above the results list.
-* :class:`ChoiceButton`: a painted radio button (a round indicator with a dot, so it never
-  reads as a check box; capsule / pill shapes stay out).
+* :class:`AIStrip`: the one-line AI notice / progress / error above the results list,
+  between two trace lines, with a ruled "AI" tag (no sparkle).
+* :class:`ChoiceButton`: a painted radio button (a round via with a gold dot, so it never
+  reads as the square check box; capsule / pill shapes stay out).
 
 All text is plain text (``PlainText`` labels, ``setPlainText``). A stored API key is
 never read back: the page shows only whether one is saved. Model downloads and removals
@@ -26,7 +27,6 @@ from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QFocusEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QCheckBox,
     QComboBox,
     QDialog,
     QDoubleSpinBox,
@@ -117,10 +117,10 @@ def _frame(name: str) -> QFrame:
 
 
 class ChoiceButton(QRadioButton):
-    """One choice of an exclusive list: a round indicator (a ring, filled with a dot when
-    chosen) and its label. Keyboard focus draws a ring around the row; the mouse does not."""
+    """One choice of an exclusive list: a round via (a ring, with a gold dot when chosen)
+    and its label. Keyboard focus outlines the row; the mouse does not."""
 
-    BOX = 18
+    BOX = 16
 
     def __init__(self, label: str, parent: QWidget | None = None) -> None:
         super().__init__(wd.amp(label), parent)
@@ -157,16 +157,16 @@ class ChoiceButton(QRadioButton):
         on = self.isChecked()
         enabled = self.isEnabled()
         if self.ring and self.hasFocus():
-            wd._rounded(p, r.adjusted(0.5, 0.5, -0.5, -0.5), 6, "rgba(0, 0, 0, 0)", t.accent, 2)
+            wd._outline(p, r, t.link, 2)
         half = self.BOX / 2
         if on:
-            color = t.accent if enabled else t.box
-            wd._rounded(p, box, half, t.panel, color, 2)
-            dot = box.adjusted(5, 5, -5, -5)
-            wd._rounded(p, dot, dot.width() / 2, color)
+            ring = t.link if enabled else t.box
+            wd._rounded(p, box, half, "rgba(0, 0, 0, 0)", ring, 1.5)
+            dot = box.adjusted(4, 4, -4, -4)
+            wd._rounded(p, dot, dot.width() / 2, t.accent if enabled else t.box)
         else:
             hover = self.underMouse() and enabled
-            wd._rounded(p, box, half, t.panel, t.accent if hover else t.box, 1.5)
+            wd._rounded(p, box, half, "rgba(0, 0, 0, 0)", t.ink2 if hover else t.box, 1.2)
         p.setFont(wd.font(14, 600 if on else 400))
         p.setPen(wd.qcolor(t.ink if enabled else t.ink3))
         p.drawText(
@@ -196,9 +196,9 @@ class AIStrip(QFrame):
         super().__init__(parent)
         self.setObjectName("aistrip")
         self.lang = lang
-        col = _vbox(self, (14, 8, 8, 8), 4)
-        row = _hbox(spacing=10)
-        self.icon = wd.IconLabel("ai", 16, "info_text")
+        col = _vbox(self, (0, 6, 0, 6), 4)
+        row = _hbox(spacing=12)
+        self.icon = wd.RuledTag("AI")
         row.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
         self.label = plain("", "small")
         self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -215,7 +215,7 @@ class AIStrip(QFrame):
             row.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
         col.addLayout(row)
         self.detail = plain("", "meta")
-        self.detail.setContentsMargins(26, 0, 0, 2)
+        self.detail.setContentsMargins(self.icon.width() + 12, 0, 0, 2)
         self.detail.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         col.addWidget(self.detail)
         self.details_button.toggled.connect(self.detail.setVisible)
@@ -230,7 +230,7 @@ class AIStrip(QFrame):
         self.label.setText(view.text)
         self.label.setProperty("role", "small")
         error = view.kind == "error"
-        self.icon.set_icon("alert" if error else "ai", "check_text" if error else "info_text")
+        self.icon.set_tone("check_text" if error else "ink2")
         self.details_button.setVisible(bool(view.detail))
         self.details_button.setChecked(False)
         self.detail.setText(view.detail)
@@ -250,14 +250,14 @@ class AIStrip(QFrame):
 
 
 def _rows_grid(rows: tuple[tuple[str, str], ...]) -> tuple[QFrame, list[QLabel]]:
-    box = _frame("note")
+    box = _frame("spec")
     grid = QGridLayout(box)
-    grid.setContentsMargins(16, 12, 16, 12)
+    grid.setContentsMargins(0, 10, 0, 10)
     grid.setHorizontalSpacing(16)
     grid.setVerticalSpacing(6)
     values: list[QLabel] = []
     for n, (label, value) in enumerate(rows):
-        grid.addWidget(plain(label, "meta", wrap=False), n, 0, Qt.AlignmentFlag.AlignTop)
+        grid.addWidget(wd.section(label), n, 0, Qt.AlignmentFlag.AlignTop)
         long = len(value) > 40
         # a long value (a folder path) may wrap after each backslash (display only)
         v = plain(value.replace("\\", "\\​") if long else value, "strong", wrap=long)
@@ -421,7 +421,7 @@ class SettingsPage(QWidget):
         self._download_gen = 0
         outer = _vbox(self)
         content = QWidget()
-        col = _vbox(content, (48, 40, 48, 32), 20)
+        col = _vbox(content, (32, 32, 32, 24), 20)
         head = _vbox(spacing=6)
         self.title = plain(tr(lang, "gui.settings.title"), "display")
         self.sub = plain(tr(lang, "gui.settings.subtitle"), "lead")
@@ -429,12 +429,11 @@ class SettingsPage(QWidget):
         head.addWidget(self.sub)
         col.addLayout(head)
 
-        card = _frame("card")
+        card = _frame("section")  # an open section under a trace line, not a card
         card.setMaximumWidth(860)
-        cc = _vbox(card, (24, 20, 24, 24), 12)
+        cc = _vbox(card, (0, 16, 0, 8), 12)
         cc.addWidget(plain(tr(lang, "gui.ai.section"), "name", wrap=False))
-        self.enable = QCheckBox(wd.amp(tr(lang, "gui.ai.enable")))
-        self.enable.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.enable = wd.CheckBox(wd.amp(tr(lang, "gui.ai.enable")))
         self.enable.toggled.connect(self._enable_toggled)
         cc.addWidget(self.enable)
         self.enable_hint = plain(tr(lang, "gui.ai.enable_hint"), "secondary")
@@ -445,7 +444,7 @@ class SettingsPage(QWidget):
         cc.addWidget(self.off_note)
         cc.addWidget(_frame("divider"))
 
-        cc.addWidget(plain(tr(lang, "gui.ai.provider"), "section"))
+        cc.addWidget(wd.section(tr(lang, "gui.ai.provider")))
         self.provider_group = QButtonGroup(self)
         self.provider_group.setExclusive(True)
         self.choices: dict[str, ChoiceButton] = {}
@@ -457,7 +456,7 @@ class SettingsPage(QWidget):
             choice = _vbox(spacing=0)
             choice.addWidget(b)
             hint = plain(tr(lang, f"gui.ai.provider_hint.{provider}"), "meta")
-            hint.setContentsMargins(30, 0, 0, 2)
+            hint.setContentsMargins(28, 0, 0, 2)
             self.provider_hints[provider] = hint
             choice.addWidget(hint)
             cc.addLayout(choice)
@@ -491,7 +490,7 @@ class SettingsPage(QWidget):
         lang = self.lang
         w = QWidget()
         box = _vbox(w, spacing=6)
-        box.addWidget(plain(tr(lang, "gui.ai.model.title"), "section"))
+        box.addWidget(wd.section(tr(lang, "gui.ai.model.title")))
         self.model_name = plain("", "strong")
         self.model_state = plain("", "secondary")
         self.model_where = plain("", "mono")

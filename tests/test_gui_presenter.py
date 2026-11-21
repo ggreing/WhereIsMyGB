@@ -19,6 +19,7 @@ from fixtures.gui import GB, UID_C, UID_D, FakeBackend, drive_choices, space_dat
 from fixtures.trash import NOW_S, item
 from whereismygb.core.errors import WhereIsMyGBError
 from whereismygb.core.models import DriveType, ScanProgress
+from whereismygb.core.sizes import format_size
 from whereismygb.doctor.checks import Check, DoctorReport, Status
 from whereismygb.gui import backend as gui_backend
 from whereismygb.gui import icons, theme
@@ -222,13 +223,15 @@ def test_rows_show_grade_and_subcategory_text() -> None:
 
 def test_titles_and_selection_text() -> None:
     m = model()
-    assert m.title() == "Found 10 items that use a lot of space"
+    # dry facts, not narration: "items · total size", then "where · pre-checked · when"
+    assert m.title() == "10 items · 129.8 GB"
+    assert m.title() == f"10 items · {format_size(sum(m.grade_bytes()))}"
     sub = m.subtitle()
-    assert sub.startswith("Drives C:, D:, largest first. 3 safe items are already checked for you.")
+    assert sub.startswith("C:, D: · 3 safe pre-checked · scanned ")
     assert m.selection_text() == ("3 selected", "about 1.6 GB to free")
     ko = model("ko")
-    assert ko.title() == "공간을 많이 쓰는 항목 10개를 찾았어요"
-    assert ko.subtitle().startswith("C:, D: 드라이브를 크기순으로 정리했어요. 안전한 항목 3개를")
+    assert ko.title() == "10개 · 129.8 GB"
+    assert ko.subtitle().startswith("C:, D: · 안전 3개 미리 선택 · ")
     assert ko.selection_text() == ("3개 선택", "확보 예상 1.6 GB")
     single = model(single=True)
     assert single.chips() == [] and len(model().chips()) == 3
@@ -324,7 +327,7 @@ def test_moved_items_stay_moved_when_the_results_are_opened_again() -> None:
     assert m.initial == frozenset(ids(8)) and m.selected == frozenset(ids(8))
     assert m.row_state(row_key(m, "Chrome cache")) == "locked"
     assert m.set_item(f"{UID_C}:9", True) is False
-    assert m.subtitle().startswith("Drives C:, D:, largest first. 1 safe item is already")
+    assert m.subtitle().startswith("C:, D: · 1 safe pre-checked")
 
 
 def test_stale_results_are_recomputed() -> None:
@@ -435,15 +438,15 @@ def test_drive_cards() -> None:
     ko = drive_cards(drive_choices(), "ko")[0]
     assert ko.usage == "476.0 GB 중 461.4 GB 사용" and ko.meta == "SSD · Windows 설치 드라이브"
     assert start_label(0, "ko") == "검사할 드라이브를 골라 주세요"
-    assert start_label(1, "ko") == "드라이브 1개 검사 시작"
-    assert start_label(2, "ko") == "드라이브 2개 검사 시작"
+    assert start_label(1, "ko") == "드라이브 1개 검사"
+    assert start_label(2, "ko") == "드라이브 2개 검사"
     assert start_label(2, "en") == "Scan 2 drives" and start_label(1, "en") == "Scan 1 drive"
 
 
 def test_scan_run_view() -> None:
     targets = scan_targets(drive_cards(drive_choices(), "ko")[:2])
     v = ScanRunView("ko", targets)
-    assert v.title() == "드라이브를 검사하고 있어요"
+    assert v.title() == "검사 중"
     assert v.state(0) == ("대기 중", "wait") and v.state(1) == ("C: 다음에 검사", "wait")
     v.begin(0)
     v.update(0, ScanProgress(218_904, 1_042_317, 0, 312 * GB, 0, 1.0, current="C:\\Users\\x"))
@@ -459,12 +462,12 @@ def test_scan_run_view() -> None:
     v.begin(1)
     v.fail(1, "잠겨 있어요")
     v.finished = True
-    assert v.title() == "검사하지 못한 곳이 있어요" and v.failures == [1]
-    assert v.subtitle().startswith("1곳은 검사하지 못했고 1곳은 마쳤어요")
+    assert v.title() == "일부 검사 실패" and v.failures == [1]
+    assert v.subtitle().startswith("실패 1곳 · 완료 1곳")
     assert v.state(1) == ("검사하지 못했어요", "failed") and v.scanned == [UID_C]
     assert v.steps(1) == ("todo", "todo")
     w = ScanRunView("en", [folder_target("C:\\dev\\proj\\")])
-    assert w.title() == "Scanning the folder" and w.targets[0].short == "proj"
+    assert w.title() == "Scanning folder" and w.targets[0].short == "proj"
     assert w.stats(0)[2] == ("0 B", "size checked")
     w.cancel_from(0)
     assert w.state(0) == ("Cancelled", "wait")
@@ -491,17 +494,17 @@ def test_execution_view_rows_and_finish() -> None:
     assert v.progress_text() == "3 of 3 done"
     run = ScanRun(UID_C, CleanSummary(tuple(v.results)), tuple(v.excluded))
     done = v.finish(MoveReport(MultiSummary((run,))))
-    assert done.title == "Some items were not moved"
+    assert done.title == "Some not moved"
     assert done.tiles == (("Moved", "1 item · about 4.0 KB to free"), ("Not moved", "2 items"))
     assert "To undo, restore them from the Recycle Bin." in done.lines
     assert v.finish(None).title == "Not finished"
     assert v.finish(MoveReport(MultiSummary(()), RuntimeError("x"))).title == "Not finished"
     all_ok = ExecutionView("ko", total=1)
     all_ok.add(ItemResult(a, Outcome.RECYCLED))
-    assert all_ok.finish(MoveReport(MultiSummary(()))).title == "휴지통으로 모두 옮겼어요"
+    assert all_ok.finish(MoveReport(MultiSummary(()))).title == "모두 휴지통으로 옮김"
     none = ExecutionView("en", total=1)
     none.add_excluded(Excluded("h:1", None, Reason.SCAN_TOO_OLD))
-    assert none.finish(MoveReport(MultiSummary(()))).title == "Nothing was moved"
+    assert none.finish(MoveReport(MultiSummary(()))).title == "Nothing moved"
     assert none.rows[0].title == "h:1"
 
 
@@ -645,11 +648,12 @@ def test_theme_tokens_and_stylesheet() -> None:
                 assert value.startswith(("#", "rgba(")), name
         css = theme.stylesheet(t)
         assert t.accent in css and t.bg in css and "Malgun Gothic" in css
-    assert theme.LIGHT.bg == "#F2F4F7" and theme.DARK.bg == "#14171C"
+    assert theme.LIGHT.bg == "#F3F4F2" and theme.DARK.bg == "#111312"  # DESIGN.md board
+    assert theme.LIGHT.accent == "#C9962F" and theme.DARK.accent == "#D4A84B"  # gold
     assert theme.scheme_name(True) == "dark" and theme.scheme_name(None) == "light"
     assert theme.scheme_name(False, "DARK ") == "dark" and theme.scheme_name(True, "x") == "dark"
-    assert theme.grade_colors(theme.LIGHT, "danger") == ("#B3261E", "#FBE6E3")
-    assert theme.grade_colors(theme.DARK, "safe")[0] == "#62D394"
+    assert theme.grade_colors(theme.LIGHT, "danger") == ("#B42318", "#F7E4E1")
+    assert theme.grade_colors(theme.DARK, "safe")[0] == "#4CC985"
     assert theme.points(14) == 10.5
 
 
@@ -680,7 +684,19 @@ def test_no_capsule_shapes_in_the_style_sheet() -> None:
         css = theme.stylesheet(t)
         assert 'kind="chip"' not in css and 'kind="tab"' in css
         radii = [int(r) for r in re.findall(r"border-radius: (\d+)px", css)]
-        assert max(radii) <= 12  # cards; buttons 8, bars 2, focus 4
+        assert max(radii) <= 2  # silkscreen: square footprints, 2-px solder pads only
+
+
+def test_the_board_is_flat_and_the_sparkle_is_gone() -> None:
+    """ADR-0015: no drop shadows, no sparkle icon; gold only marks pressable things."""
+    gui = Path(theme.__file__).parent
+    for source in gui.glob("*.py"):
+        text = source.read_text(encoding="utf-8")
+        assert "QGraphicsDropShadowEffect" not in text and "IconTile" not in text, source.name
+    assert "ai" not in icons.ICONS
+    for t in (theme.LIGHT, theme.DARK):
+        assert theme.contrast(t.accent, t.accent_ink) >= 4.5  # text on the gold button
+        assert theme.contrast(t.link, t.bg) >= 4.5 and theme.contrast(t.link, t.panel) >= 4.5
 
 
 def test_icon_paths_parse() -> None:

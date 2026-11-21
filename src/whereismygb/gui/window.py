@@ -330,20 +330,20 @@ def _banners(layout: QVBoxLayout, banners: Sequence[Banner]) -> None:
 def _section(title: str, body: str) -> QWidget:
     w = QWidget()
     box = _vbox(w, spacing=4)
-    box.addWidget(plain(title, "section"))
+    box.addWidget(wd.section(title))
     box.addWidget(plain(body))
     return w
 
 
 def _ai_section(view: DetailView) -> QFrame:
-    """The "AI guess (for reference)" box: the advisory label and description and the
-    fixed note that the rules decide (DESIGN §10.5 〔AI GUI 결정〕). Secondary: a quiet
-    note box, never a grade."""
+    """The "AI guess (for reference)" block: the advisory label and description and the
+    fixed note that the rules decide (DESIGN §10.5 〔AI GUI 결정〕). Secondary: a trace
+    outline and a ruled "AI" tag, never a grade."""
     frame = _frame("note")
-    box = _vbox(frame, (14, 12, 14, 12), 6)
+    box = _vbox(frame, (12, 10, 12, 12), 6)
     head = _hbox(spacing=8)
-    head.addWidget(wd.IconLabel("ai", 16, "info_text"), 0, Qt.AlignmentFlag.AlignVCenter)
-    head.addWidget(plain(view.ai_title, "section"), 1)
+    head.addWidget(wd.RuledTag("AI"), 0, Qt.AlignmentFlag.AlignVCenter)
+    head.addWidget(wd.section(view.ai_title), 1)
     box.addLayout(head)
     if view.ai_label:
         box.addWidget(plain(view.ai_label, "ai"))
@@ -369,12 +369,12 @@ class ConfirmDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(540)
         self.setMaximumWidth(680)
-        layout = _vbox(self, (28, 28, 28, 22), 16)
+        layout = _vbox(self, (28, 26, 28, 22), 16)
         self.title = plain(content.title, "dialog")
         layout.addWidget(self.title)
         self.lead = plain(content.lead, "secondary")
         layout.addWidget(self.lead)
-        items = _frame("panel")
+        items = _frame("note")
         # One item view, not a row of widgets per item: thousands can be selected.
         self.rows_model = wd.ConfirmRowModel(content.rows, self)
         self.rows_view = QListViewNoFocus()
@@ -388,18 +388,18 @@ class ConfirmDialog(QDialog):
         ib = _vbox(items, (1, 1, 1, 1))
         ib.addWidget(self.rows_view)
         layout.addWidget(items)
-        sums = _hbox(spacing=12)
+        spec = _frame("spec")  # two measurements between trace lines
+        sums = _hbox(spec, (0, 10, 0, 10), 24)
         self.size_values: list[QLabel] = []
         for label, value in (content.freed, content.bin_size):
-            tile = _frame("note")
-            tb = _vbox(tile, (14, 10, 14, 10), 2)
-            tb.addWidget(plain(label, "meta"))
-            v = plain(value, "heading", wrap=False)
+            cell = _vbox(spacing=2)
+            cell.addWidget(wd.section(label))
+            v = plain(value, "number", wrap=False)
             self.size_values.append(v)
-            tb.addWidget(v)
-            sums.addWidget(tile, 1)
-        layout.addLayout(sums)
-        self.fact_labels = [plain(f"•  {f}", "small") for f in content.facts]
+            cell.addWidget(v)
+            sums.addLayout(cell, 1)
+        layout.addWidget(spec)
+        self.fact_labels = [plain(f"–  {f}", "small") for f in content.facts]
         facts = _vbox(spacing=3)
         for fact in self.fact_labels:
             facts.addWidget(fact)
@@ -413,7 +413,7 @@ class ConfirmDialog(QDialog):
             layout.addWidget(self.review_label)
         self.acknowledge: QCheckBox | None = None
         if content.big_batch:
-            self.acknowledge = QCheckBox(content.acknowledge)
+            self.acknowledge = wd.CheckBox(wd.amp(content.acknowledge))
             layout.addWidget(self.acknowledge)
         buttons = _hbox(spacing=10)
         buttons.addStretch(1)
@@ -445,7 +445,7 @@ class DrivesPage(QWidget):
         lang = win.lang
         outer = _vbox(self)
         content = QWidget()
-        col = _vbox(content, (48, 40, 48, 8), 24)
+        col = _vbox(content, (32, 32, 32, 16), 24)
         head, self.title, self.sub = _header()
         self.title.setText(tr(lang, "gui.drives.title"))
         self.sub.setText(tr(lang, "gui.drives.subtitle"))
@@ -455,18 +455,19 @@ class DrivesPage(QWidget):
         col.addLayout(self.banners)
         self.status = plain("", "secondary")
         col.addWidget(self.status)
-        self.grid = wd.FlowGrid()
+        self.grid = wd.StripStack()
         col.addWidget(self.grid)
-        hint = _frame("hint")  # as wide as the card grid above it
-        hb = _hbox(hint, (14, 12, 14, 12), 10)
-        hb.addWidget(wd.IconLabel("info", 18), 0, Qt.AlignmentFlag.AlignTop)
-        self.hint = plain(tr(lang, "gui.drives.hint"), "small")
+        hint = QWidget()  # plain small text under the strips, as wide as they are
+        hint.setObjectName("transparent")
+        hb = _hbox(hint, (3, 0, 3, 0))
+        self.hint = plain(tr(lang, "gui.drives.hint"), "meta")
         hb.addWidget(self.hint, 1)
         col.addWidget(hint)
         col.addStretch(1)
         outer.addWidget(_scroll(content), 1)
-        actions = _hbox(margins=(48, 12, 48, 32), spacing=12)
-        self.folder_button = _button(tr(lang, "gui.drives.folder"))
+        bar = _frame("bottombar")
+        actions = _hbox(bar, (32, 14, 32, 14), 12)
+        self.folder_button = _button(tr(lang, "gui.drives.folder"), "menu")
         self.folder_menu = QMenu(self.folder_button)
         self.folder_menu.aboutToShow.connect(self._fill_menu)
         self.folder_button.setMenu(self.folder_menu)
@@ -476,7 +477,7 @@ class DrivesPage(QWidget):
         actions.addStretch(1)
         self.start_button = _button(start_label(0, lang), "primary", win.start_drive_scan)
         actions.addWidget(self.start_button)
-        outer.addLayout(actions)
+        outer.addWidget(bar)
         self.cards: dict[str, wd.DriveCardWidget] = {}
         self.models: list[DriveCard] = []
         self.menu_actions: list[tuple[str, str]] = []
@@ -553,17 +554,23 @@ class DrivesPage(QWidget):
 # --- scanning page -----------------------------------------------------------------------------
 
 
-class ScanCard(QFrame):
+class ScanCard(wd.Footprint):
+    """One scan target: a footprint with its name, an LED + state word, the segmented
+    track, three counters in figures, the folder being read and the two steps."""
+
+    LEDS = {"run": ("check", True), "done": ("safe", True), "failed": ("risk", True)}
+
     def __init__(self, target: ScanTarget, lang: str) -> None:
         super().__init__()
-        self.setObjectName("card")
-        self.setMaximumWidth(820)
-        col = _vbox(self, (24, 22, 24, 22), 14)
-        head = _hbox(spacing=12)
+        col = _vbox(self, (24, 20, 24, 20), 14)
+        head = _hbox(spacing=8)
         self.name = plain(target.name, "name", wrap=False)
         self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.led = wd.Led("rule")
+        self.led.set_led("rule", False)
         self.state = plain("", "state", wrap=False)
         head.addWidget(self.name, 1)
+        head.addWidget(self.led, 0, Qt.AlignmentFlag.AlignVCenter)
         head.addWidget(self.state)
         col.addLayout(head)
         self.bar = wd.RunBar()
@@ -599,6 +606,8 @@ class ScanCard(QFrame):
             self.state.setProperty("tone", tone)
             self.state.style().unpolish(self.state)
             self.state.style().polish(self.state)
+            token, on = self.LEDS.get(tone, ("rule", False))
+            self.led.set_led(token, on)
         s = view.states[i].value
         bar = {"running": "running", "done": "done", "failed": "failed"}.get(s, "waiting")
         if bar != self.bar.state:
@@ -627,17 +636,16 @@ class ScanPage(QWidget):
         lang = win.lang
         outer = _vbox(self)
         content = QWidget()
-        col = _vbox(content, (48, 40, 48, 8), 24)
+        col = _vbox(content, (32, 32, 32, 16), 24)
         head, self.title, self.sub = _header()
         col.addLayout(head)
         self.cards_box = _vbox(spacing=16)
         col.addLayout(self.cards_box)
         col.addStretch(1)
         outer.addWidget(_scroll(content), 1)
-        foot_w = QWidget()
-        foot_w.setMaximumWidth(820 + 96)
-        foot = _hbox(foot_w, (48, 12, 48, 32), 12)
-        self.note = plain(tr(lang, "gui.scan.cancel_note"), "small")
+        foot_w = _frame("bottombar")
+        foot = _hbox(foot_w, (32, 14, 32, 14), 12)
+        self.note = plain(tr(lang, "gui.scan.cancel_note"), "meta")
         foot.addWidget(self.note, 1)
         self.back_button = _button(tr(lang, "gui.scan.back"), "", win.show_drives)
         self.results_button = _button(
@@ -685,7 +693,7 @@ class DetailPane(QWidget):
         super().__init__()
         self.page = page
         self.setObjectName("transparent")
-        self.box = _vbox(self, (20, 20, 20, 20), 14)
+        self.box = _vbox(self, (24, 4, 16, 20), 14)
         self.view: DetailView | None = None
         self.inside_box = _vbox(spacing=6)
         self.copied: QLabel | None = None
@@ -727,11 +735,7 @@ class DetailPane(QWidget):
             self.box.addWidget(plain(tr(lang, "gui.detail.pick"), "secondary"))
             self.box.addStretch(1)
             return
-        head = _hbox(spacing=10)
-        head.addWidget(wd.IconTile(view.icon, 36))
-        head.addWidget(wd.GradeChip(view.chip, view.grade.value), 0, Qt.AlignmentFlag.AlignVCenter)
-        head.addStretch(1)
-        self.box.addLayout(head)
+        self.box.addWidget(wd.GradeChip(view.chip, view.grade.value))
         self.box.addWidget(plain(view.title, "heading"))
         self.box.addWidget(plain(view.size, "big", wrap=False))
         self.box.addWidget(_section(tr(lang, "gui.detail.what"), view.what))
@@ -749,7 +753,6 @@ class DetailPane(QWidget):
             cmd.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             cb.addWidget(cmd, 1)
             copy = _button(tr(lang, "gui.detail.copy"), "small")
-            copy.setIcon(wd.button_icon("copy", wd.current().ink2, 14))
             copy.clicked.connect(lambda _=False, c=view.command: self.page.copy_command(c))
             cb.addWidget(copy)
             self.box.addWidget(code)
@@ -761,7 +764,7 @@ class DetailPane(QWidget):
         if view.note:
             self.box.addWidget(plain(view.note, "meta"))
         if view.members:
-            self.box.addWidget(plain(tr(lang, "gui.detail.members"), "section"))
+            self.box.addWidget(wd.section(tr(lang, "gui.detail.members")))
             members = wd.MemberList()
             members.setModel(self.members)
             members.fit(len(view.members))
@@ -773,13 +776,11 @@ class DetailPane(QWidget):
         buttons = _hbox(spacing=8)
         if view.open_path is not None:
             self.open_button = _button(tr(lang, "gui.detail.open"), "small")
-            self.open_button.setIcon(wd.button_icon("folder", wd.current().ink2, 14))
             path = view.open_path
             self.open_button.clicked.connect(lambda _=False: self.page.win.open_path(path))
             buttons.addWidget(self.open_button)
         if view.inside is not None:
             self.inside_button = _button(tr(lang, "gui.detail.inside"), "small")
-            self.inside_button.setIcon(wd.button_icon("search", wd.current().ink2, 14))
             uid, ipath = view.inside
             self.inside_button.clicked.connect(
                 lambda _=False: self.page.win.show_inside(uid, ipath)
@@ -824,15 +825,15 @@ class DetailPane(QWidget):
         head = _hbox(spacing=6)
         if depth > 0:
             up = _button(tr(lang, "gui.inside.up"), "link", self.page.win.inside_up)
-            up.setIcon(wd.button_icon("back", wd.current().accent, 14))
+            up.setIcon(wd.button_icon("back", wd.current().link, 14))
             head.addWidget(up)
-        head.addWidget(plain(view.title, "section"), 1)
+        head.addWidget(wd.section(view.title), 1)
         self.inside_box.addLayout(head)
         if not view.entries:
             self.inside_box.addWidget(plain(view.empty, "meta"))
         for e in view.entries:
-            row = _hbox(spacing=8)
-            row.addWidget(wd.IconLabel("folder" if e.is_dir else "file", 16, "ink3"))
+            row = _hbox(spacing=12)
+            row.addWidget(wd.IconLabel("folder" if e.is_dir else "file", 14, "ink3"))
             if e.is_dir:
                 name: QWidget = _button(wd.amp(e.name), "link", self._down(e.path))
                 name.setToolTip(tip(e.path))
@@ -841,7 +842,7 @@ class DetailPane(QWidget):
                 name.setToolTip(tip(e.path))
             name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             row.addWidget(name, 1)
-            row.addWidget(plain(e.size, "strong", wrap=False))
+            row.addWidget(plain(e.size, "figure", wrap=False))
             self.inside_box.addLayout(row)
         self.scroll_pending = True
         self.top_pending = False
@@ -887,7 +888,7 @@ class ResultsPage(QWidget):
         self.model: ResultsModel | None = None
         outer = _vbox(self)
         top = QWidget()
-        tcol = _vbox(top, (40, 32, 40, 0), 16)
+        tcol = _vbox(top, (32, 28, 32, 0), 16)
         head, self.title, self.sub = _header("title")
         tcol.addLayout(head)
         self.banners = _vbox(spacing=8)
@@ -895,12 +896,18 @@ class ResultsPage(QWidget):
         self.tabbar = _frame("tabbar")  # drive filter: underline tabs
         self.chips_row = _hbox(self.tabbar, spacing=24)
         tcol.addWidget(self.tabbar)
-        bins = _hbox(spacing=12)
+        # the memory map: one bar split by grade and its legend (LED + word + GB + count)
+        # under it; a legend entry filters the list
+        mapbox = _vbox(spacing=6)
+        self.memmap = wd.MemoryMap()
+        mapbox.addWidget(self.memmap)
+        bins = _hbox(spacing=8)
         self.bins = [wd.GradeBin() for _ in Grade]
         for g, b in zip(Grade, self.bins, strict=True):
             b.clicked.connect(lambda _=False, grade=g: self._grade_clicked(grade))
             bins.addWidget(b)
-        tcol.addLayout(bins)
+        mapbox.addLayout(bins)
+        tcol.addLayout(mapbox)
         self.notices = _vbox(spacing=4)
         tcol.addLayout(self.notices)
         self.ai_strip = AIStrip(
@@ -911,10 +918,10 @@ class ResultsPage(QWidget):
         )
         tcol.addWidget(self.ai_strip)
         outer.addWidget(top)
-        mid = _hbox(margins=(40, 16, 40, 16), spacing=20)
+        mid = _hbox(margins=(32, 16, 0, 0), spacing=0)
         listp = _frame("panel")
         lcol = _vbox(listp, (1, 1, 1, 1))
-        lhead = _hbox(margins=(16, 10, 12, 10), spacing=4)
+        lhead = _hbox(margins=(16, 8, 10, 8), spacing=4)
         self.list_label = plain("", "meta", wrap=False)
         lhead.addWidget(self.list_label, 1)
         self.safe_button = _button(tr(lang, "gui.results.select_safe"), "link", self._select_safe)
@@ -925,6 +932,10 @@ class ResultsPage(QWidget):
             lhead.addWidget(link)
         lcol.addLayout(lhead)
         lcol.addWidget(_frame("divider"))
+        self.table_header = wd.TableHeader(
+            [tr(lang, f"gui.results.col.{c}") for c in ("grade", "name", "size")]
+        )
+        lcol.addWidget(self.table_header)
         self.list_model = wd.RowListModel(self)
         self.list = wd.RowList()
         self.list.setModel(self.list_model)
@@ -939,10 +950,12 @@ class ResultsPage(QWidget):
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setContentsMargins(16, 32, 16, 32)
         lcol.addWidget(self.empty)
+        self.list.verticalScrollBar().rangeChanged.connect(lambda *_: self._header_inset())
         mid.addWidget(listp, 1)
-        self.detail_panel = _frame("panel")
+        mid.addSpacing(24)
+        self.detail_panel = _frame("detailcol")  # a column behind a vertical trace, no card
         self.detail_panel.setFixedWidth(360)
-        dcol = _vbox(self.detail_panel, (1, 1, 1, 1))
+        dcol = _vbox(self.detail_panel, (1, 0, 0, 0))
         self.detail = DetailPane(self)
         self.detail_scroll = _scroll(self.detail)
         self.detail_scroll.verticalScrollBar().rangeChanged.connect(
@@ -952,9 +965,9 @@ class ResultsPage(QWidget):
         mid.addWidget(self.detail_panel)
         outer.addLayout(mid, 1)
         bar = _frame("bottombar")
-        bb = _hbox(bar, (40, 14, 40, 14), 16)
-        self.selection = plain("", "strong", wrap=False)
-        self.freed = plain("", "strong", wrap=False)
+        bb = _hbox(bar, (32, 14, 32, 14), 14)
+        self.selection = plain("", "figure", wrap=False)
+        self.freed = plain("", "figure", wrap=False)
         self.fine = plain(tr(lang, "gui.results.fine"), "meta")
         self.fine.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bb.addWidget(self.selection)
@@ -989,10 +1002,7 @@ class ResultsPage(QWidget):
         self.tabbar.setVisible(bool(self.chip_buttons))
         _clear(self.notices)
         for text in model.notices():
-            row = _hbox(spacing=8)
-            row.addWidget(wd.IconLabel("info", 16, "ink3"))
-            row.addWidget(plain(text, "small"), 1)
-            self.notices.addLayout(row)
+            self.notices.addWidget(plain(f"–  {text}", "meta"))
         self.refresh(keep_current=False)
 
     def refresh(self, *, keep_current: bool = True, detail: bool = False) -> None:
@@ -1014,12 +1024,20 @@ class ResultsPage(QWidget):
             self.empty.setText(model.empty_text())
             for key, b in self.chip_buttons.items():
                 b.setChecked(key == model.drive_filter)
-            for v, grade_bin in zip(model.bins(), self.bins, strict=True):
+            views = model.bins()
+            for v, grade_bin in zip(views, self.bins, strict=True):
                 grade_bin.set_view(
                     v,
                     checked=model.grade_filter is v.grade,
                     dimmed=model.grade_filter not in (None, v.grade),
                 )
+            self.memmap.set_parts(
+                [
+                    (v.grade.value, size, model.grade_filter in (None, v.grade))
+                    for v, size in zip(views, model.grade_bytes(), strict=True)
+                ],
+                ", ".join(f"{v.label} {v.size}" for v in views),
+            )
             target = self.list_model.row_of(current) if current is not None else -1
             if target < 0 and rows:
                 target = 0
@@ -1032,6 +1050,10 @@ class ResultsPage(QWidget):
         else:
             self._refresh_members()
         self._sync()
+
+    def _header_inset(self) -> None:
+        bar = self.list.verticalScrollBar()
+        self.table_header.set_inset(bar.width() if bar.maximum() > 0 else 0)
 
     def _sync(self, keys: Sequence[str] | None = None) -> None:
         """Bottom bar, Move button and the check marks of the rows ``keys`` (every row
@@ -1150,7 +1172,7 @@ class ExecutePage(QWidget):
         self.setObjectName("page")
         self.win = win
         lang = win.lang
-        col = _vbox(self, (48, 40, 48, 32), 18)
+        col = _vbox(self, (32, 32, 32, 24), 18)
         head, self.title, self.sub = _header()
         col.addLayout(head)
         self.bar = QProgressBar()
@@ -1160,7 +1182,7 @@ class ExecutePage(QWidget):
         col.addWidget(self.status)
         self.banners = _vbox(spacing=8)
         col.addLayout(self.banners)
-        self.tiles = _hbox(spacing=12)
+        self.tiles = _hbox(spacing=24)
         col.addLayout(self.tiles)
         panel = _frame("panel")
         pc = _vbox(panel, (1, 1, 1, 1))
@@ -1221,9 +1243,9 @@ class ExecutePage(QWidget):
         if error is not None:
             self.banners.addWidget(wd.BannerFrame(Banner("error", error)))
         for label, value in done.tiles:
-            tile = _frame("card")
-            tb = _vbox(tile, (16, 12, 16, 12), 2)
-            tb.addWidget(plain(label, "meta"))
+            tile = _frame("spec")  # a measurement between trace lines, not a card
+            tb = _vbox(tile, (0, 10, 0, 10), 2)
+            tb.addWidget(wd.section(label))
             tb.addWidget(plain(value, "number", wrap=False))
             self.tiles.addWidget(tile, 1)
         for line in done.lines:
@@ -1261,7 +1283,7 @@ class HistoryPage(QWidget):
         self.setObjectName("page")
         self.win = win
         lang = win.lang
-        col = _vbox(self, (48, 40, 48, 32), 20)
+        col = _vbox(self, (32, 32, 32, 24), 20)
         head, self.title, self.sub = _header()
         self.title.setText(tr(lang, "gui.history.title"))
         self.sub.setText(tr(lang, "gui.history.subtitle"))
@@ -1353,14 +1375,14 @@ class AboutPage(QWidget):
         lang = win.lang
         outer = _vbox(self)
         content = QWidget()
-        col = _vbox(content, (48, 40, 48, 32), 20)
+        col = _vbox(content, (32, 32, 32, 24), 20)
         head, self.title, self.sub = _header()
         self.title.setText(tr(lang, "gui.about.title"))
         self.sub.setText(tr(lang, "gui.about.subtitle"))
         col.addLayout(head)
-        about = _frame("card")
+        about = _frame("section")
         about.setMaximumWidth(860)
-        ac = _vbox(about, (24, 20, 24, 20), 8)
+        ac = _vbox(about, (0, 14, 0, 0), 8)
         ac.addWidget(plain(tr(lang, "gui.about.version", version=__version__), "strong"))
         ac.addWidget(plain(qt_notice(lang), "secondary"))
         links = _hbox(spacing=8)
@@ -1400,10 +1422,10 @@ class AboutPage(QWidget):
         self.section_titles = []
         self.status_chips = []
         for title, checks in diagnostics_rows(report, lang):
-            card = _frame("card")
+            card = _frame("section")
             card.setMaximumWidth(860)
-            cc = _vbox(card, (24, 18, 24, 18), 12)
-            label = plain(title, "name", wrap=False)
+            cc = _vbox(card, (0, 14, 0, 6), 12)
+            label = wd.section(title)
             self.section_titles.append(label)
             cc.addWidget(label)
             for c in checks:

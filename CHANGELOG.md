@@ -74,6 +74,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **New look for the desktop window: a motherboard's silkscreen** (ADR-0015, `DESIGN.md`).
+  The rounded cards, pastel grade boxes, blue accent, pill-shaped nav highlight, grey icon
+  tiles and the AI sparkle are gone. Dark is a matte black board, light a white-edition
+  board; text is silkscreen ink, outlines are hairlines with a pin-1 mark, gold marks only
+  things you can press (primary button, checked boxes, the current page), and grades are
+  square LEDs that always sit next to their word (Safe / Needs a look / Don't touch).
+  Labels, headings and figures use Bahnschrift. Drives are stacked "M.2 label" strips with
+  a segmented capacity bar and free space in figures; the results page shows one memory
+  map split by grade with an LED + word + size + count legend (each entry still filters
+  the list), then a table with Grade / Name / Size columns, a thin size bar and a detail
+  column behind a trace line. Nothing casts a shadow. Behaviour, selection rules, keyboard
+  access, accessible names and live light/dark switching are unchanged.
+- Shorter, drier window copy: page titles are nouns or measurements ("Drives",
+  "23 items · 295.5 GB", "Scanning", "Some not moved") instead of sentences, and the
+  results subtitle is "C:, D: · 8 safe pre-checked · scanned …". Every safety and privacy
+  statement stays (names and sizes only, file contents never opened, Recycle Bin only, no
+  permanent delete, AI cannot change grades). Command-line output is unchanged.
 - Installer and README texts: "sends nothing over the internet" is now accurate: by default
   nothing is sent; only if you turn on AI does the app download the model once from
   huggingface.co, and a cloud AI you choose receives masked folder information.

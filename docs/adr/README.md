@@ -19,3 +19,4 @@
 | [0012](0012-rename-to-wheredidmygbgo.md) | 이름을 WhereDidMyGBGo(명령 `wheremygb`)로 바꾸고 "도망가는 유령" 아이콘을 쓴다. 같은 AppId로 이전 설치를 깨끗하게 업그레이드 | 승인 (2026-11-12 사용자 결정). 이름은 ADR-0013이 대체 |
 | [0013](0013-rename-to-whereismygb.md) | 이름을 WhereIsMyGB(명령 `whereismygb`)로 바꾼다. 설치 프로그램은 Storage Advisor와 WhereDidMyGBGo 설치를 모두 업그레이드 | 승인 (2026-11-20 사용자 결정) |
 | [0014](0014-ai-labelling-implementation.md) | AI 세부 분류 구현: 프리뷰는 업스트림 llama.cpp b12360을 빌드 때 번들, Claude는 공식 `anthropic` SDK(선택 extra `cloud`), OpenAI 호환은 표준 라이브러리, 키는 Windows 자격 증명 관리자, AI 기본 꺼짐, 동의 후 모델 다운로드, 100 MB 기준 | 승인 (2026-11-20 사용자 결정). ADR-0002·0006 보완 |
+| [0015](0015-silkscreen-redesign.md) | 창 디자인을 메인보드 실크스크린으로 바꾼다: 무광 기판, 선 테두리와 핀 1 표시, 금색은 누를 수 있는 것에만, 등급은 네모 LED + 낱말, Bahnschrift 라벨과 숫자, 짧고 건조한 창 문구 | 승인 (2026-11-22 사용자 결정) |
