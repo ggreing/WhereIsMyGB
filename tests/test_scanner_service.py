@@ -16,7 +16,8 @@ from whereismygb.core import paths
 from whereismygb.core.appdirs import HOME_ENV, AppDirs, ensure_dirs, resolve_dirs
 from whereismygb.core.errors import LockBusyError, PreflightError, WriterError
 from whereismygb.core.lock import DataDirLock
-from whereismygb.core.models import DirFlags, ScanProgress, ScanStatus
+from whereismygb.core.models import DirFlags, Media, ScanProgress, ScanStatus
+from whereismygb.scan import router
 from whereismygb.scan.service import run_scan
 from whereismygb.store import queries
 from whereismygb.store.schema import SCAN_DB_NAME, open_scan_db
@@ -54,7 +55,13 @@ def test_run_scan_stores_aggregates(tree: Path, dirs: AppDirs, workers: int) -> 
     assert outcome.scan.status is ScanStatus.COMPLETED
     assert outcome.stats.dirs == 3 and outcome.stats.files == 3
     assert outcome.scan.entries == outcome.stats.entries
-    assert outcome.plan.workers == workers
+    # The temp dir's medium decides the cap: CI VM disks report UNKNOWN media (max 2).
+    ceiling = (
+        router.MAX_WORKERS
+        if outcome.preflight.media is Media.SSD
+        else router.SEQUENTIAL_MEDIA_MAX_WORKERS
+    )
+    assert outcome.plan.workers == min(workers, ceiling)
     assert progress
 
     conn = open_scan_db(dirs.cache / SCAN_DB_NAME, readonly=True)

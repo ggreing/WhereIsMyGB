@@ -254,7 +254,11 @@ def test_c_volume_disk_extents_and_media(base: Path) -> None:
     # Only the C: volume and its physical disk are probed (machine-safety rule).
     disks = media._disk_numbers("\\\\.\\C:")
     assert disks, "IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS returned no extents for C:"
-    assert media.detect_media(str(base)) in (Media.SSD, Media.HDD)
+    expected = {Media.SSD, Media.HDD}
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # Hosted runner VM disks answer neither seek-penalty query: UNKNOWN is correct there.
+        expected.add(Media.UNKNOWN)
+    assert media.detect_media(str(base)) in expected
 
 
 # --- attribute merge (pure) ---------------------------------------------------------------------

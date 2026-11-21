@@ -49,13 +49,16 @@ class KeyStoreError(Exception):
 def _api() -> Any:
     global cred_api
     if cred_api is None:
-        if sys.platform != "win32":
+        # if/else rather than an early raise: mypy on Linux/macOS then skips the Windows
+        # branch instead of reporting it as unreachable.
+        if sys.platform == "win32":
+            try:
+                import win32cred
+            except ImportError as exc:  # pragma: no cover - pywin32 is a Windows dependency
+                raise KeyStoreError("pywin32 is not installed") from exc
+            cred_api = win32cred
+        else:
             raise KeyStoreError("the Windows Credential Manager is not available here")
-        try:
-            import win32cred
-        except ImportError as exc:  # pragma: no cover - pywin32 is a Windows dependency
-            raise KeyStoreError("pywin32 is not installed") from exc
-        cred_api = win32cred
     return cred_api
 
 

@@ -105,7 +105,7 @@ def _write_scan(root: str) -> ScanRow:
 def test_no_database_exits_1_with_hint(home: Path) -> None:
     result = runner.invoke(app, ["report"])
     assert result.exit_code == 1
-    assert "whereismygb scan" in result.output
+    assert "whereismygb scan" in " ".join(result.output.split())  # Rich wraps long paths
     assert not (home / "whereismygb-data").exists()  # report never creates the owned dirs
 
 

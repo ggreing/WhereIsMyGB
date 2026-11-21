@@ -234,7 +234,8 @@ def test_refused_items_report_partial(tree: Path, rec: MovingRecycler) -> None:
     _old(real)
     result = clean("--select", handles["a"], "--execute", "--yes")
     assert result.exit_code == 4, result.output
-    assert "REFUSED" in result.output and "file ID differs" in result.output
+    out = " ".join(result.output.split())  # Rich wraps long temp paths at the console width
+    assert "REFUSED" in out and "file ID differs" in out
     assert rec.calls == []
 
 
