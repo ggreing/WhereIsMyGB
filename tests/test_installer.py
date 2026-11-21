@@ -766,6 +766,7 @@ def test_engine_install_takes_only_what_llama_server_needs(tmp_path: Path) -> No
         build.install_engine(src, bundle)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="sys.executable is a PE file only on Windows")
 def test_pe_imports_reads_a_real_pe() -> None:
     build = load("build_installer.py")
     imports = [d.lower() for d in build.pe_imports(Path(sys.executable))]

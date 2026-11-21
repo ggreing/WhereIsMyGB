@@ -49,7 +49,7 @@ import re
 import secrets
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from whereismygb.core.appdirs import is_owned
 from whereismygb.core.errors import UnsafeLocationError
@@ -177,7 +177,8 @@ def gather_identity(env: Mapping[str, str] | None = None, *, node: str | None = 
     (no registry in this slice)."""
     env = os.environ if env is None else env
     profile = env.get("USERPROFILE") or None
-    profile_name = Path(profile).name if profile else None
+    # USERPROFILE is a Windows path: split it with Windows rules on every platform.
+    profile_name = PureWindowsPath(profile).name if profile else None
     host = platform.node() if node is None else node
     return Identity(
         users=_uniq((env.get("USERNAME"), profile_name)),

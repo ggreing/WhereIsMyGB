@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def _start(db_path: Path) -> tuple[Writer, int, int]:
     w = Writer(db_path, flush_interval_s=0.01)
     ctx = w.start(preflight(), PLAN)
     base = ctx.dir_id_base
-    w.put_dirs([dir_rec(ctx, base, None, ROOT), dir_rec(ctx, base + 1, base, ROOT + "\\a")])
+    w.put_dirs([dir_rec(ctx, base, None, ROOT), dir_rec(ctx, base + 1, base, ROOT + os.sep + "a")])
     w.put_files([file_rec(base + 1, "x.pyc"), file_rec(base, "readme.txt", alloc=8192)])
     return w, ctx.scan_id, base
 
@@ -58,7 +59,7 @@ def test_aggregate_then_findings_then_finish(db_path: Path) -> None:
     try:
         found = queries.findings(conn, scan_id)
         assert [(f.path, f.rule_ids, f.default_selected) for f in found] == [
-            (ROOT + "\\a", ("dev.pycache",), True)
+            (ROOT + os.sep + "a", ("dev.pycache",), True)
         ]
         assert queries.findings(conn, scan_id, risks=["review"]) == []
         assert queries.finding_count(conn, scan_id) == 1
@@ -80,7 +81,7 @@ def test_file_findings_carry_the_file_path(db_path: Path) -> None:
     conn = open_scan_db(db_path, readonly=True)
     try:
         (f,) = queries.findings(conn, scan_id)
-        assert f.path == ROOT + "\\readme.txt" and f.target_kind == "file"
+        assert f.path == ROOT + os.sep + "readme.txt" and f.target_kind == "file"
     finally:
         conn.close()
 

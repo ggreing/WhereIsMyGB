@@ -37,7 +37,8 @@ __all__ = [
     "read_head",
 ]
 
-CACHEDIR_TAG_NAME = "cachedir.tag"
+#: Folded like scan.db name keys (case-sensitive on Linux, where the spec name is exact).
+CACHEDIR_TAG_NAME = paths.key_from_canonical("CACHEDIR.TAG")
 CACHEDIR_TAG_SIGNATURE = b"Signature: 8a477f597d28d172789f06886806bc55"
 
 _NO_OPEN_FILE = int(

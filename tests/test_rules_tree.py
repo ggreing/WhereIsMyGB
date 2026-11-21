@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ def test_load_only_interesting_files(tmp_path: Path) -> None:
     w = Writer(db, flush_interval_s=0.01)
     ctx = w.start(preflight(), PLAN)
     b = ctx.dir_id_base
-    w.put_dirs([dir_rec(ctx, b, None, ROOT), dir_rec(ctx, b + 1, b, ROOT + "\\proj")])
+    w.put_dirs([dir_rec(ctx, b, None, ROOT), dir_rec(ctx, b + 1, b, ROOT + os.sep + "proj")])
     w.put_files(
         [
             file_rec(b + 1, "Package.JSON"),

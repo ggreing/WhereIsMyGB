@@ -47,7 +47,9 @@ def _scan(root: Path) -> ScanOutcome:
 # --- key collisions -------------------------------------------------------------------------------
 
 
-@pytest.mark.skipif(sys.platform == "linux", reason="keys are case-sensitive on Linux")
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="Linux keys are case-sensitive; macOS APFS merges ß/ss"
+)
 def test_names_casefold_merges_are_distinct_keys(tmp_path: Path) -> None:
     """NTFS keeps ``ß``/``ss`` and ``ﬁ``/``fi`` apart; the keys must too (no abort)."""
     root = tmp_path / "fold"
@@ -66,6 +68,7 @@ def test_names_casefold_merges_are_distinct_keys(tmp_path: Path) -> None:
     assert len(keys) == 4
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="APFS cannot hold both Straße and Strasse")
 def test_colliding_sibling_keys_skip_the_second_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

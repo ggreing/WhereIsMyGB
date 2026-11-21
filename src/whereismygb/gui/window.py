@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import ntpath
 import os
 import subprocess
 import sys
@@ -229,7 +230,7 @@ def select_in_explorer(
         return
     except OSError:
         pass
-    explorer = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "explorer.exe")  # noqa: PTH118
+    explorer = ntpath.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "explorer.exe")
     command = f'"{explorer}" /select,"{path}"'
     if launch is None:
         subprocess.Popen(command)  # noqa: S603 - fixed program, quoted path, no shell
