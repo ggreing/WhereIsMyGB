@@ -286,7 +286,7 @@ def test_detail_pane_texts() -> None:
     m = model()
     game = m.detail(row_key(m, "Cyberpunk 2077"))
     assert game is not None
-    assert game.why_title == "Why does it need a look?" and game.note.startswith("Games are")
+    assert game.why_title == "Why it needs a look" and game.note.startswith("Games are")
     assert game.open_path is not None and game.inside is not None
     assert ("Rule", "game.steam") in game.details and ("Rule verdict", "REVIEW") in game.details
     win = m.detail(row_key(m, "Windows system folder"))
@@ -299,7 +299,7 @@ def test_detail_pane_texts() -> None:
     assert sd is not None and sd.open_path is None
     assert ("Not movable because", "inside a cloud sync folder") in sd.details
     safe = m.detail(row_key(m, "Chrome cache"))
-    assert safe is not None and safe.note == "" and safe.why_title == "Why is it safe?"
+    assert safe is not None and safe.note == "" and safe.why_title == "Why it is safe"
     assert m.detail("nope") is None
     folder = m.detail(row_key(m, "old-builds"))
     assert folder is not None and folder.note.startswith("WhereIsMyGB does not move")

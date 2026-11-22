@@ -88,7 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   access, accessible names and live light/dark switching are unchanged.
 - Shorter, drier window copy: page titles are nouns or measurements ("Drives",
   "23 items · 295.5 GB", "Scanning", "Some not moved") instead of sentences, and the
-  results subtitle is "C:, D: · 8 safe pre-checked · scanned …". Every safety and privacy
+  results subtitle is "C:, D: · 8 safe pre-checked · scanned …". Detail-pane headings
+  are labels ("What it is", "Why it needs a look", "How to clean up"). Every safety and privacy
   statement stays (names and sizes only, file contents never opened, Recycle Bin only, no
   permanent delete, AI cannot change grades). Command-line output is unchanged.
 - Installer and README texts: "sends nothing over the internet" is now accurate: by default
