@@ -31,7 +31,7 @@ classifiers = [
 ]
 dependencies = [
     # Typer 0.x may break on minor bumps (ADR-0008): keep the upper bound.
-    "typer>=0.27,<0.28",
+    "typer>=0.27,<0.30",
     "rich>=15",
     "platformdirs>=4.14",
     # Rule catalog parsing (safe_load only, DESIGN §6.3).
