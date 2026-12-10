@@ -658,12 +658,11 @@ def _never_covers_root(tree: TreeView, compiled: list[CompiledRule]) -> bool:
                 for segs in candidates:
                     if len(segs) > len(dn) and segs[-len(dn) :] == dn:
                         return True
-        elif kind is MatchKind.MARKER_DIR:
-            # The schema and overrides never let a marker_dir rule be never (its markers
-            # cannot be seen above the scan root). Defence in depth: a root that holds the
-            # marker itself is covered.
-            if cr.contains.present(tree, tree.root_id):
-                return True
+        # The schema and overrides never let a marker_dir rule be never (its markers cannot
+        # be seen above the scan root). Defence in depth: a root that holds the marker
+        # itself is covered.
+        elif kind is MatchKind.MARKER_DIR and cr.contains.present(tree, tree.root_id):
+            return True
     return False
 
 
