@@ -55,7 +55,7 @@ def _gui(
         str | None, typer.Option("--lang", help="en or ko.", show_default=False)
     ] = None,
 ) -> None:
-    """Open the desktop window (needs the gui extra: pip install "whereismygb[gui]")."""
+    """Open the desktop window (a Python install needs the "gui" extra)."""
     # Imported here: the CLI itself never imports Qt (gui.app imports it only when run).
     # The console exe does not bundle the GUI at all: say which program to use instead.
     try:

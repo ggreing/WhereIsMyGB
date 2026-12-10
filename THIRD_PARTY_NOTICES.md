@@ -28,9 +28,9 @@ Versions are those pinned in `uv.lock` for the v0.0.1 build.
 
 | Component | Version | Licence | Project |
 |---|---|---|---|
-| Typer | 0.27.3 | MIT | https://github.com/fastapi/typer |
+| Typer | 0.29.1 | MIT | https://github.com/fastapi/typer |
 | Rich | 15.0.0 | MIT | https://github.com/Textualize/rich |
-| platformdirs | 4.14.2 | MIT | https://github.com/tox-dev/platformdirs |
+| platformdirs | 4.14.5 | MIT | https://github.com/tox-dev/platformdirs |
 | PyYAML | 6.0.3 | MIT | https://github.com/yaml/pyyaml |
 | pywin32 (Windows only) | 312 | PSF-2.0 (Python Software Foundation License) | https://github.com/mhammond/pywin32 |
 
@@ -38,13 +38,18 @@ Versions are those pinned in `uv.lock` for the v0.0.1 build.
 
 | Component | Version | Licence | Pulled in by | Project |
 |---|---|---|---|---|
-| Click (vendored inside Typer as `typer._click`) | as shipped in Typer 0.27.3 | BSD-3-Clause | Typer | https://github.com/pallets/click |
+| Click (vendored inside Typer as `typer._click`) | as shipped in Typer 0.29.1 | BSD-3-Clause | Typer | https://github.com/pallets/click |
 | markdown-it-py | 4.2.0 | MIT | Rich | https://github.com/executablebooks/markdown-it-py |
 | mdurl | 0.1.2 | MIT | markdown-it-py | https://github.com/executablebooks/mdurl |
 | Pygments | 2.21.0 | BSD-2-Clause | Rich | https://pygments.org |
 | annotated-doc | 0.0.5 | MIT | Typer | https://github.com/fastapi/annotated-doc |
 | colorama | 0.4.6 | BSD-3-Clause | Typer | https://github.com/tartley/colorama |
 | shellingham | 1.5.4 | ISC | Typer | https://github.com/sarugaku/shellingham |
+| pydantic | 2.14.4 | MIT | Typer | https://github.com/pydantic/pydantic |
+| pydantic-core | 2.50.5 | MIT | pydantic | https://github.com/pydantic/pydantic-core |
+| annotated-types | 0.8.0 | MIT | pydantic | https://github.com/annotated-types/annotated-types |
+| typing-inspection | 0.4.5 | MIT | pydantic | https://github.com/pydantic/typing-inspection |
+| typing-extensions | 4.16.0 | PSF-2.0 | pydantic | https://github.com/python/typing_extensions |
 
 ## Bundled only in the Windows exe
 
@@ -196,7 +201,8 @@ one GGUF file from huggingface.co (pinned repository revision, size and SHA-256 
 The window of the Windows installer bundles the official Anthropic SDK and the runtime
 dependencies it pulls in (versions from `uv.lock`); `pip install "whereismygb[cloud]"`
 installs the same. The installer's `whereismygb.exe`, the console exe zip and the plain
-Python package do not contain them. Their licence texts are installed with their
+Python package do not contain them, except pydantic, pydantic-core, annotated-types,
+typing-inspection and typing-extensions, which Typer also needs. Their licence texts are installed with their
 `.dist-info` folders in `_internal\`.
 
 | Component | Version | Licence | Pulled in by | Project |
@@ -212,7 +218,7 @@ Python package do not contain them. Their licence texts are installed with their
 | truststore | 0.10.5 | MIT | httpx2, httpcore2 | https://github.com/sethmlarson/truststore |
 | jiter | 0.19.0 | MIT | anthropic | https://github.com/pydantic/jiter |
 | opentelemetry-api | 1.45.2 | Apache-2.0 | anthropic | https://github.com/open-telemetry/opentelemetry-python |
-| pydantic | 2.14.4 | MIT | anthropic | https://github.com/pydantic/pydantic |
+| pydantic | 2.14.4 | MIT | anthropic, Typer | https://github.com/pydantic/pydantic |
 | pydantic-core | 2.50.5 | MIT | pydantic | https://github.com/pydantic/pydantic-core |
 | annotated-types | 0.8.0 | MIT | pydantic | https://github.com/annotated-types/annotated-types |
 | typing-inspection | 0.4.5 | MIT | pydantic | https://github.com/pydantic/typing-inspection |

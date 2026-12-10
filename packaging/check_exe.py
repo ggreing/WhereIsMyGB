@@ -141,6 +141,11 @@ LICENSED_DISTS = (
     "annotated_doc",
     "colorama",
     "shellingham",
+    "pydantic",
+    "pydantic_core",
+    "annotated_types",
+    "typing_inspection",
+    "typing_extensions",
 )
 
 

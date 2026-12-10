@@ -92,6 +92,12 @@ RUNTIME_DISTS = [
     "annotated-doc",
     "colorama",
     "shellingham",
+    # Typer 0.28+ imports pydantic at run time
+    "pydantic",
+    "pydantic-core",
+    "annotated-types",
+    "typing-inspection",
+    "typing-extensions",
 ]
 for _dist in RUNTIME_DISTS:
     datas += copy_metadata(_dist)
