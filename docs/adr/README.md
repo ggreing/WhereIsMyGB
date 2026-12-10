@@ -6,11 +6,11 @@
 | # | 제목 | 상태 |
 |---|---|---|
 | [0001](0001-rules-first-advisory-llm.md) | 규칙 우선 판정, LLM은 조언 전용 | 승인 (2026-11-01 사용자 결정) |
-| [0002](0002-local-engine-bundled-llama-server.md) | 로컬 엔진: 직접 빌드한 llama-server 자식 프로세스 | 승인 (2026-11-01) |
+| [0002](0002-local-engine-bundled-llama-server.md) | 로컬 엔진: 직접 빌드한 llama-server 자식 프로세스 | 승인 (2026-11-01). ADR-0014가 보완(프리뷰는 업스트림 번들) |
 | [0003](0003-default-local-model.md) | 기본 로컬 모델: Qwen3.5-2B, 저사양 0.8B | 승인 (2026-11-01, M0-S3 실측으로 최종 확정) |
 | [0004](0004-recycle-only-fail-closed.md) | 휴지통 전용·Fail-Closed 실행기 (send2trash 미사용) | 승인 (2026-11-01, 네이티브 명령은 텍스트 안내 전용) |
 | [0005](0005-sqlite-split-single-writer.md) | SQLite scan.db/state.db 분리, 단일 writer | 제안 |
-| [0006](0006-byok-raw-httpx-masking.md) | BYOK는 httpx 직접 어댑터, 기본 마스킹 | 승인 (마스킹 기본: 사용자 결정) |
+| [0006](0006-byok-raw-httpx-masking.md) | BYOK는 httpx 직접 어댑터, 기본 마스킹 | 승인 (마스킹 기본: 사용자 결정). 어댑터 방식은 ADR-0014가 대체 |
 | [0007](0007-no-elevation-telemetry-autoupdate.md) | 권한 상승·텔레메트리·자동 업데이트·원격 규칙 없음 | 제안 |
 | [0008](0008-python-toolchain-packaging.md) | Python 3.12+, Typer/Rich, uv/hatchling, PyInstaller onedir | 승인 (Python + exe: 사용자 결정) |
 | [0009](0009-sync-roots-not-descended-by-default.md) | sync root는 기본적으로 내려가지 않음 (`--include-sync-roots` opt-in) | 승인 (사용자 결정) |

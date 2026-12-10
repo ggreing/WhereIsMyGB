@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Results page: with AI off, a quiet line counts the large items the rules cannot
     explain and offers to open Settings (closable for the session). With AI on, a slim
     progress line ("The AI is looking at N items · k/N", Stop) while each result updates
-    only its own row; AI labels are shown next to the grade in the info colour ("AI guess ·
+    only its own row; AI labels are shown under the item's name in a neutral colour ("AI guess ·
     Rebuildable cache") and in an "AI guess (for reference)" box in the detail pane. AI
     text never changes a grade, a selection or the plan and never appears in the move
     confirmation. Errors become one plain line; the rule results stay.
@@ -45,7 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `llama-server` and only the DLLs it needs, pinned by size and SHA-256 at build time) and
   the Claude add-on (`anthropic` 2.6.0 and its dependencies, window only). No AI model is
   bundled. Third-party notices and the installer's licence summaries list them.
-- AI sub-category labelling, engine side (ADR-0014; no window for it yet, and it is
+- AI sub-category labelling, engine side (ADR-0014; the window above uses it, and it is
   **off by default**). For space-view items no rule explains that are at least 100 MiB
   (never protected or system items; at most 20 per run locally, 200 in the cloud, the rest
   counted as skipped), an AI may add a display label such as "AI guess · Rebuildable
@@ -92,6 +92,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are labels ("What it is", "Why it needs a look", "How to clean up"). Every safety and privacy
   statement stays (names and sizes only, file contents never opened, Recycle Bin only, no
   permanent delete, AI cannot change grades). Command-line output is unchanged.
+- The README (English, Korean, Japanese) now starts with how to use the window, step by
+  step, with screenshots and an animated walk-through (`docs/images/`, drawn from made-up
+  data by `packaging/capture_readme.py`). It no longer claims KakaoTalk and Whale support:
+  those rules are still disabled until verified.
+- Updated Typer to 0.29.1, which needs pydantic at run time, and platformdirs to 4.14.5.
+  The command-line exe now carries pydantic's licence texts too.
+- The design document, release guide, contributing guide and issue forms match the current
+  app (window, commands, module layout, refusal exit codes).
+- Folders marked with `CACHEDIR.TAG` are recognised on Linux too, and the AI masking removes
+  the user folder name on every platform.
+- `whereismygb --help` no longer drops the extra's name from the `gui` command's text.
 - Installer and README texts: "sends nothing over the internet" is now accurate: by default
   nothing is sent; only if you turn on AI does the app download the model once from
   huggingface.co, and a cloud AI you choose receives masked folder information.
@@ -438,5 +449,5 @@ App Control in enforced mode blocks them; see the README FAQ.
   a well-known folder (Desktop, Documents, ...) or a drive root, and anywhere on a network
   path or inside a cloud sync folder.
 
-[Unreleased]: https://github.com/ggreing/storage-advisor/compare/v0.0.1...HEAD
-[0.0.1]: https://github.com/ggreing/storage-advisor/releases/tag/v0.0.1
+[Unreleased]: https://github.com/ggreing/WhereIsMyGB/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/ggreing/WhereIsMyGB/releases/tag/v0.0.1

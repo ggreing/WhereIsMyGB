@@ -2,36 +2,88 @@
 
 # WhereIsMyGB
 
-> **Status: v0.0.1 preview (unsigned).** Scanning, rule-based findings, the execution
-> plan, recycle-bin-only cleaning, history and `doctor` work on Windows, in a desktop
-> window and on the command line. The preview ships as an **unsigned** Windows installer,
-> a command-line zip and a Python package (see [Install](#install) and the [FAQ](#faq));
-> signed builds are planned for v0.1.0. Read the preview of every `clean` before you add
-> `--execute`.
+**See what fills your Windows drive, whether you can remove it, and why.**
+A free, open-source desktop app and command-line tool. It only ever moves what you pick to
+the Recycle Bin.
 
-WhereIsMyGB is a Windows-first, open-source desktop app and command-line tool that
-scans your local disk and goes beyond "what is big" to explain **"can I remove this, and
-why?"**
+<img src="docs/images/demo-en.gif" width="820" alt="Picking two drives, scanning them, looking at the results by grade, opening one item, confirming and moving nine items to the Recycle Bin">
 
-The name is the question it answers: *where is my GB?* The command is `whereismygb`.
-Why this name, and what it replaced: [ADR-0013](docs/adr/0013-rename-to-whereismygb.md).
+*The pictures show the real window with made-up drives and files.*
 
-## What it will do
+> **Status: v0.0.1 preview, not released yet.** Everything below works on Windows. There is
+> no download on the releases page yet: see [Try it now](#try-it-now).
 
-- **Deterministic rules decide.** Structural protection, a protected list (system files,
-  credentials, certificates, virtual disks, mail stores) and declarative YAML rules classify each
-  item as `safe`, `likely safe`, `review` or `protected`. The strictest verdict always wins.
-- **AI only advises, and only when you turn it on.** Off by default. Turned on, a small local
-  model (llama.cpp, or a cloud AI with your own key) labels large items of 100 MB or more that no
-  rule explains, as an "AI guess". It can describe, but it can never make anything selectable or
-  change a grade, a selection or the cleanup plan.
-- **Knows developer and ML clutter.** `node_modules`, `.venv`, build outputs, package caches,
-  Hugging Face / Ollama models (per model), Docker/WSL disks, and Korean apps (KakaoTalk, Whale,
-  NPKI protection).
-- **Accurate numbers.** Hard links, cloud placeholders and recycle-bin limits are taken into
-  account when estimating how much space you would actually get back.
-- **Execution plan.** Things that cannot go to the recycle bin (for example `docker system prune`,
-  `ollama rm`) are shown as text commands for you to run yourself.
+## How to use it
+
+### 1. Pick the drives
+
+Tick one or more drives and press **Scan**. To look at a single folder, use **Scan a folder
+only**. Only names and sizes are read; file contents are never opened. USB and network
+drives, and drives without a reliable Recycle Bin such as exFAT, are not scanned.
+
+<img src="docs/images/drives-en.png" width="820" alt="The Drives page with drive C: and D: ticked">
+
+### 2. Read the result by grade
+
+The bar on top splits the space into three grades. Click a grade to show only its items.
+
+| Grade | What it means | Can you pick it? |
+|---|---|---|
+| 🟩 **Safe** | Made again or downloaded again when needed: caches, temporary files, build output | Yes. The clearest cases are already ticked |
+| 🟨 **Needs a look** | May still matter to you: games, AI models, old installers, large unknown folders | Only one by one. A lock means this app won't move it: the details say what to do instead |
+| 🟥 **Don't touch** | Used by Windows or your apps, or personal keys and certificates | No, always locked |
+
+<img src="docs/images/results-en.png" width="820" alt="The Results page: a bar split by grade and a list of items, largest first">
+
+### 3. Click an item to learn more
+
+The column on the right says what it is, why it has that grade and how to clean it up. If
+another program should do the cleaning (Steam, Docker, Ollama, Hugging Face), it shows the
+steps or a command to copy. WhereIsMyGB never runs that command itself. **What's inside**
+shows the largest things in a folder.
+
+<img src="docs/images/detail-en.png" width="820" alt="A downloaded AI model is selected; the right column explains what it is and how to clean it up">
+
+### 4. Confirm, and it moves to the Recycle Bin
+
+Press **Move to Recycle Bin** and check the list once more. Each item is checked again right
+before it moves. If anything is unclear or has changed, it stays where it is.
+
+<img src="docs/images/confirm-en.png" width="820" alt="The confirmation with the list of items and the space expected to be freed">
+
+### 5. Undo, or empty the Recycle Bin
+
+Changed your mind? Restore the items from the Windows Recycle Bin; **Cleanup history** lists
+everything that was moved. **The space is only freed when you empty the Recycle Bin**, and
+WhereIsMyGB never does that for you.
+
+<img src="docs/images/moved-en.png" width="820" alt="The result page: nine items moved, none left behind">
+
+## Optional: AI guesses for unknown items
+
+Off by default. Turn it on in **Settings** to add an "AI guess" to items of 100 MB or more
+that no rule explains. It only describes: it can never change a grade, tick anything or move
+anything.
+
+| Where it runs | What leaves your PC |
+|---|---|
+| **On this PC** (built-in, default) | Nothing about your files. The model is downloaded once from huggingface.co after you agree |
+| **Claude** (your API key) | Masked folder information. You see exactly what is sent before the first request |
+| **OpenAI-compatible server** | The same, to the server you enter (or nothing, if it runs on your own PC) |
+
+<img src="docs/images/settings-en.png" width="640" alt="The AI settings: off, with the built-in AI chosen">
+
+## What it recognises
+
+- **Games:** Steam, Epic Games, Battle.net, Riot, EA, Ubisoft, GOG and Xbox, and how to remove a game properly
+- **Developer files:** `node_modules`, `.venv`, build output, package caches
+- **AI models:** Hugging Face and Ollama, model by model
+- **Containers and virtual machines:** Docker and WSL disks
+- **Windows and apps:** temporary files, browser and app caches, `Windows.old`, old installers
+- **Korean certificates (NPKI, GPKI, EPKI):** always protected
+
+Fixed [rules](src/whereismygb/rules/catalog) decide the grade, and the strictest answer wins.
+Sizes take hard links, cloud-only files and the Recycle Bin limit into account.
 
 ## Safety promise
 
@@ -55,15 +107,28 @@ Why this name, and what it replaced: [ADR-0013](docs/adr/0013-rename-to-whereism
   recycled items can only be restored for about N days; `report --plan`, `clean`,
   `history` and `doctor` say so.
 
-## Design
-
-- [Design document (Korean)](docs/DESIGN.md)
-- [Architecture Decision Records](docs/adr/README.md)
-
 ## Install
 
 Requirements: Windows 10 22H2 or later, x64 (cleaning is Windows only; scanning and
 reports also run on Linux and macOS).
+
+### Try it now
+
+Until the first release, run it from a copy of this repository (Python 3.12+ and
+[uv](https://docs.astral.sh/uv/)):
+
+```console
+git clone https://github.com/ggreing/WhereIsMyGB.git
+cd WhereIsMyGB
+uv sync                        # or: py -3.13 -m uv sync
+uv run whereismygb-gui         # the window
+uv run whereismygb --help      # the command line
+```
+
+The built-in AI engine is only in the installer. Every push to `main` also builds an unsigned
+test installer: open the latest run under
+[Actions](https://github.com/ggreing/WhereIsMyGB/actions/workflows/ci.yml) and download
+`installer-ci` (GitHub sign-in needed, kept for 7 days).
 
 ### Windows app (recommended)
 
@@ -72,8 +137,7 @@ reports also run on Linux and macOS).
 2. Run it. **No administrator rights are needed**: it installs for your account only, into
    `%LOCALAPPDATA%\Programs\WhereIsMyGB`, and adds WhereIsMyGB to the Start menu.
    A desktop icon and the `whereismygb` command on your PATH are optional (both unticked).
-3. WhereIsMyGB opens when setup finishes: pick a folder, scan, review the list and
-   move what you checked to the Recycle Bin.
+3. WhereIsMyGB opens when setup finishes. Pick a drive and follow [How to use it](#how-to-use-it).
 
 The previews are **not code-signed**. SmartScreen may show "Windows protected your PC":
 verify the download (below), then click **More info** and **Run anyway**. Smart App
@@ -121,11 +185,11 @@ Get-FileHash .\WhereIsMyGB-0.0.1-setup-x64.exe -Algorithm SHA256
 # Linux / macOS / Git Bash
 sha256sum -c SHA256SUMS --ignore-missing
 # GitHub CLI: checks the signature and that the file was built from this repository
-gh attestation verify WhereIsMyGB-0.0.1-setup-x64.exe --repo ggreing/whereismygb
-gh attestation verify whereismygb-0.0.1-win-x64.zip --repo ggreing/whereismygb
+gh attestation verify WhereIsMyGB-0.0.1-setup-x64.exe --repo ggreing/WhereIsMyGB
+gh attestation verify whereismygb-0.0.1-win-x64.zip --repo ggreing/WhereIsMyGB
 ```
 
-## Usage
+## Command line
 
 Shown with `uv run whereismygb` in a copy of this repository (requires Python 3.12+ and
 [uv](https://docs.astral.sh/uv/)); with the package or the exe installed, drop `uv run`.
@@ -171,6 +235,11 @@ libraries (LGPL-3.0) as separate files that you can replace.
 audit log of every move), separate from the program folder
 `%LOCALAPPDATA%\Programs\WhereIsMyGB`. Uninstalling removes only the program folder.
 `WHEREISMYGB_HOME` moves the data to another local folder.
+
+## Design documents
+
+- [Design document (Korean)](docs/DESIGN.md)
+- [Architecture Decision Records](docs/adr/README.md)
 
 ## Development quickstart
 

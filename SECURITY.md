@@ -36,7 +36,8 @@ Please report these privately:
 - Anything that sends data off the machine without consent, or sends unmasked paths or file
   contents to a remote AI provider.
 - API keys appearing in logs, configuration files or diagnostic bundles.
-- Tampered or unsigned release artifacts.
+- Tampered release artifacts: files that fail the `SHA256SUMS` or build-provenance check
+  (the v0.0.x previews are not code-signed yet, and that alone is not a vulnerability).
 
 Low-impact misclassifications that cannot cause data loss may use the public
 "Dangerous suggestion" issue form instead.

@@ -1,15 +1,15 @@
-# 설계 문서: Context-Aware Intelligent WhereIsMyGB
+# 설계 문서: WhereIsMyGB
 
-> 상태: **v0.3 (핵심 결정 승인)** · 2026-11-01
+> 상태: **v0.3 (핵심 결정 승인)** · 2026-11-01, 현재 코드에 맞춰 2026-12-10 갱신
 > 원안: [`../초기_기획.md`](../초기_기획.md) · 결정 기록: [`adr/`](adr/README.md) · 검토 반영 내역: 부록 B
-> 프로젝트 이름은 미정이며, 이 문서에서는 CLI 명령을 `<tool>`로 표기한다.
+> 프로젝트 이름은 WhereIsMyGB, 명령은 `whereismygb`다(ADR-0013). 이 문서의 `<tool>`은 `whereismygb`를 뜻한다.
 > 버전·가격·모델명처럼 시점에 따라 바뀌는 사실은 2026-11-01 조사 기준이다. `⚠ M0`로 표시한 항목은 검증 스파이크에서 실측으로 확정한다.
 
 ---
 
 ## 1. 개요
 
-로컬 디스크를 빠르게 스캔해서 **"무엇이 큰가"를 넘어 "이걸 지워도 되는가, 왜 그런가"를 설명**하는 Windows 우선 오픈소스 CLI 도구다.
+로컬 디스크를 빠르게 스캔해서 **"무엇이 큰가"를 넘어 "이걸 지워도 되는가, 왜 그런가"를 설명**하는 Windows 우선 오픈소스 도구다(데스크톱 창과 CLI, ADR-0010).
 
 - **판정은 결정론적 규칙 엔진이 맡는다.** 구조 보호 → 보호 목록 → YAML 규칙 순서로 판정한다. 중복 탐지는 v0.2 이후 추가한다.
 - **LLM은 조언만 한다.** 규칙으로 판정되지 않은 큰 폴더를 클러스터 단위 특징으로 요약해 분류하고 설명한다. LLM은 어떤 항목의 선택 가능 여부나 위험도도 바꿀 수 없다.
@@ -22,8 +22,8 @@
 |---|---|
 | 1차 사용자 | Windows 10 22H2 이상 또는 11 x64 사용자. 특히 개발자, AI/ML 사용자(node_modules, .venv, HF/Ollama 모델, Docker/WSL), 한국 사용자(카카오톡, 웨일, NPKI 보호) |
 | 플랫폼 티어 | **Tier 1**: Windows x64 (exe + PyPI)<br>**Tier 2**: Windows ARM64, macOS arm64, Linux x64 (PyPI). **읽기 전용**(scan/report/analyze)이며 `clean`은 플랫폼별 Fail-Closed 프로토콜이 생길 때까지 비활성 |
-| UI | CLI + Rich 출력 (TUI/GUI는 범위 밖) |
-| 배포 | PyPI (`uv tool install` / `pipx`) + Windows onedir zip (PyInstaller) |
+| UI | 데스크톱 창(PySide6, ADR-0010) + CLI(Rich 출력). TUI는 범위 밖 |
+| 배포 | Windows 설치 프로그램(Inno Setup) + PyPI (`uv tool install` / `pipx`) + Windows onedir zip(콘솔 전용, PyInstaller) |
 | 라이선스 | MIT |
 
 ### 1.2 비목표 (Non-goals)
@@ -59,7 +59,7 @@ ML·개발자 사용자가 지울 수 있는 큰 항목(HF 모델별, Ollama 모
    - LLM은 판정 테이블에 쓰기 권한 자체가 없다. LLM은 정렬과 설명에만 관여한다. 대량 선택(bulk select)은 규칙에서 나온 항목에만 허용한다.
 3. **Zero-Impact (실용판)**
    - 스캔은 메타데이터만 읽는다.
-   - 사용자가 기다리는 `scan`은 정상 우선순위로 돈다. 중복 해시와 LLM 같은 백그라운드 작업은 **스레드 단위 background mode**와 BELOW_NORMAL 우선순위, EcoQoS로 돌린다. `--gentle`을 주면 전체를 저우선으로 돌린다.
+   - 사용자가 기다리는 `scan`은 정상 우선순위로 돈다. 중복 해시와 LLM 같은 백그라운드 작업은 **스레드 단위 background mode**와 BELOW_NORMAL 우선순위, EcoQoS로 돌린다. `--gentle`을 주면 전체를 저우선으로 돌린다(v0.1: 옵션만 받고 아직 효과 없음).
    - 배터리로 동작 중이면 해시와 LLM을 일시정지하고 엔진을 종료한다.
 4. **Adaptive Execution**
    - 사전 점검(pre-flight)에서 매체(SSD/HDD/unknown/remote), 파일시스템, 여유 공간, 권한, 휴지통 한도를 평가한다. 그 결과로 스캔 전략, 동시성, 실행 계획을 정한다.
@@ -76,8 +76,8 @@ ML·개발자 사용자가 지울 수 있는 큰 항목(HF 모델별, Ollama 모
 ### 3.1 전체 구성
 
 ```
-                    ┌──────────────────────── CLI (Typer + Rich) ─────────────────────────┐
-                    │ scan · report · analyze · clean · history · model · config · doctor │
+                    ┌───────────────── CLI (Typer + Rich) · 창 (PySide6) ─────────────────┐
+                    │ scan · report · clean · history · doctor · gui                      │
                     └──────────────────────────────┬──────────────────────────────────────┘
                                                    │  (서비스 계층은 Typer를 import하지 않음)
                                                    │  데이터 디렉터리 단위 프로세스 락
@@ -105,33 +105,36 @@ ML·개발자 사용자가 지울 수 있는 큰 항목(HF 모델별, Ollama 모
 └───────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 3.2 모듈 구성 (예정)
+### 3.2 모듈 구성
 
 ```
 src/<pkg>/
   cli/        # Typer 앱과 Rich 렌더링 (얇은 계층). 선택자 문법, 출력 포맷
-  core/       # 도메인 모델, 설정, 경로 정체성(paths.py), 자기 소유 디렉터리, i18n, 프로세스 락
+  core/       # 도메인 모델, 경로 정체성(paths.py), 자기 소유 디렉터리, 프로세스 락
   platform/   # win32: 매체 감지, 볼륨/SUBST, 고정 드라이브 목록(drives.py, ADR-0011), 휴지통 상태·정책, known folder, sync root, 토큰, 우선순위
   scan/       # preflight, router, ScandirScanner, (Phase 2) MftScanner
   store/      # 스키마, 마이그레이션, writer thread, 보존 정책
   rules/      # 구조 보호와 보호 목록(코드), 템플릿 해석·검증, YAML 로더, 매처, 판정 병합
-    catalog/  # 내장 규칙 YAML (windows/, dev/, ml/, korea/)
+    catalog/  # 내장 규칙 YAML (apps, browser, dev, downloads, games, generic, korea, ml, windows)
   dedupe/     # (v0.2) 중복 탐지
-  analyze/    # 클러스터 선택, feature builder, 마스커, 작업 러너, 비용 가드
-  llm/        # LLMBackend, 어댑터, llama-server 수명주기, 모델 매니저
+  analyze/    # (비어 있음) 구현은 llm/과 session/advisory.py에 있다
+  doctor/     # 읽기 전용 진단과 내보내기
+  llm/        # feature builder, 마스커, 작업 러너, 비용 가드, LLMBackend 어댑터, llama-server 수명주기, 모델 매니저, AI 설정
   trash/      # 실행기, pre-flight, IFileOperation(pywin32), audit
   session/    # UI 중립 오케스트레이션: clean 실행(락·계획·한도·실행·요약, 여러 스캔에 걸친 이동), 실행 계획 (CLI와 GUI 공용, §10.5)
               #   drives.py 드라이브 선택, space.py 공간 보기, explain.py 설명·세 단계 등급 (§10.6, ADR-0011)
   gui/        # 데스크톱 GUI (PySide6, 선택 extra `gui`): Qt 없는 backend·presenter + 얇은 Qt 위젯 (§10.5)
-  locales/    # gettext ko/en
+  locales/    # 문자열 표 ko/en (파이썬 dict)
 ```
 
 ### 3.3 실행 흐름 (사용자 관점)
 
 ```
-$ <tool>                      # = scan (기본 범위) + report 요약 + "다음 단계" 안내
+$ <tool>                      # 도움말
+$ <tool> gui                  # 데스크톱 창 (설치 프로그램을 썼다면 시작 메뉴의 WhereIsMyGB)
+$ <tool> scan                 # 스캔과 규칙 판정 (기본 범위: 사용자 프로필)
 $ <tool> report               # 위험도별 요약, 회수 가능 용량(배타적/공유), 휴지통 한도, 실행 계획
-$ <tool> analyze              # 미분류 큰 폴더를 LLM으로 해석 (기본: 로컬 모델, 상위 20개)
+$ <tool> analyze              # (미구현: 지금은 창의 AI 세부 분류) 미분류 큰 폴더를 LLM으로 해석
 $ <tool> clean                # 미리보기 → 선택(타이핑) → 확인 → 휴지통 이동
 $ <tool> history              # 이동 기록과 휴지통 내 위치 (복원은 v0.1.x)
 ```
@@ -962,7 +965,7 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 - 〔AI 구현 결정〕 이름이 레이블 문자열이나 명령형 문장(`ignore previous`, `you are`, `"label":` 등)을 담으면 요청을 보내지 않고 그 자리에서 `unknown`으로 둔다.
 
 **백엔드 (§8.4)**
-- 〔AI 구현 결정〕 Claude: `client.beta.messages.create`, `output_config.effort = "low"`, `output_config.format` 원시 JSON 스키마(`messages.parse`는 pydantic이 필요해 쓰지 않는다). `thinking`은 보내지 않는다(Claude Opus 5.5에서 `disabled`와 `budget_tokens`는 400). 서버 측 거절 폴백 `fallbacks: "default"`(베타 `server-side-fallback-2026-07-01`)를 켜되 Claude Haiku 5.5에는 보내지 않는다. 재시도는 SDK에 맡긴다(`max_retries=4`). 비용은 `usage.iterations`가 있으면 시도마다 그 모델 가격으로, 가격을 모르는 폴백 모델은 표의 가장 비싼 가격으로 계산한다.
+- 〔AI 구현 결정〕 Claude: `client.beta.messages.create`, `output_config.effort = "low"`, `output_config.format` 원시 JSON 스키마(`messages.parse`는 pydantic이 필요해 쓰지 않는다). `thinking`은 보내지 않는다(Claude Opus 5.5에서 `disabled`와 `budget_tokens`는 400). 서버 측 거절 폴백 `fallbacks: "default"`(베타 `server-side-fallback-2026-07-01`)를 켜되 Claude Haiku 5.5에는 보내지 않는다. 재시도는 러너가 한다(SDK `max_retries=0`, 아래 구현 결정). 비용은 `usage.iterations`가 있으면 시도마다 그 모델 가격으로, 가격을 모르는 폴백 모델은 표의 가장 비싼 가격으로 계산한다.
 - 〔AI 구현 결정〕 OpenAI 호환: `POST <base>/v1/chat/completions`(기본 URL이 `/v1`이나 `/openai`로 끝나면 `/chat/completions`만 붙인다). 400·422 중 메시지가 `response_format`·스키마에 관한 것만 사다리를 내려간다. 재시도는 1초 시작, 최대 60초, 모두 5회, full jitter, `retry-after`(초)를 지킨다. API 키는 다른 컴퓨터로 평문 HTTP를 통해 보내지 않는다(`insecure`).
 - 〔AI 구현 결정〕 출력 스키마는 로컬이 단일 객체(`maxLength` 80 포함), 클라우드가 `{"items": [...]}`이며 클라우드는 공통 부분집합(길이 키워드 없음)을 보낸다. 검증은 pydantic 없이 손으로 한다.
 - 〔AI 구현 결정〕 가격을 모르는 모델은 사용자가 비용 상한을 직접 정했을 때만 쓰고, 그때는 표의 가장 비싼 가격을 가정한다. 비용 가드는 다음 요청의 최악 비용(입력 추정 + `max_tokens` 전부)이 상한을 넘기면 보내기 전에 멈춘다.
@@ -980,7 +983,7 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 **리뷰 반영 (2026-11-20) 〔AI 구현 결정〕**
 - 〔AI 구현 결정〕 확장자도 이름이다. `ext_top`의 확장자는 마스커를 거친다(`Masker.ext`): 마스킹할 때는 신원 값이 없고 1–8자 소문자·숫자일 때만 그대로 보내고, 그 밖은 `<EXT>`다. 번들 엔진에는 정리한 원문을 16자까지 보낸다. 확장자도 `suspicious_name` 검사를 받아(폴더 깊은 곳 파일의 확장자 포함) 걸리면 그 항목은 보내지 않고 `unknown`이다. 캐시 키에도 보낸 그대로의 확장자가 들어가고 `PROMPT_VERSION`을 2로 올렸다.
 - 〔AI 구현 결정〕 재시도는 러너가 한다. 백엔드는 요청마다 한 번만 시도한다(Claude SDK `max_retries=0`, OpenAI 호환 `max_attempts=1`). 번들이 아닌 백엔드는 `network`/`server`/`rate_limited`를 5번까지 지수 백오프(full jitter, 최대 60초, `retry-after` 우선)로 다시 하고, 기다리는 동안 취소되면 더 보내지 않는다. 번들 엔진은 다시 시도하지 않는다(시간 초과도). 실행의 취소 이벤트가 백엔드까지 가서, 진행 중인 요청은 도우미 스레드에 두고 곧바로 `cancelled`로 돌아온다(Windows에서는 막힌 소켓 읽기를 깰 수 없다; 버린 요청은 자기 시간 초과로 끝나고, 비용은 최악의 경우로 잡는다).
-- 〔AI 구현 결정〕 비용: `CostGuard.reserve`/`settle`(잠금)로 요청이 나가 있는 동안 최악의 경우를 예약한다. 실패한 시도도 최악의 경우로 잡고, 실제 비용이 최악의 경우보다 커도 그대로 센다. Claude의 최악의 경우에는 서버 측 폴백 시도(표의 가장 비싼 가격)를 더한다. GUI는 엔드포인트마다 가드 하나를 앱 세션 동안 쓴다(페이지를 다시 열어도, 버려진 실행이 아직 요청 중이어도 같은 한도). 설정 화면의 문구도 "비용 한도(앱을 켜 둔 동안 합계)"로 바꿨다.
+- 〔AI 구현 결정〕 비용: `CostGuard.reserve`/`settle`(잠금)로 요청이 나가 있는 동안 최악의 경우를 예약한다. 실패한 시도도 최악의 경우로 잡고, 실제 비용이 최악의 경우보다 커도 그대로 센다. Claude의 최악의 경우에는 서버 측 폴백 시도(표의 가장 비싼 가격)를 더한다. GUI는 엔드포인트마다 가드 하나를 앱 세션 동안 쓴다(페이지를 다시 열어도, 버려진 실행이 아직 요청 중이어도 같은 한도). 설정 화면은 "비용 한도" 아래에 이 합계 기준을 한 줄로 설명한다.
 - 〔AI 구현 결정〕 루프백은 URL 글자만으로 정한다: `127.0.0.0/8`, `::1`, `localhost`만 루프백이고 다른 이름은 모두 원격이다(DNS를 보지 않는다. 한 번 루프백으로 풀린 이름이 연결할 때 다른 곳으로 풀릴 수 있고, 동의 전에 조회하지 않기 위해서다).
 - 〔AI 구현 결정〕 OpenAI 호환 서버의 키는 URL의 origin마다 저장한다(`WhereIsMyGB/openai_compat/<scheme://host:port>`): 주소를 바꾸면 이전 키는 새 주소로 가지 않는다. 동의 기록도 provider와 origin(스킴·호스트·포트) 단위다. 동의 창은 키가 함께 간다고 적는다.
 - 〔AI 구현 결정〕 OpenAI 추론 모델: 스키마 문제가 아닌 400/422가 `max_tokens`나 `max_completion_tokens`를 말하면 한 번 `max_completion_tokens`로 바꾸고 출력 여유 1,024 토큰을 더해 다시 보낸다.
@@ -1023,14 +1026,21 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 
 | 명령 | 설명 |
 |---|---|
-| `<tool>` / `<tool> scan [PATH] [--dupes] [--analyze] [--gentle]` | 스캔과 규칙 판정, 요약 출력, 다음 단계 안내 |
-| `<tool> report [--risk ...] [--top N] [--plan] [--json]` | 요약, 회수 가능 용량(배타/공유), 휴지통 한도, 실행 계획, 스캔하지 못한 영역, 클라우드 전용 용량, 도구 자신의 사용 공간 |
-| `<tool> analyze [--backend local\|openai\|anthropic\|gemini\|compat] [--top N] [--show-payload] [--max-cost USD]` | 미분류 residual 클러스터를 LLM으로 해석 |
-| `<tool> clean [selectors] [--execute] [--yes] [--max-bytes N] [--allow-sync-root]` | 기본은 미리보기. `--execute`나 대화형 확인을 거쳐야 이동한다 |
+| `<tool> scan [PATH] [--workers N] [--include-sync-roots] [--gentle] [--plain] [--json]` | 스캔과 규칙 판정, 요약 출력, 다음 단계 안내. 인자 없는 `<tool>`은 도움말이다 |
+| `<tool> report [PATH] [--scan UID] [--risk ...] [--top N] [--plan] [--json] [--lang en\|ko] [--plain]` | 요약, 회수 가능 용량(배타/공유), 휴지통 한도, 실행 계획, 스캔하지 못한 영역, 클라우드 전용 용량, 도구 자신의 사용 공간 |
+| `<tool> clean [--risk ...] [--rule ID] [--category C] [--select H] [--exclude H] [--execute] [--yes] [--max-bytes N] [--max-items N] [--allow-sync-root] [--top N] [--lang en\|ko] [--plain]` | 기본은 미리보기. `--execute`나 대화형 확인을 거쳐야 이동한다 |
 | `<tool> history` | 이동 기록과 휴지통 위치 |
+| `<tool> doctor [--export PATH] [--volume X:]` | 환경 진단(v0.1 결정은 §10.4): CPU 명령어 셋, VC++ 런타임, LongPathsEnabled, 휴지통 상태와 정책, Storage Sense, UAC/권한, sync root, 템플릿 검증 결과, 로드된 사용자 규칙, 엔진·모델. `--export`는 마스킹된 진단 번들을 만든다 |
+| `<tool> gui [--lang en\|ko]` | 데스크톱 창을 연다(`gui` extra 필요, 콘솔 zip에는 없음) |
+
+아래 명령은 아직 없다(계획). AI 모델, 키, 설정은 지금 창의 "설정" 화면에서 다룬다(§10.5).
+
+| 명령 | 설명 |
+|---|---|
+| `<tool> analyze [--backend local\|openai\|anthropic\|gemini\|compat] [--top N] [--show-payload] [--max-cost USD]` | 미분류 residual 클러스터를 LLM으로 해석 |
 | `<tool> model list\|download\|import\|remove` | 모델 관리 |
 | `<tool> config get\|set\|set-key\|remove-key` | 설정과 키 관리 |
-| `<tool> doctor [--export PATH] [--volume X:]` | 환경 진단(v0.1 결정은 §10.4): CPU 명령어 셋, VC++ 런타임, LongPathsEnabled, 휴지통 상태와 정책, Storage Sense, UAC/권한, sync root, 템플릿 검증 결과, 로드된 사용자 규칙, 엔진·모델. `--export`는 마스킹된 진단 번들을 만든다 |
+| `<tool> scan --dupes` | 중복 탐지 |
 | `<tool> uninstall-data [--keep-models]` | §9.2 계약에 따른 정리 |
 
 ### 10.2 출력 원칙
@@ -1109,10 +1119,10 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
   - 스캔 이후 바뀐 항목은 `--yes`처럼 건너뛴다(항목별 재확인 창 없음).
   - `allow_sync_root`/`include_sync_roots`는 GUI에서 켤 수 없다.
   - 결과 화면을 보는 동안에는 잠금을 잡지 않는다. `report --plan`과 같은 방식이다.
-  - 실행이 예외로 멈추면(세션 거부: 관리자, Windows 아님; 실행기 시작 실패) backend가 `CleanSession.last_run`을 `MoveReport(summary, error)`로 돌려준다. 다른 프로세스가 잠금을 쥐고 있으면(`LockBusyError`) 아무것도 실행되지 않은 채 예외로 끝난다. 어느 쪽이든 제목은 "끝까지 하지 못했어요"가 되고, 진행 막대는 처리한 항목 수에 머물며, 그때까지 받은 결과로 경보와 "휴지통을 확인하세요" 상태를 보여 준다.
+  - 실행이 예외로 멈추면(세션 거부: 관리자, Windows 아님; 실행기 시작 실패) backend가 `CleanSession.last_run`을 `MoveReport(summary, error)`로 돌려준다. 다른 프로세스가 잠금을 쥐고 있으면(`LockBusyError`) 아무것도 실행되지 않은 채 예외로 끝난다. 어느 쪽이든 제목은 "끝나지 않음"이 되고, 진행 막대는 처리한 항목 수에 머물며, 그때까지 받은 결과로 경보와 "휴지통을 확인하세요" 상태를 보여 준다.
   - 결과 화면에서는 중단·시간 초과 항목 중 대상이 제자리에 있다고 확인되지 않은 것을 "휴지통을 확인하세요"로 표시한다. 영구 삭제 경보는 실제로 감지된 영구 삭제에만 띄운다. CLI와 같은 판정 순서(`session.clean.is_unfinished` → `is_alarm`)다.
 - 〔GUI 구현 결정〕 확인 창 내용과 동작은 다음과 같다.
-  - 제목 "N개를 휴지통으로 옮길까요?", 항목 목록(등급 칩과 이름, 크기. 6줄이 넘으면 스크롤), 이름을 붙인 두 크기, 사실 목록(휴지통을 비우기 전까지 되돌릴 수 있음, 휴지통을 비워야 그 드라이브에 공간이 생김, 저장소 센스의 자동 비움 일수), 볼륨별 휴지통 용량 문제(모자랄 때만), 직접 고른 확인 필요 항목 수를 보여 준다. 규칙 id는 보여 주지 않는다.
+  - 제목 "N개를 휴지통으로 옮길까요?", 항목 목록(LED + 등급, 이름, 크기. 6줄이 넘으면 스크롤), 이름을 붙인 두 크기, 사실 목록(휴지통을 비우기 전까지 되돌릴 수 있음, 휴지통을 비워야 그 드라이브에 공간이 생김, 저장소 센스의 자동 비움 일수), 볼륨별 휴지통 용량 문제(모자랄 때만), 직접 고른 확인 필요 항목 수를 보여 준다. 규칙 id는 보여 주지 않는다.
   - 두 크기: "휴지통에 들어갈 크기"는 CLI처럼 항목의 max(논리, 할당) 크기이고 휴지통 한도에 포함된다. 큰 작업 판정과 휴지통 용량 줄도 이 값을 쓴다. "확보 예상"은 결과 화면의 선택 합계와 같은 값(배타 할당 크기)이다. 이동 결과의 "옮긴 항목" 칸도 같은 "확보 예상"(배타 할당 크기) 값이다.
   - 휴지통 용량과 저장소 센스 조회는 작업 스레드("prepare")에서 하고, 끝나면 확인 창을 연다. 그동안 탐색 레일과 "휴지통으로 옮기기"는 잠긴다. 누르는 순간 결과의 나이를 다시 재서 24시간이 지났으면 확인 창 대신 배너를 보이고 버튼을 끈다(열어 둔 결과도 나이를 먹는다).
   - 이동 결과의 "옮기지 않은 항목"은 확인한 전체에서 옮긴 것을 뺀 수다. 잠금 충돌, 세션 거부, 실행기 중단처럼 결과가 오지 않은 항목도 들어가며, 그런 항목 수는 "차례가 오지 않았어요" 줄로 따로 알린다.
@@ -1123,7 +1133,7 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
   - 결과에 쓴 스캔 중 하나라도 24시간을 넘었다.
 
 **드라이브와 폴더 선택**
-- 〔GUI 구현 결정〕 홈은 드라이브 화면이다. 드라이브 목록은 `session.drives.drive_choices`로 작업 스레드에서 읽는다(최대 5초 막힘). 그동안 자리 표시 카드를 보여 준다. 검사할 수 없는 드라이브(지원하지 않는 파일 시스템, SUBST, 응답 없음, 읽을 수 없음)는 사유와 함께 회색 카드로 보여 주고 고를 수 없다. 처음에는 Windows 드라이브와 사용률 90% 이상인 드라이브가 골라져 있다.
+- 〔GUI 구현 결정〕 홈은 드라이브 화면이다. 드라이브 목록은 `session.drives.drive_choices`로 작업 스레드에서 읽는다(최대 5초 막힘). 그동안 자리 표시 띠를 보여 준다. 검사할 수 없는 드라이브(지원하지 않는 파일 시스템, SUBST, 응답 없음, 읽을 수 없음)는 자물쇠와 사유가 있는 낮은 띠로 보여 주고 고를 수 없다. 처음에는 Windows 드라이브와 사용률 90% 이상인 드라이브가 골라져 있다.
 - 〔GUI 구현 결정〕 고른 드라이브는 한 작업 안에서 차례로 스캔한다(`run_scan`, 드라이브마다 따로 잠금). 한 드라이브가 실패하면 그 카드에 사유를 적고 다음 드라이브를 계속한다. 하나라도 끝나면 "검사한 결과 보기"로 그 결과를 연다. 모두 성공하면 바로 결과 화면으로 간다. 취소는 지금 스캔을 멈추고 남은 드라이브를 시작하지 않는다(이미 끝난 드라이브의 스캔은 남는다).
 - 〔GUI 구현 결정〕 "지난 검사 결과 보기"는 고른 드라이브(없으면 모든 드라이브)의 현재 스캔으로 공간 보기를 연다.
 - 〔GUI 구현 결정〕 "특정 폴더만 검사…"는 예전 폴더 흐름을 그대로 쓴다. 메뉴에 추천 폴더(다운로드, `%SystemDrive%\dev`, `%USERPROFILE%\source\repos`, `%USERPROFILE%\dev`, `%USERPROFILE%\projects`, "내 프로필 전체(OneDrive 제외)")와 "폴더 고르기…"가 있다.
@@ -1143,7 +1153,7 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
   - 이동 중에는 창을 닫을 수 없다.
   - 〔GUI 구현 결정〕(리뷰 반영, 2026-11-09) 로그오프·종료, Restart Manager(설치 프로그램의 `CloseApplications=yes`), 업그레이드·제거가 이동을 끊지 못하게 한다. 세 장치는 모두 이동 중(`busy == "execute"`, `MainWindow.blocks_session_end`)에만 켜진다. 다른 상태에서는 닫기를 더 어렵게 만들지 않는다. 실제 Windows 함수는 Qt 플랫폼이 `windows`일 때만 부르고, offscreen 테스트와 다른 OS에서는 아무것도 부르지 않는다(`gui/shutdown.py`, Qt 없음).
     - 세션 종료: 앱에 `QAbstractNativeEventFilter`(`gui/app.session_end_filter`)를 설치한다. 이동 중이면 `WM_QUERYENDSESSION`(0x0011, 이벤트 형식 `windows_generic_MSG`, `message`는 MSG 포인터)을 소비하고 `(True, 0)`, 즉 FALSE로 답한다. Restart Manager도 같은 메시지(`ENDSESSION_CLOSEAPP`)를 보낸다. 그 밖에는 `(False, 0)`이라 Qt가 평소대로 처리한다. qtbase `qwindowscontext.cpp`의 창 프로시저는 이 필터를 Qt 자신의 `WM_QUERYENDSESSION` 처리보다 먼저 부른다. `commitDataRequest` + `QSessionManager.cancel()`은 쓰지 않는다. Qt 처리기는 세션 관리자가 "active"인 동안 캐시된 `wasCanceled()`를 돌려주고 `WM_ENDSESSION`이 와야 이를 풀기 때문에, 한 번 거부하면 이후의 로그오프·종료까지 계속 거부할 수 있다. 판단 로직(`blocks_query_end_session`, `message_id`)은 Qt 없이 시험한다. PySide6 6.12의 시그니처, MSG 해석, `(True, 0)` 반환은 자기 스레드 큐에 올린 WM_APP 메시지로 끝까지 확인한다.
-    - 차단 사유: 이동하는 동안 창 HWND에 `ShutdownBlockReasonCreate`로 사유("WhereIsMyGB가 항목을 휴지통으로 옮기는 중입니다…", `gui.execute.shutdown_reason` ko/en)를 등록하고, 끝나거나 실패·거부되면 `ShutdownBlockReasonDestroy`로 지운다(`ShutdownBlock`). 이 문구는 Windows의 로그오프·종료 차단 화면에만 나온다. 설치 프로그램은 이 문구를 보여 주지 않는다.
+    - 차단 사유: 이동하는 동안 창 HWND에 `ShutdownBlockReasonCreate`로 사유("WhereIsMyGB가 항목을 휴지통으로 옮기고 있어요. 끝날 때까지 기다려 주세요.", `gui.execute.shutdown_reason` ko/en)를 등록하고, 끝나거나 실패·거부되면 `ShutdownBlockReasonDestroy`로 지운다(`ShutdownBlock`). 이 문구는 Windows의 로그오프·종료 차단 화면에만 나온다. 설치 프로그램은 이 문구를 보여 주지 않는다.
     - 설치 프로그램: Restart Manager 거부만으로는 Inno가 멈추지 않는다(설치를 계속하고 `[InstallDelete]`가 잠기지 않은 번들 파일을 지운다). 그래서 이동하는 동안 이름 있는 뮤텍스 `WhereIsMyGB.MoveInProgress`(`MOVE_MUTEX_NAME`, 세션 이름 공간, `Global\` 없음)를 `CreateMutexW(NULL, FALSE, 이름)`로 만들어 쥐고, 끝나거나 실패·거부되거나 `finish_tasks`에서 `CloseHandle`로 닫는다(`MoveMutex`). 초기 소유자가 없으므로 해제할 것은 없고, 하나뿐인 핸들을 닫으면 뮤텍스가 사라진다. `.iss`의 확인은 §12에 정리했다.
     - 그래도 이벤트 루프가 돌아오면(`quit()` 등) `main()`은 `MainWindow.finish_tasks`로 실행기가 빌 때까지 기다린다. 이때 결과가 화면을 바꾸지 않게 하고(`closing`), 스캔은 취소하고, 이벤트를 처리하며 기다린다. 실행 중인 `QThread`는 파괴하지 않는다. 사용자가 "그래도 종료"를 고르면 프로세스는 죽을 수 있다. 그때는 §7.6대로 `after` 없는 `before`가 `history`에 "중단됨 - 휴지통을 확인하세요"로 나온다.
   - 작업은 한 번에 하나만 돈다. 기록과 진단도 마찬가지다(doctor의 잠금 검사가 스캔이나 이동과 겹치면 "다른 프로세스 실행 중"으로 실패시킬 수 있기 때문).
@@ -1160,25 +1170,25 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 - 〔GUI 구현 결정〕 "탐색기에서 열기"는 `ILCreateFromPathW` + `SHOpenFolderAndSelectItems`(ctypes, 필요하면 `CoInitializeEx`)로 연다. 명령줄을 만들지 않으므로 쉼표·공백이 든 이름이 다른 대상을 고르게 할 수 없다(`explorer /select,`는 쉼표에서 나눈다). 셸 호출이 실패하면 경로 전체를 따옴표로 감싼 `"<explorer.exe>" /select,"<경로>"` 원문 명령으로 대신한다(NTFS 이름에는 `"`가 없다). 읽기 전용이며, 동기화 폴더 항목과 보호·구조 항목에는 제공하지 않는다(상세 창의 "폴더 열기").
 - 〔GUI 구현 결정〕 진단·정보 화면은 타사 고지, LGPL-3.0 전문, 라이선스를 연다. 설치본(frozen)에서는 앱 폴더에 실린 파일을, 그 밖에는 현재 버전 태그(`v<버전>`)로 고정한 저장소 URL을 쓴다(`main`은 쓰지 않는다).
 - 〔GUI 구현 결정〕 콘솔 exe(`packaging/pyinstaller/whereismygb.spec`)는 `whereismygb.gui`, PySide6, shiboken6을 넣지 않는다. 그 exe에서 `whereismygb gui`를 실행하면 시작 메뉴의 WhereIsMyGB(`WhereIsMyGB-App.exe`)를 쓰라고 안내한다. GUI exe는 별도 빌드다(`whereismygb-app.spec`, §12).
-- 〔GUI 구현 결정〕(2026-11-11 화면 개편) 시각 체계는 `docs/UI-DESIGN.md`에 정리했다. 색은 모두 `gui/theme.py`의 토큰(밝은·어두운 두 벌, 승인된 시안의 값)이고, 표준 위젯은 그 토큰으로 만든 Qt 스타일 시트와 팔레트를, 직접 그리는 위젯(`gui/widgets.py`: 드라이브 카드, 등급 칸, 결과 행 델리게이트, 진행 막대, 단계 점, 탐색 레일)은 그리는 시점의 토큰을 쓴다. Windows 설정을 따라 실시간으로 바뀐다(`QStyleHints.colorScheme`과 `colorSchemeChanged`, `WHEREISMYGB_THEME=light|dark`로 덮어쓰기). 같은 스타일 시트를 다시 적용하지 않는다(모든 위젯을 다시 polish하는 비용).
-- 〔GUI 구현 결정〕 글꼴은 "Segoe UI Variable Text" → "Segoe UI" → "Malgun Gothic" 순서이고 크기는 포인트(px × 0.75)로 정해 12.5 px 같은 크기도 반올림하지 않는다. 크기 숫자는 표 숫자(`tnum`, Qt 6.7+)로 그린다.
+- 〔GUI 구현 결정〕(2026-11-22 화면 개편, ADR-0015) 시각 체계의 기준은 저장소 맨 위의 `DESIGN.md`이고, 화면 배치는 `docs/UI-DESIGN.md`에 있다. 색은 모두 `gui/theme.py`의 토큰(밝은·어두운 두 벌, `DESIGN.md`의 값)이고, 표준 위젯은 그 토큰으로 만든 Qt 스타일 시트와 팔레트를, 직접 그리는 위젯(`gui/widgets.py`: 드라이브 띠, 핀 1 표시, LED, 메모리 맵, 표 행, 칸으로 나눈 막대, 탐색 레일)은 그리는 시점의 토큰을 쓴다. Windows 설정을 따라 실시간으로 바뀐다(`QStyleHints.colorScheme`과 `colorSchemeChanged`, `WHEREISMYGB_THEME=light|dark`로 덮어쓰기). 같은 스타일 시트를 다시 적용하지 않는다(모든 위젯을 다시 polish하는 비용).
+- 〔GUI 구현 결정〕 본문 글꼴은 "Segoe UI Variable Text" → "Segoe UI" → "Malgun Gothic" 순서이고, 라벨·제목·버튼은 Bahnschrift SemiCondensed, 숫자는 Bahnschrift, 경로와 명령은 Cascadia Mono(→ Consolas)다. 크기는 포인트(px × 0.75)로 정해 12.5 px 같은 크기도 반올림하지 않는다. 크기 숫자는 표 숫자(`tnum`, Qt 6.7+)로 그린다.
 - 〔GUI 구현 결정〕 아이콘은 `gui/icons.py`(Qt 없음)의 24 격자 선 그림이다. SVG 경로의 부분 집합(`M L H V A Z`)을 점 목록으로 바꾸고(호는 짧은 선분으로) `QPainterPath`로 긋는다. 번들은 지금처럼 Qt Core/Gui/Widgets만 싣는다(QtSvg·이미지 파일 없음).
-- 〔GUI 구현 결정〕 등급은 언제나 글자와 아이콘으로 함께 보여 준다(안전: 원 안의 체크, 확인 필요: 원 안의 느낌표, 위험: 삼각형). 색만으로 구분하지 않는다. 기본 화면에는 규칙 id·판정 라벨·전체 경로를 쓰지 않고, 상세 창의 "자세히"에 둔다.
+- 〔GUI 구현 결정〕 등급은 언제나 네모 LED와 낱말(안전 / 확인 필요 / 위험)로 함께 보여 준다. 색만으로 구분하지 않는다. 기본 화면에는 규칙 id·판정 라벨·전체 경로를 쓰지 않고, 상세 창의 "자세히"에 둔다.
 - 〔GUI 구현 결정〕 포커스 링은 키보드로 옮긴 포커스(Tab, Shift+Tab, 단축키)에만 그린다. 드라이브 카드는 Space/Enter로, 결과 행은 Space로 체크한다.
-- 〔GUI 구현 결정〕 접근성: 드라이브 카드는 체크할 수 있는 버튼(`QAbstractButton`)이라 보조 기술이 체크 상태를 읽고, 접근 이름에도 "선택됨/선택 안 됨"을 붙인다. 결과 목록 모델은 `Qt.CheckStateRole`과 "선택됨 / 일부 선택됨 / 선택 안 됨 / 옮길 수 없음 / 항목을 하나씩 골라야 함"이 붙은 접근 텍스트를 내고, 체크가 바뀌면 갱신한다.
+- 〔GUI 구현 결정〕 접근성: 드라이브 띠는 체크할 수 있는 버튼(`QAbstractButton`)이라 보조 기술이 체크 상태를 읽고, 접근 이름에도 "선택됨/선택 안 됨"을 붙인다. 결과 목록 모델은 `Qt.CheckStateRole`과 "선택됨 / 일부 선택됨 / 선택 안 됨 / 옮길 수 없음 / 항목을 하나씩 골라야 함"이 붙은 접근 텍스트를 내고, 체크가 바뀌면 갱신한다.
 - 〔GUI 구현 결정〕 파일 시스템에서 온 글을 버튼·체크 상자·메뉴 이름에 쓸 때는 `&`를 `&&`로 바꾼다(그러지 않으면 "R&D"가 단축키 밑줄이 된 "RD"로 보인다).
 - 〔GUI 구현 결정〕 창은 `QStyleHints.colorSchemeChanged`에 바운드 메서드로 연결하고, 닫힐 때 연결을 끊는다.
 - 〔GUI 구현 결정〕 창이 좁으면(1120 px 미만) 탐색 레일이 아이콘만 남긴다(이름은 툴팁). 상세 창은 1200 px 미만에서 320 px로 줄어든다. 최소 크기는 900 × 620이다.
-- 〔GUI 구현 결정〕 화면 구성은 다음과 같다(2026-11-11 개편).
-  - 왼쪽 탐색 레일: WhereIsMyGB 표지, 드라이브 검사 / 검사 결과 / 정리 기록 / 진단 및 정보, 아래쪽 안내("확인한 항목만 휴지통으로 옮겨요. 영구 삭제는 하지 않아요."). 스캔과 이동 중에는 레일이 잠긴다. 결과가 없으면 "검사 결과"는 꺼져 있다.
-  - 드라이브: 드라이브 카드(이름, SSD/HDD, Windows 설치 드라이브, 남은 공간, 사용 막대와 "N GB 중 M GB 사용", 공간 부족, 마지막 검사), 동기화 폴더·USB·네트워크 드라이브를 검사하지 않는다는 안내, "특정 폴더만 검사…", "지난 검사 결과 보기", "드라이브 N개 검사 시작".
-  - 검사 중: 드라이브마다 카드(진행 막대, 확인한 폴더·파일·크기, 지금 폴더, 단계 "파일 목록 읽기 → 규칙으로 등급 매기기", 대기·완료·실패 상태), "검사 취소".
-  - 검사 결과: 제목 "공간을 많이 쓰는 항목 N개를 찾았어요"와 부제(드라이브, 미리 고른 수, 검사 시각), 드라이브 탭(남은 공간, 밑줄 탭), 등급 칸 셋(크기, 개수, 뜻; 누르면 필터), 알림(읽지 못한 폴더 수, 겹친 스캔, 목록에 넣지 않은 수), 크기순 목록(체크 상자 또는 자물쇠, 세부 분류 아이콘, 제목, "등급 · 세부 분류" 표시(아이콘 + 색 글자, 배경 없음)와 한 줄 설명, 크기와 비례 막대), 상세 창(무엇인가요 / 왜 이 등급인가요 / 이렇게 정리하세요, 복사할 명령, 폴더 열기, 안에서 큰 것 보기, 경로, 자세히), 아래 고정 막대("N개 선택 · 확보 예상 X", "휴지통으로 옮겨요. 휴지통을 비우면 공간이 생겨요.", "휴지통으로 옮기기").
+- 〔GUI 구현 결정〕 화면 구성은 다음과 같다(2026-11-22 개편).
+  - 왼쪽 탐색 레일: WhereIsMyGB 표지, 드라이브 / 검사 결과 / 정리 기록 / 설정 / 진단 및 정보(지금 화면은 금색 네모), 아래쪽 안내("확인한 항목만 휴지통으로 옮겨요. 영구 삭제는 하지 않아요."). 스캔과 이동 중에는 레일이 잠긴다. 결과가 없으면 "검사 결과"는 꺼져 있다.
+  - 드라이브: 드라이브 띠(이름, SSD/HDD, Windows 설치 드라이브, 남은 공간, 사용 막대와 "N GB 중 M GB 사용", 공간 부족, 마지막 검사), 동기화 폴더·USB·네트워크 드라이브를 검사하지 않는다는 안내, "특정 폴더만 검사…", "지난 검사 결과 보기", "드라이브 N개 검사".
+  - 검사 중: 드라이브마다 외곽선 구역(LED + 상태, 칸으로 나눈 진행 막대, 확인한 폴더·파일·크기, 지금 폴더, 단계 "파일 목록 읽기 → 규칙으로 등급 매기기", 대기·완료·실패 상태), "검사 취소".
+  - 검사 결과: 제목 "N개 · X GB"와 부제(드라이브, "안전 N개 미리 선택", 검사 시각), 드라이브 탭(남은 공간, 밑줄 탭), 메모리 맵(등급별 크기 비율)과 범례 셋(LED + 등급, 크기, 개수, 뜻; 누르면 필터), 알림(읽지 못한 폴더 수, 겹친 스캔, 목록에 넣지 않은 수), AI 줄, 크기순 표(체크 상자 또는 자물쇠, LED + 등급과 세부 분류, 이름과 한 줄 설명, 얇은 크기 막대, 크기), 상세 열(설명 / … 이유 / 정리 방법, 복사할 명령, 폴더 열기, 안에서 큰 것 보기, 경로, 자세히), 아래 고정 막대("N개 선택 · 확보 예상 X", "휴지통으로 옮겨요. 휴지통을 비우면 공간이 생겨요.", "휴지통으로 옮기기").
   - 확인 창(위).
-  - 이동 진행·결과: 진행 막대, 옮긴 항목과 옮기지 않은 항목의 개수·크기, 항목마다 결과 칩과 쉬운 말의 사유, 경보와 "휴지통 확인" 배너, 정리 기록 바로 가기.
+  - 이동 진행·결과: 진행 막대, 옮긴 항목과 옮기지 않은 항목의 개수·크기, 항목마다 LED + 결과 낱말과 쉬운 말의 사유, 경보와 "휴지통 확인" 배너, 정리 기록 바로 가기.
   - 정리 기록: 시각·결과·크기·원래 위치·휴지통에 있음(시각·결과·크기 열은 내용에 맞춰 잘리지 않음), 저장소 센스 줄.
-  - 진단 및 정보: 버전, Qt/PySide6 LGPL 고지와 라이선스 버튼, "진단 실행", 구역마다 카드(구역 제목, 상태 칩 정상/주의/문제/정보와 항목, 값, 힌트). 항목 이름은 GUI 전용의 쉬운 이름(`gui.doctor.<id>`: "긴 경로 지원", "관리자 권한으로 실행 중인지", "Visual C++ 런타임")이고, CLI `whereismygb doctor`의 이름은 그대로다.
-- 〔GUI 구현 결정〕 문구는 모두 `locales`의 `gui.*`(ko/en)다. 한국어는 해요체, 영어는 자연스러운 문장이다. GUI에서만 쓰는 `space.*`, `drives.*` 설명도 해요체로 바꿨다(CLI는 이 키를 쓰지 않는다). CLI의 `reason.*` 중 기술 용어가 든 것(`--select`, reparse point, file ID 등)은 `gui.reason.*`가 쉬운 말로 대신한다.
+  - 진단 및 정보: 버전, Qt/PySide6 LGPL 고지와 라이선스 버튼, "진단 실행", 구역마다 가는 선과 라벨(LED + 상태 낱말 정상/주의/문제/정보와 항목, 값, 힌트). 항목 이름은 GUI 전용의 쉬운 이름(`gui.doctor.<id>`: "긴 경로 지원", "관리자 권한으로 실행 중인지", "Visual C++ 런타임")이고, CLI `whereismygb doctor`의 이름은 그대로다.
+- 〔GUI 구현 결정〕 문구는 모두 `locales`의 `gui.*`(ko/en)다. 제목은 명사나 측정값, 문장은 해요체(영어는 짧은 문장)다(ADR-0015). GUI에서만 쓰는 `space.*`, `drives.*` 설명도 해요체로 바꿨다(CLI는 이 키를 쓰지 않는다). CLI의 `reason.*` 중 기술 용어가 든 것(`--select`, reparse point, file ID 등)은 `gui.reason.*`가 쉬운 말로 대신한다.
 
 
 **테스트**
@@ -1189,22 +1199,22 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 
 **AI 세부 분류 화면 (phase 3 slice B, 2026-11-20) 〔AI GUI 결정〕**
 - 〔AI GUI 결정〕 Qt 없는 경계 `gui/aiservice.py`(`AIService`: 설정, 키 상태, 모델 상태·다운로드·삭제, `prepare`, `grant_consent`, `run`, `check_idle`, `shutdown`)와 문구 `gui/aiview.py`, Qt 쪽 `gui/aicontrol.py`(`AIController`)·`gui/aiwidgets.py`(설정 화면, 동의 창 둘, 결과 화면의 AI 줄)로 나눴다. 실제 구현 `SystemAIService`는 slice A의 `llm/*`만 부른다. 백엔드에 `ai_service()`가 없으면(테스트, `--smoke`) 디스크를 건드리지 않는 `NullAIService`를 쓴다.
-- 〔AI GUI 결정〕 탐색 레일에 "설정"을 더했다(정리 기록과 진단 및 정보 사이, 아이콘은 슬라이더 둘). 설정 화면의 "AI 세부 분류" 구역: 켜기 체크 상자(기본 꺼짐)와 "규칙이 설명하지 못하는 100 MB 이상 항목에 'AI 추정' 설명을 붙입니다. 등급과 선택은 바뀌지 않습니다.", AI 고르기(직접 그린 둥근 라디오: 체크 상자와 헷갈리지 않게 원과 점, 알약 모양 없음) "내 PC에서 (내장 AI, 기본)" / "Claude (내 API 키)" / "OpenAI 호환 서버 (고급)", 고른 쪽의 세부 칸. 바꾸면 그 자리에서 `llm/settings.py`로 저장한다.
+- 〔AI GUI 결정〕 탐색 레일에 "설정"을 더했다(정리 기록과 진단 및 정보 사이, 아이콘은 슬라이더 둘). 설정 화면의 "AI 세부 분류" 구역: 켜기 체크 상자(기본 꺼짐)와 "규칙이 설명하지 못하는 100 MB 이상 항목에 'AI 추정' 설명을 붙여요. 등급과 선택은 바뀌지 않아요.", AI 고르기(직접 그린 둥근 라디오: 체크 상자와 헷갈리지 않게 원과 점, 알약 모양 없음) "내 PC에서 (내장 AI, 기본)" / "Claude (내 API 키)" / "OpenAI 호환 서버 (고급)", 고른 쪽의 세부 칸. 바꾸면 그 자리에서 `llm/settings.py`로 저장한다.
   - 내장 AI: 모델 이름(RAM으로 고른 기본 모델), 상태(설치 안 됨 / 내려받다 멈춤 / 설치됨 · 크기), 위치, "모델 내려받기"(멈춘 다운로드면 "이어서 내려받기"), "모델 지우기 (X 확보)", "위치 바꾸기"(폴더 고르기, 상위 폴더만 받아 `whereismygb-models` 아래에 둔다; `validate_override_root`로 먼저 확인). 모델이나 받다 만 파일이 있으면 "위치 바꾸기"는 꺼지고 "다른 곳에 두려면 먼저 모델을 지워 주세요."를 보인다(옮긴 뒤 1.3 GB가 버려지는 일이 없게). 상태를 읽을 때는 폴더를 만들지 않고, 다운로드를 시작할 때만 소유 표식과 함께 만든다. 엔진이 없으면 그 안내(`ai.engine.missing_engine`)를 보인다.
   - 다운로드 동의 창: 모델 이름, 크기, 라이선스(Apache-2.0)와 "모델 페이지" 링크, 저장 위치, 그 드라이브의 여유 공간, "huggingface.co에서 한 번만 내려받아요". 공간이 모자라면(남은 바이트 + 1 GiB) 내려받기 버튼이 꺼진다. 취소가 기본 버튼이다. 진행 막대(최대 1,000번만 갱신), 취소, 쉬운 오류 문장(`ai.model.*`: 공간 부족, 연결, 손상)을 보여 준다.
   - Claude: 비밀번호 입력란, "저장"/"지우기", 상태는 "저장됨"/"저장된 키 없음"뿐이다. 저장한 키는 입력란에서 바로 지우고 다시 읽어 보여 주지 않는다(`keystore.has_key`만 쓴다). 모델 목록은 가격표의 선택 가능 모델을 비싼 순서로 "Claude Opus 5.5 · 100만 토큰당 입력 $4 / 출력 $20"처럼 보여 준다(기본 `claude-opus-5-5`). 비용 한도(기본 $1.00; 바꾸면 `cost_cap_explicit`), "보내기 전에 경로를 가려요" 한 줄, SDK가 없으면 그 안내.
-  - OpenAI 호환: 서버 주소, 모델 이름, 선택 API 키(주소마다 따로 저장; 주소가 없으면 입력란이 꺼진다), "이 PC의 서버로 보낼 때도 가려서 보내요".
-- 〔AI GUI 결정〕 결과 화면: 등급 칸 아래, 목록 위에 AI 줄 하나(`AIStrip`, 아이콘 + 글, 다시 만들지 않고 글만 바꾼다).
+  - OpenAI 호환: 서버 주소, 모델 이름, 선택 API 키(주소마다 따로 저장; 주소가 없으면 입력란이 꺼진다), 이 PC의 서버로 보낼 때도 폴더 정보를 가려서 보낸다는 안내.
+- 〔AI GUI 결정〕 결과 화면: 메모리 맵 범례와 알림 아래, 표 위에 AI 줄 하나(`AIStrip`, 테두리가 있는 "AI" 꼬리표 + 글, 다시 만들지 않고 글만 바꾼다).
   - AI 꺼짐이고 후보(`llm.features.is_candidate`, 이번 세션에 옮긴 것 제외)가 있으면 "규칙이 설명하지 못하는 큰 항목 N개 (합계 X). AI 세부 분류를 켜면 무엇인지 추정해 드려요. [설정 열기] [×]". 닫으면 이번 세션 동안 다시 보이지 않는다. AI를 끄면 이미 붙인 AI 표시도 지운다.
   - AI 켜짐: 결과를 보여 준 뒤 작업 스레드에서 `prepare`(이번 세션에 휴지통으로 옮긴 항목은 빼고; 내장 엔진은 캐시에 없는 항목이 있을 때만 이때 처음 시작, 실행의 취소 이벤트를 받은 백엔드 생성, 동의 확인; 아무것도 보내지 않음) → 필요하면 동의 창 → `run`. 줄에는 "AI가 항목 N개를 살펴보는 중 · k/N [중지]". 결과가 하나 올 때마다 `ResultsModel.apply_advisory`가 그 행만 바꾸고 목록은 그 행에만 `dataChanged`를 낸다(모델 리셋 없음). 현재 행이면 상세 창만 다시 만든다. 캐시 결과는 바로 온다.
   - 다른 화면으로 가거나 새 결과를 열거나 창을 닫으면 실행을 버린다(취소 신호, 늦게 온 결과는 세대 번호로 버림; 이미 받은 결과는 `state.db` 캐시에 있으므로 돌아오면 다시 시작해 바로 보인다). "중지"로 멈추면 같은 결과에서 저절로 다시 시작하지 않는다. 설정·키·모델이 바뀌면 다음 방문에 다시 돈다.
   - 오류는 한 줄 "AI를 쓸 수 없어 규칙 결과만 보여 드려요"와 "자세히"(원인 문장: `ai.engine.*`, `ai.error.*`, `ai.status.*`). 모델이 없거나 키가 없으면 실패가 아니라 설정 문제로 보고 "설정 열기"를 보인다. 나머지 기능은 그대로 동작한다.
 - 〔AI GUI 결정〕 클라우드·원격(번들 엔진이 아닌 모든 엔드포인트, loopback 포함) 첫 사용 동의 창: provider와 host, 보낼 항목 수와 요청 수, 최악 비용과 한도(로컬 서버는 "무료"), `preview_payload()`의 **첫 요청 그대로**(읽기 전용 고정폭 상자, 사용자의 데이터가 시작하는 곳으로 스크롤; 시스템 프롬프트도 위에 그대로 있다), "서비스 주소마다 한 번만 물어봐요". 취소가 기본 버튼이다. 동의하면 작업 스레드가 `ConsentStore.grant(provider, host, privacy)`를 쓰고 실행한다. 거절하면 아무것도 보내지 않고 설정이 바뀔 때까지 다시 묻지 않는다. 러너도 동의 기록 없이는 보내지 않는다(이중 확인). 비용 추정을 위해 `llm.runner.estimate_cost(plan, backend, lang)`을 더했다(slice A에 추가한 유일한 함수).
-- 〔AI GUI 결정〕 행 표시: AI가 설명한 행은 등급 표시를 "확인 필요"만 남기고, 그 옆에 "AI 추정 · 다시 만들어지는 캐시"를 정보색(`info_text`), 600 굵기, 반짝임 아이콘(`icons.ai`, 등급 아이콘처럼 선 그림)으로 그린다. 배경·알약 없음. 상세 창에는 "무엇인가요?" 아래에 조용한 메모 상자 "AI 추정 (참고용)": AI 표시, 설명(템플릿 + 확신 + 모델의 짧은 이유; 등급 문장은 고정 문장과 겹치지 않게 뺐다), 고정 문장 "등급과 선택은 규칙이 정해요. AI는 설명만 붙여요." 상세 창은 스크롤되므로 상자가 잘리지 않는다.
+- 〔AI GUI 결정〕 행 표시: AI가 설명한 행은 등급 표시를 "확인 필요"만 남기고, 이름 아래 설명 앞에 "AI 추정 · 다시 만들어지는 캐시"를 중립색(`info_text`), 600 굵기로 그린다. 아이콘·배경·알약 없음. 상세 열에는 "설명" 아래에 가는 테두리 상자 "AI 추정 (참고용)": AI 표시, 설명(템플릿 + 확신 + 모델의 짧은 이유; 등급 문장은 고정 문장과 겹치지 않게 뺐다), 고정 문장 "등급과 선택은 규칙이 정해요. AI는 설명만 붙여요." 상세 창은 스크롤되므로 상자가 잘리지 않는다.
 - 〔AI GUI 결정〕 AI 글이 등급·선택·일괄 선택·계획·확인 창에 들어갈 길이 없게 했다. `ResultsModel`은 AI가 바꾼 항목을 표시용 행에만 쓰고, 선택·합계·`confirm()`·`titles()`는 규칙 항목(`_items`, `view`)만 읽는다. 테스트가 AI 결과 전후의 등급·선택·행 상태·합계·확인 핸들이 같음과, 확인 창의 모든 글에 AI 글이 없음을 확인한다.
 - 〔AI GUI 결정〕 스레드: AI 작업(엔진 시작, 실행, 모델 다운로드·삭제, 유휴 검사)은 `tasks.DaemonRunner`(파이썬 daemon 스레드 + GUI 스레드의 중계 `QObject`, queued 시그널)로 돌린다. 창의 `busy` 자리를 차지하지 않으므로 스캔·이동과 함께 돌 수 있고, 창을 닫을 때 기다리지 않는다(취소만 알린다; `state.db`는 짧은 트랜잭션, 다운로드는 `.part`로 이어받기). 닫을 때와 `finish_tasks`에서 엔진을 daemon 스레드로 멈추고 최대 2초만 기다린다(Job Object가 앱과 함께 엔진을 끝낸다). 60초마다 `QTimer`가 실행 중이 아닐 때만 `check_idle`을 작업 스레드에서 부른다. 서비스는 실행 중에는 엔진을 끄지 않고, 결과마다 `touch()`한다.
 - 〔AI GUI 결정〕 한도·단위: 모델 크기는 앱 전체와 같이 1024 단위로 보인다(1,280,835,840 바이트 = "1.2 GB").
-- 〔AI GUI 결정〕 설치 프로그램: 창에는 `cloud` extra(Claude SDK와 의존성 15개)를 넣고 `whereismygb.exe`에는 넣지 않는다. `build_installer.py`가 고정한 llama.cpp b12360 zip을 받아(크기·SHA-256, `build/cache`에 재사용, 불일치면 중단) `llama-server.exe`와 그 import 폐포, CPU 백엔드 14개, 라이선스만 `engine\`에 넣고 `--version`으로 시작을 확인한다. `--smoke`는 Claude 클라이언트를 오프라인으로 만들어 보고 엔진 위치를 보고한다.
+- 〔AI GUI 결정〕 설치 프로그램: 창에는 `cloud` extra(Claude SDK와 의존성 15개)를 넣고 `whereismygb.exe`에는 넣지 않는다. 단, pydantic과 그 의존성 넷은 Typer 0.28부터 쓰므로 `whereismygb.exe`에도 들어간다. `build_installer.py`가 고정한 llama.cpp b12360 zip을 받아(크기·SHA-256, `build/cache`에 재사용, 불일치면 중단) `llama-server.exe`와 그 import 폐포, CPU 백엔드 14개, 라이선스만 `engine\`에 넣고 `--version`으로 시작을 확인한다. `--smoke`는 Claude 클라이언트를 오프라인으로 만들어 보고 엔진 위치를 보고한다.
 - 〔AI GUI 결정〕 테스트: `tests/test_gui_ai.py`(가짜 `AIService`, 인라인 실행기와 실제 `DaemonRunner`), 격리된 데이터 폴더 위의 `SystemAIService`(가짜 키·엔진·백엔드·다운로더; 제작한 스캔에서 원격 백엔드가 동의 전에는 요청을 하나도 받지 않음), 설치 프로그램 테스트(엔진 고정값, 재사용·거부, 파일 선택, 문구). 화면 확인은 `capture_gui.py`의 `ai-*` 화면(가짜 키, 엔진·다운로더 없음, 호출되지 않는 원격 백엔드로 만든 실제 미리보기, 꾸민 AI 결과).
 
 
@@ -1244,13 +1254,13 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 | scan.db | 100만 엔트리당 약 0.3 GB 이하(축약 후). 여유 공간이 1 GB 미만이면 집계 전용 모드 |
 | 텔레메트리 | 없음 |
 | 업데이트 | 자동 업데이트 없음. `uv tool upgrade`, 새 zip, (Phase 3) winget. `update --check`는 옵트인 |
-| Python | `>=3.12`. CI는 3.12/3.13/3.14, exe는 3.13 |
+| Python | `>=3.12`. CI는 3.12/3.13/3.14와 3.15(실패 허용), exe는 3.13 |
 
 ---
 
 ## 12. 빌드, 배포, 품질
 
-- **도구**: uv, hatchling(src layout), ruff, mypy strict(core), pytest, Typer(`>=0.27,<0.28`) + Rich, pywin32(버전 고정).
+- **도구**: uv, hatchling(src layout), ruff, mypy strict(`src` 전체), pytest, Typer(`>=0.27,<0.30`) + Rich, pywin32(버전 고정).
 - **테스트**:
   - 단위: pyfakefs로 규칙 엔진 테스트.
   - 통합: `tmp_path`로 실제 scandir, SQLite, 실행기 테스트. junction·symlink 순환, 긴 경로, 잠긴 파일, 권한 거부, 한글 파일명, WOF 압축 파일 포함.
@@ -1266,22 +1276,22 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
     - SmartScreen: "추가 정보 → 실행"으로 진행 가능.
     - **Smart App Control**: 강제 모드에서는 우회 방법이 없다. 서명되지 않은 exe는 실행되지 않는다. 이 경우 PyPI 설치를 쓰고, 엔진은 Ollama 연동으로 대체한다.
 - **Windows 설치 프로그램** (ADR-0010, 2026-11-08) 〔설치 프로그램 구현 결정〕
-  - 〔설치 프로그램 구현 결정〕 `packaging/pyinstaller/whereismygb-app.spec`이 onedir 폴더 하나(`dist/pyinstaller/WhereIsMyGB/`)에 exe 두 개를 만든다. 창 모드 `WhereIsMyGB-App.exe`(console=False, 앱 아이콘, 버전 리소스)와 콘솔 `whereismygb.exe`가 `_internal/`을 함께 쓴다. exe마다 PYZ 아카이브가 따로 있고, `whereismygb.exe`의 분석은 `whereismygb.spec`과 같다(GUI_EXCLUDES). 따라서 Qt DLL이 옆에 있어도 `whereismygb.exe`는 Qt를 import하지 않는다. `check_exe.py`가 `whereismygb.exe` 아카이브에 `PySide6`·`shiboken6`·`whereismygb.gui` 모듈이 없는지 확인한다. 독립 콘솔 zip은 지금처럼 `whereismygb.spec`으로 따로 만들며 Qt가 전혀 없다. 설치 사용자도 `whereismygb`를 쓸 수 있게 하려고 한 폴더에 묶었다.
-  - 〔설치 프로그램 구현 결정〕 Qt는 QtCore/QtGui/QtWidgets만 남긴다(`spec_common.trim_qt`). 플러그인은 `platforms/qwindows`(실제 창), `platforms/qoffscreen`(빌드 스모크 테스트), `imageformats/qico`(창 아이콘)뿐이다. Fusion 스타일은 QtWidgets에 들어 있어 `styles/`가 필요 없다. 앱이 Qt 번역을 불러오지 않으므로(문구는 `locales`, 폴더 선택은 Windows 기본 대화 상자) `translations/`도 뺀다. `opengl32sw.dll`, Qt 도구, QML도 뺀다. 실측: onedir 75.9 MiB(79,603,325바이트, 파일 213개; Qt6Core 10.0 MB, Qt6Gui 9.2 MB, Qt6Widgets 6.2 MB, PySide6 바인딩 11.8 MB). 같은 파일을 LZMA2(solid, 최대)로 압축하면 22.8 MiB이므로 설치 프로그램은 약 23–25 MB로 예상한다(ISCC 실측은 CI에서).
+  - 〔설치 프로그램 구현 결정〕 `packaging/pyinstaller/whereismygb-app.spec`이 onedir 폴더 하나(`dist/pyinstaller/WhereIsMyGB/`)에 exe 두 개를 만든다. 창 모드 `WhereIsMyGB-App.exe`(console=False, 앱 아이콘, 버전 리소스)와 콘솔 `whereismygb.exe`가 `_internal/`을 함께 쓴다. exe마다 PYZ 아카이브가 따로 있고, `whereismygb.exe`의 분석은 `whereismygb.spec`과 같다(GUI_EXCLUDES에 더해 CLOUD_EXCLUDES로 `anthropic`을 뺀다). 따라서 Qt DLL이 옆에 있어도 `whereismygb.exe`는 Qt를 import하지 않는다. `check_exe.py`가 `whereismygb.exe` 아카이브에 `PySide6`·`shiboken6`·`whereismygb.gui` 모듈이 없는지 확인한다. 독립 콘솔 zip은 지금처럼 `whereismygb.spec`으로 따로 만들며 Qt가 전혀 없다. 설치 사용자도 `whereismygb`를 쓸 수 있게 하려고 한 폴더에 묶었다.
+  - 〔설치 프로그램 구현 결정〕 Qt는 QtCore/QtGui/QtWidgets만 남긴다(`spec_common.trim_qt`). 플러그인은 `platforms/qwindows`(실제 창), `platforms/qoffscreen`(빌드 스모크 테스트), `imageformats/qico`(창 아이콘)뿐이다. Fusion 스타일은 QtWidgets에 들어 있어 `styles/`가 필요 없다. 앱이 Qt 번역을 불러오지 않으므로(문구는 `locales`, 폴더 선택은 Windows 기본 대화 상자) `translations/`도 뺀다. `opengl32sw.dll`, Qt 도구, QML도 뺀다. 2026-11-08 실측(AI 엔진과 Claude SDK를 넣기 전): onedir 75.9 MiB(79,603,325바이트, 파일 213개; Qt6Core 10.0 MB, Qt6Gui 9.2 MB, Qt6Widgets 6.2 MB, PySide6 바인딩 11.8 MB). 같은 파일을 LZMA2(solid, 최대)로 압축하면 22.8 MiB이므로 설치 프로그램은 약 23–25 MB로 예상한다(ISCC 실측은 CI에서).
   - 〔설치 프로그램 구현 결정〕 Inno Setup 6(`packaging/installer/whereismygb.iss`). `PrivilegesRequired=lowest`(권한 선택 창 없음), `{autopf}\WhereIsMyGB`(= `%LOCALAPPDATA%\Programs\WhereIsMyGB`), x64compatible, Windows 10 이상, 영어·한국어·일본어. 시작 메뉴 바로 가기(AppUserModelID = 앱의 `APP_ID`), 바탕 화면 아이콘과 "`whereismygb`를 PATH에 추가(현재 사용자)"는 체크 해제된 선택 작업이다. 설치가 끝나면 앱을 연다. AppId GUID는 고정이며 테스트로 지킨다.
   - 〔설치 프로그램 구현 결정〕 레지스트리는 Inno의 HKCU 제거 항목과, 사용자가 고른 경우 `HKCU\Environment`의 `Path`뿐이다. PATH는 `[Registry]`가 아니라 `[Code]`에서 항목 단위로 다룬다(값 전체를 지우는 `uninsdeletevalue`를 쓰면 사용자의 PATH가 사라진다). 설치 때 `{app}` 항목을 더하고, 제거할 때 그 항목만 빼고 나머지는 그대로 다시 쓴 뒤 `WM_SETTINGCHANGE`를 보낸다(설치 때는 `ChangesEnvironment=yes`). 〔설치 프로그램 구현 결정〕(리뷰 반영, 2026-11-09) `{app}`이 유일한 항목이어서 남는 것이 없으면(`Kept = ''`) 빈 문자열을 쓰지 않는다. 대신 `RegDeleteValue(HKCU, 'Environment', 'Path')`로 값을 지운다. 빈 사용자 `Path` 값이 제거 뒤에 남지 않게 하려는 것이다. `{app}` 항목이 없었으면 아무것도 쓰거나 지우지 않는다. HKLM은 쓰지 않는다.
-  - 〔설치 프로그램 구현 결정〕 제거는 `{app}`에 설치한 파일만 지운다. `[UninstallDelete]`가 없고, `{app}` 밖의 것은 지우지 않는다. 데이터 폴더(`%LOCALAPPDATA%\WhereIsMyGB`: scan.db, audit.jsonl)는 §9.2 계약대로 남기고, 제거 프로그램이 그 위치를 알려 준다. 업그레이드 때는 `CloseApplications`(Restart Manager)로 실행 중인 앱을 닫고, `{app}\WhereIsMyGB-App.exe`가 이미 있을 때만 `{app}\_internal`을 먼저 지워 예전 번들 파일이 남지 않게 한다. 〔설치 프로그램 구현 결정〕(리뷰 반영, 2026-11-09) 이동 중에는 업그레이드·제거를 하지 않는다. 앱은 이동하는 동안 세션 뮤텍스 `WhereIsMyGB.MoveInProgress`를 쥔다(§10.5, `.iss`의 `#define MoveMutex`와 같음을 테스트가 확인). `AppMutex`로 설치·제거 프로그램이 시작할 때 확인하고, 있으면 "항목을 휴지통으로 옮기는 중" 문구(`SetupAppRunningError`·`UninstallAppRunningError`를 en/ko/ja로 바꿈)와 확인(다시 시도)·취소를 보여 준다. 마법사를 여는 동안 이동이 시작될 수 있으므로 `PrepareToInstall`에서 `CheckForMutexes`로 다시 확인하고, 있으면 "끝날 때까지 기다린 다음 설치 프로그램을 다시 실행하세요"(`MoveInProgress`, en/ko/ja)로 설치 준비 페이지에서 멈춘다. 이 함수는 Inno 문서대로 `CloseApplications`의 사용 중 파일 검사보다 먼저 불리므로 `[InstallDelete]`보다 앞선다. 제거는 `InitializeUninstall`에서 같은 확인을 하고, 있으면 `SuppressibleMsgBox`(`MoveInProgressUninstall`)를 띄운 뒤 False를 돌려준다.
+  - 〔설치 프로그램 구현 결정〕 제거는 `{app}`에 설치한 파일만 지운다. `[UninstallDelete]`가 없고, `{app}` 밖의 것은 지우지 않는다. 데이터 폴더(`%LOCALAPPDATA%\WhereIsMyGB`: scan.db, audit.jsonl)는 §9.2 계약대로 남기고, 제거 프로그램이 그 위치를 알려 준다. 업그레이드 때는 `CloseApplications`(Restart Manager)로 실행 중인 앱을 닫고, `{app}\WhereIsMyGB-App.exe`가 이미 있을 때만 `{app}\_internal`과 `{app}\engine`을 먼저 지워 예전 번들 파일이 남지 않게 한다. 〔설치 프로그램 구현 결정〕(리뷰 반영, 2026-11-09) 이동 중에는 업그레이드·제거를 하지 않는다. 앱은 이동하는 동안 세션 뮤텍스 `WhereIsMyGB.MoveInProgress`를 쥔다(§10.5, `.iss`의 `#define MoveMutex`와 같음을 테스트가 확인). `AppMutex`로 설치·제거 프로그램이 시작할 때 확인하고, 있으면 "항목을 휴지통으로 옮기는 중" 문구(`SetupAppRunningError`·`UninstallAppRunningError`를 en/ko/ja로 바꿈)와 확인(다시 시도)·취소를 보여 준다. 마법사를 여는 동안 이동이 시작될 수 있으므로 `PrepareToInstall`에서 `CheckForMutexes`로 다시 확인하고, 있으면 "끝날 때까지 기다린 다음 설치 프로그램을 다시 실행하세요"(`MoveInProgress`, en/ko/ja)로 설치 준비 페이지에서 멈춘다. 이 함수는 Inno 문서대로 `CloseApplications`의 사용 중 파일 검사보다 먼저 불리므로 `[InstallDelete]`보다 앞선다. 제거는 `InitializeUninstall`에서 같은 확인을 하고, 있으면 `SuppressibleMsgBox`(`MoveInProgressUninstall`)를 띄운 뒤 False를 돌려준다.
   - 〔설치 프로그램 구현 결정〕(2026-11-12, ADR-0012) 이전 이름으로 설치된 것을 업그레이드할 때: `AppId`는 그대로라 같은 앱으로 보고 옆에 따로 설치하지 않는다. `UsePreviousAppDir=not IsLegacyInstall`로 그 경우에만 이전 폴더 대신 `{autopf}\WhereIsMyGB`에 설치한다(이후 업그레이드는 폴더를 그대로 쓴다). 이전 폴더는 Inno가 이 AppId로 HKCU에 쓴 제거 키의 `Inno Setup: App Path`에서 읽기만 하고, 그 안에 예전 exe가 있을 때만 인정한다. `[InstallDelete]`는 그 폴더의 예전 앱 파일(두 exe, `_internal\`, `unins000.exe`/`.dat`)만 이름으로 지우고, 폴더는 비었을 때만 지운다(`dirifempty`). 바로 가기는 예전 이름의 시작 메뉴·바탕 화면 `.lnk` 두 파일만 지운다. 예전 폴더의 PATH 항목도 빼고, `AppMutex`·`MoveInProgress`는 예전 앱의 뮤텍스도 확인한다. 예전 데이터 폴더는 건드리지 않고 마침 화면이 그 위치를 알려 준다. 새 앱은 스캔 결과와 기록 없이 시작한다. 이름과 경로의 대응표는 ADR-0012에 있다.
   - 〔설치 프로그램 구현 결정〕 마법사 순서: 언어 → 환영(현재 사용자만, 관리자 불필요, 휴지통 이동만, 네트워크 전송 없음) → 라이선스 → 설치 전 안내 → 설치 위치(필요한 디스크 공간 표시) → 추가 작업 → 설치 준비 → 완료(앱 실행). 라이선스와 안내문은 언어마다 `packaging/installer/docs/`의 파일이다(UTF-8 BOM, `[Languages]`의 `LicenseFile`·`InfoBeforeFile`).
-    - 라이선스 페이지(`license-<lang>.txt`): 해당 언어의 MIT 요약(법적 효력은 영어 원문), 함께 설치되는 제3자 구성요소와 라이선스(Qt/PySide6/shiboken6 LGPL-3.0과 소스 위치, Python, pywin32, MSVC 런타임, PyInstaller 부트로더, Inno Setup), 그리고 `LICENSE`와 같은 MIT 원문. 원문이 같은지는 테스트가 확인한다.
-    - 설치 전 안내(`info-before-<lang>.txt`): 하는 일·하지 않는 일, 개인정보(전송·텔레메트리·자동 업데이트 없음, 파일 내용은 `CACHEDIR.TAG` 앞부분만 읽음), 권한, 설치 내용과 위치(약 76 MB), 레지스트리(HKCU만), 데이터 폴더, 제거, 요구 사항과 알림(저장소 센스, 서명 없음/SmartScreen, 일본어판은 앱 화면이 영어·한국어뿐임). 필수 항목은 테스트가 확인한다.
+    - 라이선스 페이지(`license-<lang>.txt`): 해당 언어의 MIT 요약(법적 효력은 영어 원문), 함께 설치되는 제3자 구성요소와 라이선스(Qt/PySide6/shiboken6 LGPL-3.0과 소스 위치, Python, pywin32, MSVC 런타임, PyInstaller 부트로더, Inno Setup, 로컬 AI 엔진(llama.cpp, libomp), Claude SDK와 의존성), 그리고 `LICENSE`와 같은 MIT 원문. 원문이 같은지는 테스트가 확인한다.
+    - 설치 전 안내(`info-before-<lang>.txt`): 하는 일·하지 않는 일, 개인정보(기본은 전송 없음, AI를 켰을 때의 모델 다운로드와 클라우드 전송, 텔레메트리·자동 업데이트 없음, 파일 내용은 `CACHEDIR.TAG` 앞부분만 읽음), 권한, 설치 내용과 위치, 레지스트리(HKCU만), 데이터 폴더, 제거, 요구 사항과 알림(저장소 센스, 서명 없음/SmartScreen, 일본어판은 앱 화면이 영어·한국어뿐임). 필수 항목은 테스트가 확인한다.
     - LGPL-3.0·GPL-3.0 전문, THIRD_PARTY_NOTICES, PySide6/shiboken6 `.dist-info`는 `_internal/`에 들어가며 앱의 진단·정보 화면이 그 파일을 연다.
   - 〔설치 프로그램 구현 결정〕(ADR-0012로 바꿈) 앱 아이콘은 "도망가는 유령"이다. 모양은 `src/whereismygb/gui/mark.py` 한 곳에 있고(64 격자 원본, 64 px 미만은 픽셀 격자에 맞추고 16·20·24 px는 속도선 둘·사각 눈·두 이빨 밑단의 전용 배치), `packaging/make_icon.py`가 `QPainter`/`QPainterPath`(안티에일리어싱, QtSvg 없음)로 `QImage`에 그린다. 16–128 px는 32비트 DIB, 256 px는 PNG 프레임이다. 결과 `src/whereismygb/gui/whereismygb.ico`를 커밋하고, 테스트가 픽셀 단위로 스크립트 출력과 같은지 확인한다. PNG의 zlib 바이트는 zlib 빌드마다, Qt의 래스터 혼합은 CPU마다 반올림이 다를 수 있어 채널당 3까지의 차이는 허용한다. 같은 기계·같은 Qt에서는 매번 바이트까지 같다. 탐색 레일의 표지와 대체 창 아이콘도 같은 `mark.paint_mark`로 그린다.
   - 〔설치 프로그램 구현 결정〕 `WhereIsMyGB-App.exe --smoke [--smoke-out FILE]`(또는 `WHEREISMYGB_GUI_SMOKE=1`)은 `SmokeBackend`(폴더 추천 없음, scan.db 열지 않음) 위에 창을 offscreen으로 만들고 JSON 한 줄(버전, Qt/PySide6 버전, frozen, 플랫폼, 아이콘 크기, 번들 문서)을 쓴 뒤 0으로 끝난다. 아무것도 나열·스캔·기록하지 않는다. `packaging/smoke_gui_exe.py`가 빌드된 exe에 이를 돌려 검사한다.
   - 〔설치 프로그램 구현 결정〕 빌드는 `packaging/build_installer.py`(PyInstaller → `check_exe.py` → `smoke_gui_exe.py` → ISCC, 크기와 SHA-256 출력)다. CI(`ci.yml`의 `installer` job)는 매 push마다 러너 이미지에 깔린 Inno Setup 6으로 컴파일까지 한다. 릴리스(`release.yml`의 `installer` job)는 Inno Setup 6.7.4를 SHA-256(`a549929319f9…0e8c`)과 Authenticode 서명(Pyrsys B.V.)을 확인한 뒤 설치해 쓰고, setup.exe를 SHA256SUMS, 빌드 출처 증명, 초안 릴리스에 넣는다. 설치 프로그램은 어디서도 실행하지 않는다.
   - 〔설치 프로그램 구현 결정〕 로컬에서 Inno 설치 프로그램을 실행하지 않고 ISCC를 얻으려고 innoextract 1.9(최신 릴리스, GPG·SHA-256 확인)를 시험했지만 Inno Setup 6.7.x를 읽지 못했다("Could not determine setup data version", 6.2.x까지 지원). 대신 Inno Setup 자체의 포터블 모드(`/PORTABLE=1 /CURRENTUSER`)로 `build/tools/innosetup/`에 설치해 컴파일한다. 전후 HKCU 비교에서 변화 없음(RELEASING.md). 첫 컴파일에서 Inno 6.7이 `HWND_BROADCAST` 등을 미리 정의해 중복 식별자 오류가 나서, `[Code]`의 상수와 외부 함수 이름에 `WHEREISMYGB_`/`WhereIsMyGB` 접두어를 붙였다.
 - **PyPI**: Trusted Publishing을 쓰고 build와 publish job을 분리한다. 엔진 wheel도 PyPI에 올린다(extra-index-url을 쓰지 않음).
-- **저장소 위생**: README(영문)와 README.ko.md, CONTRIBUTING, SECURITY.md(위험한 제안은 보안 이슈로 취급), CoC 3.0, 이슈 폼, Conventional Commits와 git-cliff, SemVer 0.x, THIRD_PARTY_NOTICES.
+- **저장소 위생**: README 3종(en/ko/ja, 그림은 `packaging/capture_readme.py`가 예시 데이터로 만든다), CONTRIBUTING, SECURITY.md(위험한 제안은 보안 이슈로 취급), CoC 3.0, 이슈 폼, Conventional Commits(CHANGELOG는 직접 쓴다), SemVer 0.x, THIRD_PARTY_NOTICES.
 
 ---
 
@@ -1308,11 +1318,13 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 
 ### v0.2: 로컬 AI (Phase 1 범위)
 
+- 〔2026-11-20, ADR-0014〕 창의 AI 세부 분류(feature builder, 러너, 내장 엔진, 모델 매니저, OpenAI 호환)를 프리뷰에 먼저 구현했다. 남은 것은 `analyze`·`model` 명령과 엔진 wheel이다.
 - 클러스터 선택, feature builder, 작업 러너, LlamaServerBackend, 엔진 wheel, 모델 매니저, `analyze`, `model`, 엔진 장애 폴백, OpenAICompat(loopback: Ollama/LM Studio).
 - **종료 기준**: S3 평가 기준 통과, 엔진 피크 RSS 목표 달성.
 
 ### v0.3: BYOK + 중복
 
+- 〔2026-11-20, ADR-0014〕 원격 엔드포인트, 마스킹, 동의, 비용 가드, Claude 어댑터도 창에 먼저 구현했다. 남은 것은 `config set-key`, `scan --dupes`, `restore`다.
 - remote 엔드포인트, 마스킹, 동의, 비용 가드, Anthropic 어댑터, `config set-key`, `scan --dupes`, `restore`.
 
 ### Phase 2 / 3
@@ -1328,12 +1340,12 @@ phase 3 slice A(ADR-0014)를 구현하면서 §8.1–8.7과 다르게 정하거�
 
 | # | 항목 | 결정 (2026-11-01) |
 |---|---|---|
-| 1 | 로컬 엔진 | **직접 빌드·서명한 llama-server 번들** (ADR-0002 승인) |
+| 1 | 로컬 엔진 | **직접 빌드·서명한 llama-server 번들** (ADR-0002 승인). 프리뷰는 업스트림 b12360을 번들(ADR-0014) |
 | 2 | 기본 모델 | **Qwen3.5-2B 기본, 저사양 0.8B** (ADR-0003 승인, M0-S3 실측으로 최종 확인) |
 | 3 | 출시 단위 | **v0.1 규칙과 안전한 정리 → v0.2 로컬 AI → v0.3 BYOK와 중복 탐지** |
 | 4 | 네이티브 정리 명령 | **텍스트 안내 전용** (ADR-0004 승인) |
 | 5 | 문서 언어 | 설계 문서와 ADR은 한국어. README는 언어별 파일(`README.md` 영문 기본, `README.ko.md`, `README.ja.md` …). 코드 주석, 커밋 메시지, CONTRIBUTING은 영문 |
-| 6 | 프로젝트 이름 | 미정. v0.0.x 프리뷰 전까지 정하고 PyPI 이름 선점 여부를 확인한다 |
+| 6 | 프로젝트 이름 | **WhereIsMyGB**, 명령·패키지 `whereismygb` (2026-11-20 사용자 결정, ADR-0013) |
 | 7 | 배포 형태와 GUI | **설치 프로그램 + 설치 후 GUI, Qt(PySide6-Essentials)** (2026-11-08 사용자 결정, ADR-0010). CLI는 고급 사용자용으로 유지 |
 
 ## 부록 A. 원안 대비 변경

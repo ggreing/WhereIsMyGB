@@ -19,10 +19,10 @@ PyPI 업로드, 릴리스 공개)은 모두 메인테이너가 직접 한다.
 
 ## 1. 저장소와 Actions 준비 (처음 한 번)
 
-1. GitHub에 **공개** 저장소 `ggreing/whereismygb`를 만든다. 빌드 출처 증명(artifact
-   attestation)은 Free/Pro 플랜에서 공개 저장소만 쓸 수 있다.
-2. `git remote add origin https://github.com/ggreing/WhereIsMyGB.git` 후 `main`을 push하고
-   CI(`ci.yml`)가 모두 통과하는지 확인한다(Windows/Linux/macOS × 3.12–3.14, `package` job).
+1. 저장소 `ggreing/WhereIsMyGB`는 만들었고 지금은 **비공개**다. 릴리스 전에 **공개**로 바꾼다. 빌드
+   출처 증명(artifact attestation)은 Free/Pro 플랜에서 공개 저장소만 쓸 수 있다.
+2. `main`은 push했다. CI(`ci.yml`)가 모두 통과하는지 확인한다(Windows/Linux/macOS × 3.12–3.14,
+   3.15는 실패 허용, `package`·`installer` job).
 3. Settings → Actions → General
    - Workflow permissions: **Read repository contents** (기본 읽기 전용; 각 job이 필요한 권한만
      따로 선언한다).
@@ -52,7 +52,7 @@ Settings → Environments에서 두 개를 만든다.
 |---|---|---|
 | PyPI Project Name | `whereismygb` | `whereismygb` |
 | Owner | `ggreing` | `ggreing` |
-| Repository name | `whereismygb` | `whereismygb` |
+| Repository name | `WhereIsMyGB` | `WhereIsMyGB` |
 | Workflow name | `release.yml` | `release.yml` |
 | Environment name | `testpypi` | `pypi` |
 
@@ -62,6 +62,8 @@ Settings → Environments에서 두 개를 만든다.
 
 - [ ] `main`의 최신 커밋에서 CI가 모두 녹색이다.
 - [ ] `src/whereismygb/__about__.py`의 `__version__`이 릴리스 버전과 같다.
+- [ ] 지금 `[0.0.1]` 절은 이전 이름(Storage Advisor)으로 쓴 것이고, 이름 변경·AI·새 디자인은 `[Unreleased]`에
+      있다. 첫 공개 릴리스 전에 합치거나 버전을 올린다.
 - [ ] `CHANGELOG.md`에 `## [X.Y.Z] - YYYY-MM-DD` 절이 있고, 비어 있는 `## [Unreleased]`가 그
       위에 있다. 끝의 비교 링크도 고쳤다.
 - [ ] `uv lock --check`가 통과한다(CI의 `uv sync --locked`와 같은 조건).
@@ -70,12 +72,13 @@ Settings → Environments에서 두 개를 만든다.
   ```console
   py -3.13 -m uv build --no-sources
   py -3.13 -m uv run --with twine twine check --strict dist/*.whl dist/*.tar.gz
-  py -3.13 -m uv sync --locked --group build
-  py -3.13 -m uv run pyinstaller packaging/pyinstaller/whereismygb.spec --noconfirm --clean --distpath dist/pyinstaller --workpath build/pyinstaller
-  py -3.13 -m uv run python packaging/check_exe.py dist/pyinstaller/whereismygb
-  py -3.13 -m uv run python packaging/smoke_exe.py dist/pyinstaller/whereismygb/whereismygb.exe --scan-root .
-  py -3.13 -m uv run python packaging/make_zip.py dist/pyinstaller/whereismygb --out dist
-  py -3.13 -m uv run python packaging/sha256sums.py dist/*.whl dist/*.tar.gz dist/*.zip --out dist/SHA256SUMS
+  UV_LINK_MODE=copy py -3.13 -m uv sync --locked --no-dev --group build
+  py -3.13 -m uv run --no-sync pyinstaller packaging/pyinstaller/whereismygb.spec --noconfirm --clean --distpath dist/pyinstaller --workpath build/pyinstaller
+  py -3.13 -m uv run --no-sync python packaging/check_exe.py dist/pyinstaller/whereismygb
+  py -3.13 -m uv run --no-sync python packaging/smoke_exe.py dist/pyinstaller/whereismygb/whereismygb.exe --scan-root .
+  py -3.13 -m uv run --no-sync python packaging/make_zip.py dist/pyinstaller/whereismygb --out dist
+  py -3.13 -m uv run --no-sync python packaging/sha256sums.py dist/*.whl dist/*.tar.gz dist/*.zip --out dist/SHA256SUMS
+  UV_LINK_MODE=copy py -3.13 -m uv sync --locked   # 개발 환경으로 되돌리기
   ```
 
 - [ ] 설치 프로그램 로컬 점검(선택, 아래 "Windows 설치 프로그램 빌드" 참고):
@@ -123,15 +126,16 @@ git push origin v0.0.1
 
 확인할 것:
 
-- [ ] TestPyPI(또는 PyPI) 페이지에 `0.0.1`이 보이고 README가 제대로 렌더링된다.
+- [ ] TestPyPI(또는 PyPI) 페이지에 `0.0.1`이 보이고 README가 제대로 렌더링된다(README 그림은
+      상대 경로라 PyPI 페이지에는 나오지 않는다. 필요하면 공개 후 절대 URL로 바꾼다).
 - [ ] 초안 릴리스의 파일을 받아 검증한다.
 
   ```console
   sha256sum -c SHA256SUMS
-  gh attestation verify WhereIsMyGB-0.0.1-setup-x64.exe --repo ggreing/whereismygb
-  gh attestation verify whereismygb-0.0.1-win-x64.zip --repo ggreing/whereismygb
-  gh attestation verify whereismygb-0.0.1-py3-none-any.whl --repo ggreing/whereismygb
-  gh attestation verify whereismygb-0.0.1.tar.gz --repo ggreing/whereismygb
+  gh attestation verify WhereIsMyGB-0.0.1-setup-x64.exe --repo ggreing/WhereIsMyGB
+  gh attestation verify whereismygb-0.0.1-win-x64.zip --repo ggreing/WhereIsMyGB
+  gh attestation verify whereismygb-0.0.1-py3-none-any.whl --repo ggreing/WhereIsMyGB
+  gh attestation verify whereismygb-0.0.1.tar.gz --repo ggreing/WhereIsMyGB
   ```
 
 - [ ] 깨끗한 Windows(VM 권장)에서 zip을 풀고 `whereismygb.exe --version`, `doctor`를 실행한다.
@@ -151,7 +155,7 @@ git push origin v0.0.1
 빌드 환경에는 `gui`와 `cloud` extra가 모두 있어야 한다:
 `uv sync --locked --no-dev --group build --extra gui --extra cloud`. 창(`WhereIsMyGB-App.exe`)에는
 Claude SDK(`anthropic`)와 그 의존성이 들어가고, `whereismygb.exe`에는 들어가지 않는다
-(`spec_common.CLOUD_EXCLUDES`). 독립 콘솔 zip(`whereismygb.spec`)은 extra 없이 빌드한다.
+(`spec_common.CLOUD_EXCLUDES`; pydantic과 그 의존성은 Typer도 쓰므로 양쪽에 들어간다). 독립 콘솔 zip(`whereismygb.spec`)은 extra 없이 빌드한다.
 
 1. PyInstaller `packaging/pyinstaller/whereismygb-app.spec` → `dist/pyinstaller/WhereIsMyGB/`
    (`WhereIsMyGB-App.exe` + `whereismygb.exe` + `_internal/`, onedir, UPX 없음)
@@ -225,7 +229,8 @@ py -3.13 -m uv run --no-sync python packaging/build_installer.py --iscc build\to
 실제 휴지통을 쓰는 검사이므로 **버릴 수 있는 Windows VM에서만** 한다. 개발 PC에서는 하지 않는다
 (이 PC는 OneDrive/필터 드라이버 근처의 대량 I/O로 BSOD가 난 적이 있다). 각 항목마다 작은 테스트
 폴더를 만들고 `whereismygb scan <폴더>` → `whereismygb clean --select <핸들> --execute --yes`를 실행한다.
-기대 결과는 모두 **거부(exit 3), 아무것도 이동하지 않음, `audit.jsonl`에 거부 기록**이다.
+기대 결과는 모두 **거부, 아무것도 이동하지 않음**이다. 실행 전체를 거부하면(1번 scan, 10번) exit 3,
+항목 하나를 거부하면 exit 4다. 옮기기 전에 거부한 항목은 화면에만 나오고 `audit.jsonl`에는 남지 않는다.
 
 | # | 상황 | 준비 | 결과 |
 |---|---|---|---|

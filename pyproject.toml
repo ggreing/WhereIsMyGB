@@ -112,6 +112,7 @@ exclude = [
     "**/*.py[cod]",
     ".hypothesis",
     "**/.hypothesis",
+    "docs/images",  # README pictures: GitHub shows them, the source package does not need them
     "spikes",
     "build",
     "dist",

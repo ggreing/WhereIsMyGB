@@ -18,7 +18,7 @@
 - [ ] The PR title follows [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/)
 - [ ] `CHANGELOG.md` (Unreleased) is updated for user-visible changes
 
-## Safety (required for rule, scan, trash or analyze changes)
+## Safety (required for rule, scan, trash, session or llm changes)
 
 - [ ] Nothing new can delete permanently; the only destructive action is moving user-selected items to the recycle bin
 - [ ] The AI layer still cannot change selectability or risk

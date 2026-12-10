@@ -41,6 +41,7 @@ body:
     attributes:
       label: Installation method
       options:
+        - Windows installer (setup.exe)
         - PyPI (uv tool / pipx)
         - Windows zip
         - From source

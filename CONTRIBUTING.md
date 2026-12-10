@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for your interest. The project is in its **design phase**: the source of truth is
+Thank you for your interest. The project is an unreleased **preview**: the source of truth is
 [docs/DESIGN.md](docs/DESIGN.md) (Korean) and the [ADRs](docs/adr/README.md). Please read the
 relevant section before opening a pull request that changes behaviour.
 
@@ -49,7 +49,7 @@ rule(dev): add Gradle build output rule
 
 Common types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, and
 `rule` for catalog changes. Mark breaking changes with `!` or a `BREAKING CHANGE:` footer.
-The changelog is generated from these messages.
+For user-visible changes, also update the Unreleased section of `CHANGELOG.md` by hand.
 
 ## Rule pull requests (DESIGN §6.3)
 

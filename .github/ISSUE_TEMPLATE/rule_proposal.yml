@@ -19,7 +19,7 @@ body:
     id: category
     attributes:
       label: Category
-      options: [system, browser, app, dev, ml, container, downloads, korea]
+      options: [system, browser, app, dev, ml, container, downloads, game, korea]
     validations:
       required: true
   - type: dropdown

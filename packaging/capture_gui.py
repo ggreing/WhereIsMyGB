@@ -518,6 +518,7 @@ w.show_about()
 w.run_diagnostics()
 shot(w, "08-diagnostics")
 
-w.close()
-QCoreApplication.processEvents()
+if __name__ == "__main__":  # capture_readme.py goes on with the window
+    w.close()
+    QCoreApplication.processEvents()
 print("moved", len(rec.calls), "items into", DEMO / "fake-bin")
