@@ -51,7 +51,7 @@ gui = [
 # whereismygb.llm.anthropic_backend only. Core and the OpenAI-compatible backend use the
 # standard library and work without it.
 cloud = [
-    "anthropic==2.6.0",
+    "anthropic==2.17.0",
 ]
 
 [project.urls]
